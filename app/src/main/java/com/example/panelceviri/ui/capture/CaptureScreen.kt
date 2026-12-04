@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -144,14 +147,39 @@ fun CaptureScreen(
 
     LaunchedEffect(state.isScanning) {
         if (!state.isScanning) return@LaunchedEffect
-        while (state.isScanning) {
+        val deadline = System.currentTimeMillis() + SCAN_TIMEOUT_MS
+        var progressHundredAt = 0L
+        while (System.currentTimeMillis() < deadline) {
             webView.evaluateJavascript("window.__panelCeviriCaptureProgress") { value ->
                 val progress = value?.trim()?.toIntOrNull()
                 if (progress != null && progress >= 0) {
                     viewModel.updateScanProgress(progress)
+                    progressHundredAt = if (progress >= 100) {
+                        if (progressHundredAt == 0L) System.currentTimeMillis() else progressHundredAt
+                    } else {
+                        0L
+                    }
                 }
             }
+            val now = System.currentTimeMillis()
+            // %100'e ulaşıp sonuç gelmezse köprü sessizce düşmüş olabilir;
+            // kullanıcıyı sonsuza kadar bekleme ekranında bırakma.
+            if (progressHundredAt != 0L && now - progressHundredAt > STUCK_RESULT_TIMEOUT_MS) {
+                webView.evaluateJavascript(
+                    "window.__panelCeviriCancelCapture && window.__panelCeviriCancelCapture();",
+                    null,
+                )
+                viewModel.onScanFailed()
+                return@LaunchedEffect
+            }
             delay(250)
+        }
+        if (viewModel.uiState.value.isScanning) {
+            webView.evaluateJavascript(
+                "window.__panelCeviriCancelCapture && window.__panelCeviriCancelCapture();",
+                null,
+            )
+            viewModel.onScanFailed()
         }
     }
 
@@ -202,19 +230,21 @@ fun CaptureScreen(
 
         // Betiği her taramada yeniden enjekte etmek, sürmekte olan bir taramanın
         // global durumunu sıfırlar. Bu yüzden yalnızca sayfa değiştiyse enjekte et.
+        // `isScanning` doğrudan StateFlow'dan okunur; Compose snapshot'ı geriden
+        // gelebilir ve taramayı sessizce başlatmadan bırakabilir.
         webView.evaluateJavascript("typeof window.__panelCeviriStartCapture === 'function'") exists@{
-            if (!state.isScanning) return@exists
+            if (!viewModel.uiState.value.isScanning) return@exists
             if (it == "true") {
                 invokeStart()
                 return@exists
             }
 
             webView.evaluateJavascript(script) injected@{
-                if (!state.isScanning) return@injected
+                if (!viewModel.uiState.value.isScanning) return@injected
                 webView.evaluateJavascript(
                     "typeof window.__panelCeviriStartCapture === 'function'",
                 ) check@{
-                    if (!state.isScanning) return@check
+                    if (!viewModel.uiState.value.isScanning) return@check
                     if (it == "true") invokeStart() else viewModel.onScanFailed()
                 }
             }
@@ -630,6 +660,8 @@ private fun createWebView(
     settings.loadWithOverviewMode = true
     settings.builtInZoomControls = true
     settings.displayZoomControls = false
+    settings.setSupportMultipleWindows(false)
+    settings.javaScriptCanOpenWindowsAutomatically = false
     setBackgroundColor(android.graphics.Color.WHITE)
 
     CookieManager.getInstance().setAcceptCookie(true)
@@ -637,6 +669,15 @@ private fun createWebView(
     addJavascriptInterface(bridge, BRIDGE_NAME)
 
     webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            return shouldBlockExternalNavigation(request?.url?.toString(), view?.url)
+        }
+
+        @Suppress("DEPRECATION")
+        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+            return shouldBlockExternalNavigation(url, view?.url)
+        }
+
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
             if (!url.isNullOrBlank()) onPageStarted(url)
@@ -645,6 +686,8 @@ private fun createWebView(
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
             if (!url.isNullOrBlank()) onPageFinished(url)
+            // Reklam katmanlarının tıklamayı başka siteye çevirmesini engelle.
+            view?.evaluateJavascript(CLICK_GUARD_SCRIPT, null)
             onNavigation(view?.canGoBack() == true, view?.canGoForward() == true)
         }
 
@@ -664,6 +707,13 @@ private fun createWebView(
             super.onReceivedTitle(view, title)
             if (!title.isNullOrBlank()) onTitle(title)
         }
+
+        override fun onCreateWindow(
+            view: WebView?,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message?,
+        ): Boolean = false
     }
 }
 
@@ -683,3 +733,60 @@ private const val BRIDGE_NAME = "PanelCeviri"
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+/** Tarama bu süre içinde bitmezse kullanıcıya hata gösterilir. */
+private const val SCAN_TIMEOUT_MS = 180_000L
+
+/** İlerleme %100 olduktan sonra sonuç bu süre içinde gelmezse hata gösterilir. */
+private const val STUCK_RESULT_TIMEOUT_MS = 8_000L
+
+/**
+ * Reklam katmanları tıklamayı farklı bir alan adına veya yeni pencereye
+ * çevirdiğinde gezinmeyi engeller. Aynı site içindeki bölüm geçişleri serbesttir.
+ */
+private fun shouldBlockExternalNavigation(target: String?, current: String?): Boolean {
+    if (target.isNullOrBlank()) return false
+    val targetUri = runCatching { Uri.parse(target) }.getOrNull() ?: return true
+    val scheme = targetUri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return true
+    val targetHost = targetUri.host ?: return false
+    val currentHost = runCatching { Uri.parse(current.orEmpty()) }.getOrNull()?.host
+    if (currentHost.isNullOrBlank()) return false
+    return !sameSite(targetHost, currentHost)
+}
+
+private fun sameSite(first: String, second: String): Boolean {
+    val a = first.lowercase().removePrefix("www.")
+    val b = second.lowercase().removePrefix("www.")
+    if (a == b) return true
+    return a.endsWith(".$b") || b.endsWith(".$a")
+}
+
+private const val CLICK_GUARD_SCRIPT = """
+(function () {
+  if (window.__panelCeviriClickGuard) return;
+  window.__panelCeviriClickGuard = true;
+  document.addEventListener('click', function (event) {
+    var anchor = event.target && event.target.closest
+      ? event.target.closest('a[href]')
+      : null;
+    if (!anchor) return;
+    var href = anchor.getAttribute('href') || '';
+    if (!href) return;
+    var url;
+    try { url = new URL(href, location.href); } catch (error) { return; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    var host = location.hostname.replace(/^www\./, '').toLowerCase();
+    var target = url.hostname.replace(/^www\./, '').toLowerCase();
+    var same = target === host || target.endsWith('.' + host) || host.endsWith('.' + target);
+    if (!same || anchor.target === '_blank') {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+})();
+"""

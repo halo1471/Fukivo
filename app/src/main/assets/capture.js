@@ -67,6 +67,16 @@
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
+  function log() {
+    try {
+      var args = Array.prototype.slice.call(arguments);
+      args.unshift('[PanelCeviri]');
+      console.log.apply(console, args);
+    } catch (error) {
+      // log kanalı yok
+    }
+  }
+
   function isCancelled() {
     return window.__panelCeviriCaptureCancelled === true;
   }
@@ -138,6 +148,12 @@
     return url === 'about:blank' || url.indexOf('data:image/svg+xml') === 0;
   }
 
+  function isGifUrl(url) {
+    if (!url) return false;
+    var path = String(url).split('?')[0].split('#')[0].toLowerCase();
+    return path.length > 4 && path.slice(-4) === '.gif';
+  }
+
   function readNoReferrer(element) {
     if (!element) return false;
     try {
@@ -190,21 +206,28 @@
         style = null;
       }
       if (style) {
-        var pageWidth = parseFloat(style.getPropertyValue('--page-w'));
+        var pageWidth = parseFloat(style.getPropertyValue('--rpage-page-w')) ||
+          parseFloat(style.getPropertyValue('--page-w'));
         var width = parseFloat(style.width);
         var aspect = style.aspectRatio || style.getPropertyValue('aspect-ratio');
-        if (pageWidth > 0 && width > 0) {
-          return { width: Math.round(pageWidth), height: Math.round(width) };
+        var ratio = 0;
+        if (aspect && String(aspect).indexOf('/') > -1) {
+          var parts = String(aspect).split('/');
+          var numerator = parseFloat(parts[0]) || 0;
+          var denominator = parseFloat(parts[1]) || 0;
+          if (numerator > 0 && denominator > 0) ratio = numerator / denominator;
+        }
+        if (pageWidth > 0 && ratio > 0) {
+          return {
+            width: Math.round(pageWidth),
+            height: Math.round(pageWidth / ratio)
+          };
         }
         if (pageWidth > 0) {
-          return { width: Math.round(pageWidth), height: Math.round(pageWidth) };
+          return { width: Math.round(pageWidth), height: 0 };
         }
-        if (aspect && String(aspect).indexOf('/') > -1 && width > 0) {
-          var parts = String(aspect).split('/');
-          var ratio = (parseFloat(parts[0]) || 0) / (parseFloat(parts[1]) || 1);
-          if (ratio > 0) {
-            return { width: Math.round(width), height: Math.round(width / ratio) };
-          }
+        if (ratio > 0 && width > 0) {
+          return { width: Math.round(width), height: Math.round(width / ratio) };
         }
       }
       node = node.parentElement;
@@ -277,11 +300,22 @@
     return true;
   }
 
+  function isInsidePage(element) {
+    try {
+      return !!(element && element.closest && element.closest('.rpage-page'));
+    } catch (error) {
+      return false;
+    }
+  }
+
   function pushUrl(out, raw, element, noReferrer) {
     if (raw === null || raw === undefined) return;
     if (typeof raw === 'string' && raw.trim() === '') return;
     var url = absoluteUrl(raw);
     if (!url || isPlaceholderUrl(url)) return;
+    // Yorumlardaki GIF'ler manhwa sayfası değildir. Sayfa kapsayıcısı
+    // dışındaki GIF görsellerini toplama.
+    if (isGifUrl(url) && !isInsidePage(element)) return;
     for (var i = 0; i < out.length; i += 1) {
       if (out[i].url === url) {
         if (noReferrer) out[i].noReferrer = true;
@@ -570,10 +604,56 @@
     return null;
   }
 
+  function usableImageUrl(image) {
+    if (!image || image.tagName !== 'IMG') return null;
+    var candidates = [
+      image.currentSrc,
+      image.getAttribute('src'),
+      image.getAttribute('data-src'),
+      image.getAttribute('data-original'),
+      image.getAttribute('data-lazy-src'),
+      image.getAttribute('data-lazy')
+    ];
+    for (var i = 0; i < candidates.length; i += 1) {
+      var raw = candidates[i];
+      if (!raw) continue;
+      var url = absoluteUrl(raw);
+      if (url && !isPlaceholderUrl(url)) return url;
+    }
+    return null;
+  }
+
+  function directPageCandidate(pageElement) {
+    var image = null;
+    try {
+      image = pageElement.querySelector('img.rpage-page__img') ||
+        pageElement.querySelector('img');
+    } catch (error) {
+      image = null;
+    }
+    var url = usableImageUrl(image);
+    if (!url) return null;
+    return {
+      url: url,
+      element: image,
+      noReferrer: readNoReferrer(image)
+    };
+  }
+
   async function resolvePageImage(pageElement) {
-    var candidates = collectFromRoot(pageElement);
+    // Hızlı yol: görsel zaten DOM'da ve kaynağı hazır.
+    var direct = directPageCandidate(pageElement);
+    if (direct) {
+      return {
+        failed: false,
+        url: direct.url,
+        element: direct.element,
+        noReferrer: direct.noReferrer
+      };
+    }
+
     var attempt = 0;
-    while (!pickBestCandidate(candidates) && attempt < PAGE_RETRY_ATTEMPTS && !isCancelled()) {
+    while (attempt < PAGE_RETRY_ATTEMPTS && !isCancelled()) {
       attempt += 1;
       try {
         pageElement.scrollIntoView({ behavior: 'instant', block: 'center' });
@@ -582,29 +662,41 @@
       }
       forceLoadLazyImages(pageElement);
       await sleep(PAGE_RETRY_WAIT_MS);
-      candidates = collectFromRoot(pageElement);
+      if (isCancelled()) break;
+
+      var found = directPageCandidate(pageElement);
+      if (found) {
+        return {
+          failed: false,
+          url: found.url,
+          element: found.element,
+          noReferrer: found.noReferrer
+        };
+      }
+      var chosen = pickBestCandidate(collectFromRoot(pageElement));
+      if (chosen) {
+        return {
+          failed: false,
+          url: chosen.url,
+          element: chosen.element,
+          noReferrer: chosen.noReferrer === true
+        };
+      }
     }
-    var chosen = pickBestCandidate(candidates);
-    if (!chosen) {
-      var hint = pageSizeHint(pageElement);
-      return { failed: true, width: hint.width || 0, height: hint.height || 0 };
-    }
-    return {
-      failed: false,
-      url: chosen.url,
-      element: chosen.element,
-      noReferrer: chosen.noReferrer === true
-    };
+
+    var hint = pageSizeHint(pageElement);
+    return { failed: true, width: hint.width || 0, height: hint.height || 0 };
   }
 
   async function collectPageResults(pageElements) {
     var results = [];
-    var cache = {};
+    var total = pageElements.length || 1;
     for (var i = 0; i < pageElements.length; i += 1) {
       if (isCancelled()) break;
-      setProgress(82 + Math.round(((i + 1) / pageElements.length) * 8));
+      setProgress(5 + Math.round(((i + 1) / total) * 90));
       var page = await resolvePageImage(pageElements[i]);
       if (page.failed) {
+        log('sayfa ' + (i + 1) + ' yüklenemedi, yer tutucu eklendi');
         results.push({
           url: '',
           type: 'http',
@@ -616,10 +708,12 @@
         });
         continue;
       }
-      var size = naturalSize(page.element, page.url) || estimateSize(page.element);
+      var size = attributeSize(page.element);
       if (!size.width || !size.height) {
-        var probed = await probeSize(page.url, cache);
-        if (probed.width > 0 && probed.height > 0) size = probed;
+        size = naturalSize(page.element, page.url) || { width: 0, height: 0 };
+      }
+      if (!size.width || !size.height) {
+        size = pageSizeHint(pageElements[i]);
       }
       results.push({
         url: page.url,
@@ -630,6 +724,9 @@
         noReferrer: page.noReferrer === true,
         failed: false
       });
+      if (i % 5 === 0) {
+        log('sayfa ' + (i + 1) + '/' + pageElements.length + ' -> ' + page.url);
+      }
     }
     return results;
   }
@@ -841,13 +938,22 @@
     if (isCancelled()) return;
     try {
       var parts = String(callbackName || '').split('.');
-      var target = window;
-      for (var i = 0; i < parts.length; i += 1) {
-        target = target ? target[parts[i]] : null;
+      if (!parts.length || !parts[0]) return;
+      var receiver = window;
+      for (var i = 0; i < parts.length - 1; i += 1) {
+        receiver = receiver ? receiver[parts[i]] : null;
       }
-      if (typeof target === 'function') target(payload);
+      var fn = receiver ? receiver[parts[parts.length - 1]] : null;
+      if (typeof fn === 'function') {
+        // Alıcıyı koru: Android köprüsü "this" bağlamı olmadan çağrılırsa
+        // sessizce düşebiliyor ve tarama %100'de takılı kalıyor.
+        fn.call(receiver, payload);
+        log('sonuç gönderildi');
+      } else {
+        log('köprü bulunamadı: ' + callbackName);
+      }
     } catch (error) {
-      // Sonuç gönderilemezse tarama sessizce biter.
+      log('sonuç gönderilemedi: ' + error);
     }
   }
 
@@ -859,34 +965,36 @@
     window.__panelCeviriCaptureMode = 'unknown';
     setProgress(0);
 
+    var warning = null;
+    var mode = 'unknown';
+    var results = [];
+    var trimmed = (selector || '').trim();
+
     try {
-      await autoScroll();
-      if (isCancelled()) return;
+      // Önce gerçek sayfa kapsayıcılarını ara. comix.to gibi okuyucularda
+      // sayfalar `.rpage-page[data-page]` içinde sanallaştırılmış olarak durur;
+      // global kaydırma bu sayfaları kaçırır. Bu yüzden sayfa kapsayıcısı
+      // bulunduysa doğrudan sayfa sayfa ilerle.
+      var pages = findPageContainers();
+      log('sayfa kapsayıcısı: ' + (pages ? pages.length : 0) +
+        ', seçici: ' + (trimmed || '(yok)'));
 
-      setProgress(82);
-      var trimmed = (selector || '').trim();
-      var warning = null;
-      var mode = 'unknown';
-      var results = [];
-
-      if (trimmed) {
-        mode = 'selector';
-        var selectedCandidates = collectGlobalCandidates(trimmed);
-        results = await resolveCandidates(selectedCandidates);
+      if (pages && pages.length) {
+        mode = pages.length === 1 ? 'paged' : 'strip';
+        if (pages.length === 1) warning = PAGED_MODE_WARNING;
+        setProgress(2);
+        results = await collectPageResults(pages);
       } else {
-        var pages = findPageContainers();
-        if (pages && pages.length) {
-          if (pages.length === 1) {
-            mode = 'paged';
-            warning = PAGED_MODE_WARNING;
-          } else {
-            mode = 'strip';
-          }
-          results = await collectPageResults(pages);
+        await autoScroll();
+        if (isCancelled()) return;
+        setProgress(82);
+
+        if (trimmed) {
+          mode = 'selector';
+          results = await resolveCandidates(collectGlobalCandidates(trimmed));
         } else {
           mode = 'auto';
-          var autoCandidates = collectGlobalCandidates('');
-          results = await resolveCandidates(autoCandidates);
+          results = await resolveCandidates(collectGlobalCandidates(''));
         }
       }
 
@@ -895,12 +1003,14 @@
       window.__panelCeviriCaptureWarning = warning;
       window.__panelCeviriCaptureMode = mode;
       setProgress(100);
+      log('tarama bitti: ' + results.length + ' görsel, mod=' + mode);
       sendResult(callbackName, JSON.stringify({
         images: results,
         warning: warning,
         readingMode: mode
       }));
     } catch (error) {
+      log('tarama hatası: ' + error);
       if (!isCancelled()) {
         setProgress(100);
         sendResult(callbackName, JSON.stringify({
