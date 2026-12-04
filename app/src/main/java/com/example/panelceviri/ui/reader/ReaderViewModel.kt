@@ -76,6 +76,7 @@ class ReaderViewModel @Inject constructor(
                         )
                     },
                     currentIndex = restored,
+                    restoredPosition = restored,
                     isLoading = false,
                     error = null,
                     hasNext = next != null,

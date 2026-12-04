@@ -17,6 +17,7 @@ data class ReaderUiState(
     val chapterTitle: String = "",
     val pages: List<ReaderPage> = emptyList(),
     val currentIndex: Int = 0,
+    val restoredPosition: Int = 0,
     val isLoading: Boolean = true,
     val toolbarVisible: Boolean = true,
     val fullscreen: Boolean = false,
@@ -28,5 +29,5 @@ data class ReaderUiState(
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String get() = "${(currentIndex + 1).coerceIn(1, pageCount.coerceAtLeast(1))} / ${pageCount}"
-    val restorePosition: Int get() = currentIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+    val restorePosition: Int get() = restoredPosition.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
 }

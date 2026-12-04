@@ -80,7 +80,7 @@ fun ReaderScreen(
     BackHandler(onBack = onBack)
 
     val listState = rememberLazyListState()
-    LaunchedEffect(state.pages, state.restorePosition) {
+    LaunchedEffect(state.pages, state.restoredPosition) {
         if (state.pages.isNotEmpty()) {
             listState.scrollToItem(state.restorePosition)
         }
