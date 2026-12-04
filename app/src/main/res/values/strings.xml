@@ -6,7 +6,32 @@
     <string name="nav_settings">Ayarlar</string>
 
     <string name="library_title">Kütüphane</string>
-    <string name="library_placeholder">Kaydedilen manhwa bölümleri burada listelenecek.</string>
+    <string name="library_empty">Henüz bir şey yok</string>
+    <string name="library_new_folder">Yeni klasör</string>
+    <string name="library_folder_name">Klasör adı</string>
+    <string name="library_folder_label">Klasör</string>
+    <string name="library_chapters_section">Bölümler</string>
+    <string name="library_pages">%1$d sayfa</string>
+    <string name="library_root">Ana</string>
+    <string name="library_selected_count">%1$d seçildi</string>
+
+    <string name="library_create">Oluştur</string>
+    <string name="library_rename">Yeniden adlandır</string>
+    <string name="library_move">Taşı</string>
+    <string name="library_delete">Sil</string>
+    <string name="library_cancel">Vazgeç</string>
+    <string name="library_close">Kapat</string>
+    <string name="library_save">Kaydet</string>
+
+    <string name="library_move_title">Klasörü taşı</string>
+    <string name="library_move_target">Hedef klasör</string>
+
+    <string name="library_delete_title">Silinsin mi?</string>
+    <string name="library_delete_message">%1$d öğe içindekilerle birlikte diskten silinecek. Bu işlem geri alınamaz.</string>
+
+    <string name="library_invalid_name">Klasör adı geçersiz.</string>
+    <string name="library_error_generic">İşlem tamamlanamadı.</string>
+    <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
 
     <string name="capture_title">Yakala</string>
     <string name="capture_placeholder">WebView ile bölüm yakalama akışı burada yer alacak.</string>

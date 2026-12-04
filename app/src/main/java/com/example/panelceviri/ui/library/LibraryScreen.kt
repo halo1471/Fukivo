@@ -1,35 +1,720 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.example.panelceviri.ui.library
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.domain.library.LibraryNaming
+import com.example.panelceviri.domain.library.LibraryTree
+import com.example.panelceviri.domain.model.Chapter
+import com.example.panelceviri.domain.model.Folder
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.library_title),
-            style = MaterialTheme.typography.headlineMedium,
+fun LibraryScreen(
+    modifier: Modifier = Modifier,
+    viewModel: LibraryViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val genericError = stringResource(R.string.library_error_generic)
+    val invalidMoveError = stringResource(R.string.library_error_invalid_move)
+
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<Folder?>(null) }
+    var moveTargetIds by remember { mutableStateOf<Set<Long>?>(null) }
+    var deleteTargetIds by remember { mutableStateOf<Set<Long>?>(null) }
+
+    LaunchedEffect(state.notice) {
+        val notice = state.notice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(
+            if (notice == LibraryNotice.INVALID_MOVE) invalidMoveError else genericError,
         )
-        Text(
-            text = stringResource(R.string.library_placeholder),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 8.dp),
+        viewModel.clearNotice()
+    }
+
+    BackHandler(
+        enabled = state.isSelectionMode || state.currentFolderId != null,
+    ) {
+        if (state.isSelectionMode) {
+            viewModel.clearSelection()
+        } else {
+            viewModel.openFolder(state.currentParentId)
+        }
+    }
+
+    Scaffold(
+        modifier = modifier,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            if (state.isSelectionMode) {
+                TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.library_selected_count,
+                                state.selectedFolderIds.size,
+                            ),
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = viewModel::clearSelection) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.library_close),
+                            )
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                moveTargetIds = state.selectedFolderIds.toSet()
+                            },
+                        ) {
+                            Text(stringResource(R.string.library_move))
+                        }
+                        TextButton(
+                            onClick = {
+                                deleteTargetIds = state.selectedFolderIds.toSet()
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.library_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    title = {
+                        Breadcrumb(
+                            breadcrumb = state.breadcrumb,
+                            onNavigate = viewModel::openFolder,
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                )
+            }
+        },
+        floatingActionButton = {
+            if (!state.isSelectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = { showCreateFolder = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                        )
+                    },
+                    text = { Text(stringResource(R.string.library_new_folder)) },
+                )
+            }
+        },
+    ) { innerPadding ->
+        when {
+            !state.isLoaded -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            state.isEmpty -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.library_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = state.folders,
+                        key = { folder -> "folder-${folder.id}" },
+                    ) { folder ->
+                        FolderRow(
+                            folder = folder,
+                            selected = folder.id in state.selectedFolderIds,
+                            selectionMode = state.isSelectionMode,
+                            onClick = {
+                                if (state.isSelectionMode) {
+                                    viewModel.toggleSelection(folder.id)
+                                } else {
+                                    viewModel.openFolder(folder.id)
+                                }
+                            },
+                            onLongClick = { viewModel.toggleSelection(folder.id) },
+                            onRename = { renameTarget = folder },
+                            onMove = { moveTargetIds = setOf(folder.id) },
+                            onDelete = { deleteTargetIds = setOf(folder.id) },
+                        )
+                    }
+
+                    if (state.chapters.isNotEmpty()) {
+                        item(key = "chapters-header") {
+                            Text(
+                                text = stringResource(R.string.library_chapters_section),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(
+                            items = state.chapters,
+                            key = { chapter -> "chapter-${chapter.id}" },
+                        ) { chapter ->
+                            ChapterRow(chapter = chapter)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateFolder) {
+        FolderNameDialog(
+            title = stringResource(R.string.library_new_folder),
+            initialName = "",
+            confirmLabel = stringResource(R.string.library_create),
+            onDismiss = { showCreateFolder = false },
+            onConfirm = { name ->
+                showCreateFolder = false
+                viewModel.createFolder(name)
+            },
         )
     }
+
+    renameTarget?.let { folder ->
+        FolderNameDialog(
+            title = stringResource(R.string.library_rename),
+            initialName = folder.name,
+            confirmLabel = stringResource(R.string.library_save),
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                renameTarget = null
+                viewModel.renameFolder(folder.id, name)
+            },
+        )
+    }
+
+    moveTargetIds?.let { ids ->
+        val initialTargetId = if (ids.size == 1) {
+            state.allFolders.firstOrNull { it.id == ids.first() }?.parentId
+        } else {
+            null
+        }
+        MoveFoldersDialog(
+            allFolders = state.allFolders,
+            folderIds = ids,
+            initialTargetId = initialTargetId,
+            onDismiss = { moveTargetIds = null },
+            onConfirm = { targetParentId ->
+                moveTargetIds = null
+                viewModel.moveFolders(ids, targetParentId)
+            },
+        )
+    }
+
+    deleteTargetIds?.let { ids ->
+        DeleteFoldersDialog(
+            count = ids.size,
+            onDismiss = { deleteTargetIds = null },
+            onConfirm = {
+                deleteTargetIds = null
+                viewModel.deleteFolders(ids)
+            },
+        )
+    }
+}
+
+@Composable
+private fun Breadcrumb(
+    breadcrumb: List<Folder>,
+    onNavigate: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(breadcrumb.size, scrollState.maxValue) {
+        if (scrollState.maxValue > 0) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(scrollState),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BreadcrumbItem(
+            label = stringResource(R.string.library_root),
+            emphasized = breadcrumb.isEmpty(),
+            onClick = { onNavigate(null) },
+        )
+        breadcrumb.forEachIndexed { index, folder ->
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+            BreadcrumbItem(
+                label = folder.name,
+                emphasized = index == breadcrumb.lastIndex,
+                onClick = { onNavigate(folder.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BreadcrumbItem(
+    label: String,
+    emphasized: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = null,
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun FolderRow(
+    folder: Folder,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        label = "folder-color",
+    )
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.library_folder_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (selectionMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onClick() },
+                )
+            } else {
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = null,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_rename)) },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Filled.Edit, contentDescription = null)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onRename()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_move)) },
+                            onClick = {
+                                menuOpen = false
+                                onMove()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.library_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterRow(chapter: Chapter) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_chapter),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = chapter.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.library_pages, chapter.pageCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    title: String,
+    initialName: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val safeName = LibraryNaming.sanitizeName(name)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.library_folder_name)) },
+                    singleLine = true,
+                    isError = name.isNotBlank() && safeName.isBlank(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+                if (name.isNotBlank() && safeName.isBlank()) {
+                    Text(
+                        text = stringResource(R.string.library_invalid_name),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = safeName.isNotBlank(),
+                onClick = { onConfirm(name) },
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun MoveFoldersDialog(
+    allFolders: List<Folder>,
+    folderIds: Set<Long>,
+    initialTargetId: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long?) -> Unit,
+) {
+    val excludedIds = remember(allFolders, folderIds) {
+        buildSet {
+            folderIds.forEach { folderId ->
+                add(folderId)
+                addAll(LibraryTree.descendantIds(allFolders, folderId))
+            }
+        }
+    }
+    val options = remember(allFolders, excludedIds) {
+        LibraryTree.flatten(allFolders).filterNot { (folder, _) -> folder.id in excludedIds }
+    }
+    val validInitialTarget = initialTargetId?.takeIf { id ->
+        options.any { (folder, _) -> folder.id == id }
+    }
+    var targetId by remember(folderIds, initialTargetId) {
+        mutableStateOf(validInitialTarget)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.library_move_title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.library_move_target),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                    item(key = "move-root") {
+                        MoveTargetRow(
+                            label = stringResource(R.string.library_root),
+                            depth = 0,
+                            selected = targetId == null,
+                            onClick = { targetId = null },
+                        )
+                    }
+                    items(
+                        items = options,
+                        key = { (folder, _) -> "move-${folder.id}" },
+                    ) { (folder, depth) ->
+                        MoveTargetRow(
+                            label = folder.name,
+                            depth = depth,
+                            selected = targetId == folder.id,
+                            onClick = { targetId = folder.id },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(targetId) }) {
+                Text(stringResource(R.string.library_move))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun MoveTargetRow(
+    label: String,
+    depth: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = null)
+            .padding(start = (depth * 12).dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DeleteFoldersDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.library_delete_title)) },
+        text = { Text(stringResource(R.string.library_delete_message, count)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = stringResource(R.string.library_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
 }
