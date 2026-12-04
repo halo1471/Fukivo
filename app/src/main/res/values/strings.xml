@@ -33,8 +33,38 @@
     <string name="library_error_generic">İşlem tamamlanamadı.</string>
     <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
 
-    <string name="capture_title">Yakala</string>
-    <string name="capture_placeholder">WebView ile bölüm yakalama akışı burada yer alacak.</string>
+    <string name="capture_url_hint">https://…</string>
+    <string name="capture_go">Git</string>
+    <string name="capture_paste">Yapıştır</string>
+    <string name="capture_back">Geri</string>
+    <string name="capture_forward">İleri</string>
+    <string name="capture_refresh">Yenile</string>
+    <string name="capture_menu">Diğer</string>
+    <string name="capture_mobile_mode">Mobil</string>
+    <string name="capture_desktop_mode">Masaüstü</string>
+    <string name="capture_selector_label">CSS seçici (isteğe bağlı)</string>
+    <string name="capture_selector_hint">div.reading-content img</string>
+    <string name="capture_find_pages">Sayfaları Bul</string>
+    <string name="capture_scanning">Sayfalar aranıyor… %1$d</string>
+    <string name="capture_cancel">İptal</string>
+
+    <string name="capture_results_title">Bulunan görseller</string>
+    <string name="capture_selected_count">%1$d görsel seçildi</string>
+    <string name="capture_select_all">Hepsini seç</string>
+    <string name="capture_clear_all">Seçimi kaldır</string>
+    <string name="capture_chapter_name">Bölüm adı</string>
+    <string name="capture_target_folder">Hedef klasör</string>
+    <string name="capture_choose">Seç</string>
+    <string name="capture_save">Kaydet</string>
+    <string name="capture_save_note">İndirme Adım 3’te eklenecek.</string>
+    <string name="capture_blob_badge">BLOB</string>
+    <string name="capture_data_badge">DATA</string>
+    <string name="capture_image_number">Görsel %1$d</string>
+
+    <string name="capture_no_images">Hiç görsel bulunamadı, seçici girmeyi dene.</string>
+    <string name="capture_scan_failed">Sayfalar taranamadı. Seçici girmeyi dene.</string>
+    <string name="capture_save_invalid">Bölüm adı girin ve en az bir görsel seçin.</string>
+    <string name="capture_session_logged">Oturum oluşturuldu. İndirme bir sonraki adımda.</string>
 
     <string name="settings_title">Ayarlar</string>
     <string name="settings_placeholder">Çeviri servisi ve görsel gönderimi ayarları burada yer alacak.</string>

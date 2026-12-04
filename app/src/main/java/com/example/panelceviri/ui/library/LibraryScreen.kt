@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -294,9 +292,17 @@ fun LibraryScreen(
         } else {
             null
         }
-        MoveFoldersDialog(
+        val excludedIds = remember(state.allFolders, ids) {
+            buildSet {
+                ids.forEach { folderId ->
+                    add(folderId)
+                    addAll(LibraryTree.descendantIds(state.allFolders, folderId))
+                }
+            }
+        }
+        FolderPickerDialog(
             allFolders = state.allFolders,
-            folderIds = ids,
+            excludedIds = excludedIds,
             initialTargetId = initialTargetId,
             onDismiss = { moveTargetIds = null },
             onConfirm = { targetParentId ->
@@ -595,102 +601,6 @@ private fun FolderNameDialog(
             }
         },
     )
-}
-
-@Composable
-private fun MoveFoldersDialog(
-    allFolders: List<Folder>,
-    folderIds: Set<Long>,
-    initialTargetId: Long?,
-    onDismiss: () -> Unit,
-    onConfirm: (Long?) -> Unit,
-) {
-    val excludedIds = remember(allFolders, folderIds) {
-        buildSet {
-            folderIds.forEach { folderId ->
-                add(folderId)
-                addAll(LibraryTree.descendantIds(allFolders, folderId))
-            }
-        }
-    }
-    val options = remember(allFolders, excludedIds) {
-        LibraryTree.flatten(allFolders).filterNot { (folder, _) -> folder.id in excludedIds }
-    }
-    val validInitialTarget = initialTargetId?.takeIf { id ->
-        options.any { (folder, _) -> folder.id == id }
-    }
-    var targetId by remember(folderIds, initialTargetId) {
-        mutableStateOf(validInitialTarget)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.library_move_title)) },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.library_move_target),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
-                    item(key = "move-root") {
-                        MoveTargetRow(
-                            label = stringResource(R.string.library_root),
-                            depth = 0,
-                            selected = targetId == null,
-                            onClick = { targetId = null },
-                        )
-                    }
-                    items(
-                        items = options,
-                        key = { (folder, _) -> "move-${folder.id}" },
-                    ) { (folder, depth) ->
-                        MoveTargetRow(
-                            label = folder.name,
-                            depth = depth,
-                            selected = targetId == folder.id,
-                            onClick = { targetId = folder.id },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(targetId) }) {
-                Text(stringResource(R.string.library_move))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.library_cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun MoveTargetRow(
-    label: String,
-    depth: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = null)
-            .padding(start = (depth * 12).dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 @Composable

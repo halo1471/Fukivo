@@ -1,35 +1,599 @@
 package com.example.panelceviri.ui.capture
 
+import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.domain.capture.CaptureUrls
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-fun CaptureScreen(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.capture_title),
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            text = stringResource(R.string.capture_placeholder),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 8.dp),
+fun CaptureScreen(
+    modifier: Modifier = Modifier,
+    viewModel: CaptureViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var captureScript by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context) {
+        captureScript = withContext(Dispatchers.IO) {
+            runCatching {
+                context.assets.open("capture.js").bufferedReader().use { it.readText() }
+            }.getOrNull()
+        }
+    }
+    val bridge = remember(viewModel) { CaptureBridge(viewModel::onScanResult) }
+    val webView = remember(context, bridge) {
+        createWebView(
+            context = context,
+            bridge = bridge,
+            onPageStarted = viewModel::onPageStarted,
+            onPageFinished = { url ->
+                viewModel.onPageFinished(url)
+            },
+            onProgress = viewModel::onProgressChanged,
+            onTitle = viewModel::onTitleReceived,
+            onNavigation = viewModel::onNavigationStateChanged,
         )
     }
+    val originalUserAgent = remember(webView) { webView.settings.userAgentString }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    val noImagesMessage = stringResource(R.string.capture_no_images)
+    val scanFailedMessage = stringResource(R.string.capture_scan_failed)
+    val saveInvalidMessage = stringResource(R.string.capture_save_invalid)
+    val sessionLoggedMessage = stringResource(R.string.capture_session_logged)
+
+    LaunchedEffect(state.notice) {
+        val message = when (state.notice) {
+            CaptureNotice.NO_IMAGES -> noImagesMessage
+            CaptureNotice.SCAN_FAILED -> scanFailedMessage
+            CaptureNotice.SAVE_INVALID -> saveInvalidMessage
+            CaptureNotice.SESSION_LOGGED -> sessionLoggedMessage
+            null -> return@LaunchedEffect
+        }
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeNotice()
+    }
+
+    LaunchedEffect(state.desktopMode) {
+        val desired = if (state.desktopMode) DESKTOP_USER_AGENT else originalUserAgent
+        if (webView.settings.userAgentString != desired) {
+            webView.settings.userAgentString = desired
+            if (!webView.url.isNullOrBlank() && webView.url != "about:blank") {
+                webView.reload()
+            }
+        }
+    }
+
+    LaunchedEffect(state.isScanning) {
+        if (!state.isScanning) return@LaunchedEffect
+        while (state.isScanning) {
+            webView.evaluateJavascript("window.__panelCeviriCaptureProgress") { value ->
+                val progress = value?.trim()?.toIntOrNull()
+                if (progress != null && progress >= 0) {
+                    viewModel.updateScanProgress(progress)
+                }
+            }
+            delay(250)
+        }
+    }
+
+    DisposableEffect(webView) {
+        onDispose {
+            viewModel.cancelScan()
+            webView.removeJavascriptInterface(BRIDGE_NAME)
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    fun loadUrl(raw: String) {
+        val normalized = CaptureUrls.normalizeInput(raw)
+        if (normalized.isBlank()) return
+        viewModel.onUrlChanged(normalized)
+        focusManager.clearFocus()
+        webView.loadUrl(normalized)
+    }
+
+    fun pasteFromClipboard() {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = manager?.primaryClip
+        if (clip == null || clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(context).toString().trim()
+        if (text.isNotEmpty()) viewModel.onUrlChanged(text)
+    }
+
+    fun startScan() {
+        val script = captureScript
+        val currentUrl = webView.url
+        if (script.isNullOrBlank() || currentUrl.isNullOrBlank() || currentUrl == "about:blank") {
+            viewModel.onScanFailed()
+            return
+        }
+
+        val selector = state.selector
+        focusManager.clearFocus()
+        viewModel.beginScan()
+
+        fun invokeStart() {
+            val quotedSelector = JSONObject.quote(selector)
+            webView.evaluateJavascript(
+                "window.__panelCeviriStartCapture($quotedSelector, '$BRIDGE_NAME.onCaptureResult');",
+                null,
+            )
+        }
+
+        // Betiği her taramada yeniden enjekte etmek, sürmekte olan bir taramanın
+        // global durumunu sıfırlar. Bu yüzden yalnızca sayfa değiştiyse enjekte et.
+        webView.evaluateJavascript("typeof window.__panelCeviriStartCapture === 'function'") exists@{
+            if (!state.isScanning) return@exists
+            if (it == "true") {
+                invokeStart()
+                return@exists
+            }
+
+            webView.evaluateJavascript(script) injected@{
+                if (!state.isScanning) return@injected
+                webView.evaluateJavascript(
+                    "typeof window.__panelCeviriStartCapture === 'function'",
+                ) check@{
+                    if (!state.isScanning) return@check
+                    if (it == "true") invokeStart() else viewModel.onScanFailed()
+                }
+            }
+        }
+    }
+
+    fun cancelScan() {
+        viewModel.cancelScan()
+        webView.evaluateJavascript(
+            "window.__panelCeviriCancelCapture && window.__panelCeviriCancelCapture();",
+            null,
+        )
+    }
+
+    BackHandler(
+        enabled = state.showResults || state.isScanning || state.canGoBack,
+    ) {
+        when {
+            state.showResults -> viewModel.backToWeb()
+            state.isScanning -> cancelScan()
+            state.canGoBack -> webView.goBack()
+        }
+    }
+
+    val previewUserAgent = if (state.desktopMode) DESKTOP_USER_AGENT else originalUserAgent
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                UrlToolbar(
+                    state = state,
+                    menuOpen = menuOpen,
+                    onMenuOpenChange = { menuOpen = it },
+                    onUrlChanged = viewModel::onUrlChanged,
+                    onGo = { loadUrl(state.urlText) },
+                    onPaste = ::pasteFromClipboard,
+                    onBack = { if (state.canGoBack) webView.goBack() },
+                    onForward = { if (state.canGoForward) webView.goForward() },
+                    onRefresh = { if (state.pageUrl.isNotBlank()) webView.reload() },
+                    onToggleDesktopMode = viewModel::toggleDesktopMode,
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    AndroidView(
+                        factory = { webView },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    if (state.isScanning) {
+                        ScanningOverlay(
+                            progress = state.scanProgress,
+                            onCancel = ::cancelScan,
+                        )
+                    }
+                }
+
+                CaptureBottomBar(
+                    selector = state.selector,
+                    onSelectorChanged = viewModel::onSelectorChanged,
+                    onFindPages = ::startScan,
+                    enabled = !state.isScanning,
+                )
+            }
+
+            if (state.showResults) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    CaptureResultsContent(
+                        state = state,
+                        userAgent = previewUserAgent,
+                        onBack = viewModel::backToWeb,
+                        onToggleImage = viewModel::toggleImage,
+                        onToggleAll = viewModel::toggleSelectAll,
+                        onMoveImage = viewModel::moveImage,
+                        onChapterNameChanged = viewModel::onChapterNameChanged,
+                        onFolderSelected = viewModel::selectTargetFolder,
+                        onSave = viewModel::saveSession,
+                    )
+                }
+            }
+        }
+    }
 }
+
+@Composable
+private fun UrlToolbar(
+    state: CaptureUiState,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onUrlChanged: (String) -> Unit,
+    onGo: () -> Unit,
+    onPaste: () -> Unit,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onRefresh: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = state.urlText,
+                    onValueChange = onUrlChanged,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.capture_url_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { onGo() }),
+                    trailingIcon = {
+                        TextButton(
+                            onClick = onPaste,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.capture_paste),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = onGo,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                ) {
+                    Text(stringResource(R.string.capture_go))
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, enabled = state.canGoBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.capture_back),
+                    )
+                }
+                IconButton(onClick = onForward, enabled = state.canGoForward) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = stringResource(R.string.capture_forward),
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = state.pageUrl.isNotBlank(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.capture_refresh),
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Box {
+                    IconButton(onClick = { onMenuOpenChange(true) }) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.capture_menu),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { onMenuOpenChange(false) },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.capture_mobile_mode)) },
+                            trailingIcon = {
+                                if (!state.desktopMode) {
+                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                onMenuOpenChange(false)
+                                if (state.desktopMode) onToggleDesktopMode()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.capture_desktop_mode)) },
+                            trailingIcon = {
+                                if (state.desktopMode) {
+                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                onMenuOpenChange(false)
+                                if (!state.desktopMode) onToggleDesktopMode()
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.isLoading) {
+                LinearProgressIndicator(
+                    progress = { state.loadingProgress.coerceIn(0, 100) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                )
+            } else {
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptureBottomBar(
+    selector: String,
+    onSelectorChanged: (String) -> Unit,
+    onFindPages: () -> Unit,
+    enabled: Boolean,
+) {
+    Surface(tonalElevation = 2.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = selector,
+                onValueChange = onSelectorChanged,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.capture_selector_label)) },
+                placeholder = { Text(stringResource(R.string.capture_selector_hint)) },
+                textStyle = MaterialTheme.typography.bodySmall,
+            )
+            Button(
+                onClick = onFindPages,
+                enabled = enabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(stringResource(R.string.capture_find_pages))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanningOverlay(
+    progress: Int,
+    onCancel: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(
+                    progress = { progress.coerceIn(0, 100) / 100f },
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = stringResource(
+                        R.string.capture_scanning,
+                        progress.coerceIn(0, 100),
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onCancel) {
+                    Text(stringResource(R.string.capture_cancel))
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createWebView(
+    context: Context,
+    bridge: CaptureBridge,
+    onPageStarted: (String) -> Unit,
+    onPageFinished: (String) -> Unit,
+    onProgress: (Int) -> Unit,
+    onTitle: (String) -> Unit,
+    onNavigation: (Boolean, Boolean) -> Unit,
+): WebView = WebView(context).apply {
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+    settings.useWideViewPort = true
+    settings.loadWithOverviewMode = true
+    settings.builtInZoomControls = true
+    settings.displayZoomControls = false
+    setBackgroundColor(android.graphics.Color.WHITE)
+
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    addJavascriptInterface(bridge, BRIDGE_NAME)
+
+    webViewClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            if (!url.isNullOrBlank()) onPageStarted(url)
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            super.onPageFinished(view, url)
+            if (!url.isNullOrBlank()) onPageFinished(url)
+            onNavigation(view?.canGoBack() == true, view?.canGoForward() == true)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            onNavigation(view?.canGoBack() == true, view?.canGoForward() == true)
+        }
+    }
+
+    webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            super.onProgressChanged(view, newProgress)
+            onProgress(newProgress)
+        }
+
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            super.onReceivedTitle(view, title)
+            if (!title.isNullOrBlank()) onTitle(title)
+        }
+    }
+}
+
+/**
+ * WebView'a yalnızca bu ekran boyunca eklenen köprü. Kotlin tarafına erişim
+ * yalnızca [JavascriptInterface] işaretli tek metot üzerinden mümkündür.
+ */
+class CaptureBridge(private val onResult: (String) -> Unit) {
+
+    @JavascriptInterface
+    fun onCaptureResult(json: String) {
+        onResult(json)
+    }
+}
+
+private const val BRIDGE_NAME = "PanelCeviri"
+private const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
