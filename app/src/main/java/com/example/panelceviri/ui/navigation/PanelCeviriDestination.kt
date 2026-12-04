@@ -12,7 +12,6 @@ enum class PanelCeviriDestination(
     val route: String,
     @StringRes val labelRes: Int,
     val icon: ImageVector,
-    val showInBottomBar: Boolean = true,
 ) {
     LIBRARY(
         route = "library",
@@ -29,14 +28,4 @@ enum class PanelCeviriDestination(
         labelRes = R.string.nav_settings,
         icon = Icons.Filled.Settings,
     ),
-    READER(
-        route = "reader/{chapterId}",
-        labelRes = R.string.nav_reader,
-        icon = Icons.AutoMirrored.Filled.List,
-        showInBottomBar = false,
-    ),
-    ;
-
-    /** Bottom bar'da gösterilen hedefler. */
-    val isBottomBarItem: Boolean get() = showInBottomBar
 }

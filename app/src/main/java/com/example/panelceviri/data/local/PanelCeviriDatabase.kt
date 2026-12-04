@@ -7,16 +7,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.PageEntity
-import com.example.panelceviri.data.local.entity.ReadingProgressEntity
 
 @Database(
     entities = [
         FolderEntity::class,
         ChapterEntity::class,
         PageEntity::class,
-        ReadingProgressEntity::class,
     ],
-    version = 3,
+    version = 2,
     exportSchema = false,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -26,8 +24,6 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun chapterDao(): ChapterDao
 
     abstract fun pageDao(): PageDao
-
-    abstract fun readingProgressDao(): ReadingProgressDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -51,20 +47,6 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 )
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_pages_chapterId` ON `pages` (`chapterId`)",
-                )
-            }
-        }
-
-        val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `reading_progress` (
-                        `chapterId` INTEGER NOT NULL,
-                        `lastIndex` INTEGER NOT NULL,
-                        PRIMARY KEY(`chapterId`)
-                    )
-                    """.trimIndent(),
                 )
             }
         }

@@ -79,7 +79,6 @@ import com.example.panelceviri.domain.model.Folder
 fun LibraryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
-    onOpenChapter: (Long) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -258,7 +257,6 @@ fun LibraryScreen(
                         ) { chapter ->
                             ChapterRow(
     chapter = chapter,
-    onOpenChapter = { onOpenChapter(chapter.id) },
     onRename = { chapterRenameTarget = chapter },
     onMove = { chapterMoveTarget = chapter },
     onDelete = { chapterDeleteTarget = chapter },
@@ -562,7 +560,6 @@ private fun FolderRow(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
-    onOpenChapter: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -577,8 +574,7 @@ private fun ChapterRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .combinedClickable(onClick = onOpenChapter),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(

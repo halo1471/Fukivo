@@ -5,11 +5,6 @@
     <string name="nav_capture">Yakala</string>
     <string name="nav_settings">Ayarlar</string>
 
-    <string name="nav_reader">Okuyucu</string>
-    <string name="reader_page_failed">Yüklenemedi, dokun tekrar dene</string>
-    <string name="reader_next_chapter">Sonraki bölüm</string>
-    <string name="reader_previous_chapter">Önceki bölüm</string>
-
     <string name="library_title">Kütüphane</string>
     <string name="library_empty">Henüz bir şey yok</string>
     <string name="library_new_folder">Yeni klasör</string>

@@ -12,10 +12,7 @@ import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.FolderDao
 import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
-import com.example.panelceviri.data.local.ReadingProgressDao
-import com.example.panelceviri.data.reader.RoomReadingProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
-import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import dagger.Module
 import dagger.Provides
@@ -38,10 +35,7 @@ object AppModule {
             context,
             PanelCeviriDatabase::class.java,
             PanelCeviriDatabase.NAME,
-        ).addMigrations(
-            PanelCeviriDatabase.MIGRATION_1_2,
-            PanelCeviriDatabase.MIGRATION_2_3,
-        ).build()
+        ).addMigrations(PanelCeviriDatabase.MIGRATION_1_2).build()
 
     @Provides
     fun provideFolderDao(database: PanelCeviriDatabase): FolderDao = database.folderDao()
@@ -51,15 +45,6 @@ object AppModule {
 
     @Provides
     fun providePageDao(database: PanelCeviriDatabase): PageDao = database.pageDao()
-
-    @Provides
-    fun provideReadingProgressDao(database: PanelCeviriDatabase): ReadingProgressDao =
-        database.readingProgressDao()
-
-    @Provides
-    @Singleton
-    fun provideReadingProgressStore(dao: ReadingProgressDao): ReadingProgressStore =
-        RoomReadingProgressStore(dao)
 
     @Provides
     @Singleton
