@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +65,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -236,18 +238,13 @@ fun CaptureScreen(
     }
 
     val previewUserAgent = if (state.desktopMode) DESKTOP_USER_AGENT else originalUserAgent
+    val showStartPrompt = state.pageUrl.isBlank() && !state.isScanning && !state.showResults
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
                 UrlToolbar(
                     state = state,
                     menuOpen = menuOpen,
@@ -260,52 +257,69 @@ fun CaptureScreen(
                     onRefresh = { if (state.pageUrl.isNotBlank()) webView.reload() },
                     onToggleDesktopMode = viewModel::toggleDesktopMode,
                 )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    AndroidView(
-                        factory = { webView },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    if (state.isScanning) {
-                        ScanningOverlay(
-                            progress = state.scanProgress,
-                            onCancel = ::cancelScan,
-                        )
-                    }
-                }
-
+            },
+            bottomBar = {
                 CaptureBottomBar(
                     selector = state.selector,
                     onSelectorChanged = viewModel::onSelectorChanged,
                     onFindPages = ::startScan,
                     enabled = !state.isScanning,
                 )
-            }
-
-            if (state.showResults) {
-                Surface(
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                AndroidView(
+                    factory = { webView },
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    CaptureResultsContent(
-                        state = state,
-                        userAgent = previewUserAgent,
-                        onBack = viewModel::backToWeb,
-                        onToggleImage = viewModel::toggleImage,
-                        onToggleAll = viewModel::toggleSelectAll,
-                        onMoveImage = viewModel::moveImage,
-                        onChapterNameChanged = viewModel::onChapterNameChanged,
-                        onFolderSelected = viewModel::selectTargetFolder,
-                        onSave = viewModel::saveSession,
+                )
+
+                if (showStartPrompt) {
+                    CaptureStartPrompt(
+                        urlText = state.urlText,
+                        onUrlChanged = viewModel::onUrlChanged,
+                        onGo = { loadUrl(state.urlText) },
+                        onPaste = ::pasteFromClipboard,
+                    )
+                }
+
+                if (state.isScanning) {
+                    ScanningOverlay(
+                        progress = state.scanProgress,
+                        onCancel = ::cancelScan,
                     )
                 }
             }
         }
+
+        if (state.showResults) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                CaptureResultsContent(
+                    state = state,
+                    userAgent = previewUserAgent,
+                    onBack = viewModel::backToWeb,
+                    onToggleImage = viewModel::toggleImage,
+                    onToggleAll = viewModel::toggleSelectAll,
+                    onMoveImage = viewModel::moveImage,
+                    onChapterNameChanged = viewModel::onChapterNameChanged,
+                    onFolderSelected = viewModel::selectTargetFolder,
+                    onSave = viewModel::saveSession,
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp),
+        )
     }
 }
 
@@ -483,6 +497,76 @@ private fun CaptureBottomBar(
                     .height(48.dp),
             ) {
                 Text(stringResource(R.string.capture_find_pages))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptureStartPrompt(
+    urlText: String,
+    onUrlChanged: (String) -> Unit,
+    onGo: () -> Unit,
+    onPaste: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.capture_url_label),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = stringResource(R.string.capture_start_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = onUrlChanged,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.capture_url_hint)) },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go,
+                    ),
+                    keyboardActions = KeyboardActions(onGo = { onGo() }),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onPaste,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.capture_paste))
+                    }
+                    Button(
+                        onClick = onGo,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.capture_go))
+                    }
+                }
             }
         }
     }

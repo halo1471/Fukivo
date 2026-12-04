@@ -34,6 +34,8 @@
     <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
 
     <string name="capture_url_hint">https://…</string>
+    <string name="capture_url_label">Bölüm URL\'si</string>
+    <string name="capture_start_hint">Manhwa bölüm sayfasının adresini yapıştırın.</string>
     <string name="capture_go">Git</string>
     <string name="capture_paste">Yapıştır</string>
     <string name="capture_back">Geri</string>
