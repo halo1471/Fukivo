@@ -103,6 +103,25 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun renameChapter(chapterId: Long, newName: String) {
+        perform {
+            repository.renameChapter(chapterId, newName)
+        }
+    }
+
+    fun deleteChapter(chapterId: Long) {
+        perform {
+            repository.deleteChapter(chapterId)
+        }
+    }
+
+    fun moveChapters(chapterIds: Set<Long>, targetParentId: Long?) {
+        if (chapterIds.isEmpty()) return
+        perform {
+            repository.moveChapters(chapterIds, targetParentId)
+        }
+    }
+
     fun clearNotice() {
         notice.value = null
     }

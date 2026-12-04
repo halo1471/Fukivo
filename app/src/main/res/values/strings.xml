@@ -29,6 +29,13 @@
     <string name="library_delete_title">Silinsin mi?</string>
     <string name="library_delete_message">%1$d öğe içindekilerle birlikte diskten silinecek. Bu işlem geri alınamaz.</string>
 
+    <string name="chapter_rename_title">Bölüm adı</string>
+    <string name="chapter_rename_message">Yeni bölüm adı</string>
+    <string name="chapter_delete_title">Bölümü sil</string>
+    <string name="chapter_delete_message">Bölümü ve sayfalarını diskten silinsin mi?</string>
+    <string name="chapter_move_title">Bölümü taşı</string>
+    <string name="chapter_move_target">Hedef klasör</string>
+
     <string name="library_invalid_name">Klasör adı geçersiz.</string>
     <string name="library_error_generic">İşlem tamamlanamadı.</string>
     <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>

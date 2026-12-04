@@ -42,4 +42,13 @@ interface LibraryRepository {
      * Klasörleri içerikleriyle birlikte diskten ve veritabanından siler.
      */
     suspend fun deleteFolders(folderIds: Set<Long>)
+
+    /** Bölümü diskte ve veritabanında yeniden adlandırır. Çakışma "(2)" ek alır. */
+    suspend fun renameChapter(chapterId: Long, newName: String): Chapter
+
+    /** Bölümü içerikleriyle birlikte diskten ve veritabanından siler. */
+    suspend fun deleteChapter(chapterId: Long)
+
+    /** Bölüm(leri) başka klasöre taşır; disk + DB `folderId` + sayfa yolları güncellenir. */
+    suspend fun moveChapters(chapterIds: Set<Long>, targetParentId: Long?)
 }

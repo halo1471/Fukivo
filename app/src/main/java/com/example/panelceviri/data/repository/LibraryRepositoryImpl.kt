@@ -3,6 +3,7 @@ package com.example.panelceviri.data.repository
 import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.FolderDao
+import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.domain.library.InvalidMoveException
@@ -11,6 +12,7 @@ import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.repository.LibraryRepository
+import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,7 @@ class LibraryRepositoryImpl(
     private val folderDao: FolderDao,
     private val chapterDao: ChapterDao,
     private val fileStore: LibraryFileStore,
+    private val pageDao: PageDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
 ) : LibraryRepository {
@@ -185,6 +188,117 @@ class LibraryRepositoryImpl(
             val directory = fileStore.directoryFor(chainNames(all, folderId))
             fileStore.deleteDirectory(directory)
             folderDao.deleteById(folder.id)
+        }
+    }
+
+    override suspend fun renameChapter(chapterId: Long, newName: String): Chapter =
+        withContext(ioDispatcher) {
+            val chapter = chapterDao.getById(chapterId)
+                ?: throw IllegalArgumentException("Bölüm bulunamadı")
+            val safeName = validName(newName)
+
+            val all = foldersById()
+            val oldDirectory = fileStore.chapterDirectory(
+                chainNames(all, chapter.folderId),
+                chapter.title,
+            )
+            val sourceExisted = oldDirectory.exists()
+            val reservedNames = chapterDao.getByFolder(chapter.folderId)
+                .filter { it.id != chapterId }
+                .mapTo(mutableSetOf()) { it.title }
+
+            val newDirectory = fileStore.renameDirectory(
+                source = oldDirectory,
+                desiredName = safeName,
+                reservedNames = reservedNames,
+            )
+
+            val updated = chapter.copy(title = newDirectory.name)
+            try {
+                chapterDao.update(updated)
+            } catch (throwable: Throwable) {
+                if (sourceExisted) {
+                    newDirectory.renameTo(oldDirectory)
+                } else {
+                    newDirectory.deleteRecursively()
+                }
+                throw throwable
+            }
+
+            recomputePagePaths(chapterId, newDirectory)
+            updated.toDomain()
+        }
+
+    override suspend fun deleteChapter(chapterId: Long) = withContext(ioDispatcher) {
+        val chapter = chapterDao.getById(chapterId) ?: return@withContext
+        val all = foldersById()
+        val directory = fileStore.chapterDirectory(chainNames(all, chapter.folderId), chapter.title)
+        if (directory.exists()) {
+            fileStore.deleteDirectory(directory)
+        }
+        pageDao?.deleteByChapter(chapterId)
+        chapterDao.deleteById(chapterId)
+    }
+
+    override suspend fun moveChapters(chapterIds: Set<Long>, targetParentId: Long?) =
+        withContext(ioDispatcher) {
+            if (chapterIds.isEmpty() || targetParentId == null) return@withContext
+
+            val all = foldersById()
+            if (targetParentId !in all) {
+                throw IllegalArgumentException("Hedef klasör bulunamadı")
+            }
+
+            val targetDirectory = fileStore.directoryFor(chainNames(all, targetParentId))
+
+            chapterIds.forEach { chapterId ->
+                val currentFolders = foldersById()
+                val chapter = chapterDao.getById(chapterId) ?: return@forEach
+                if (chapter.folderId == targetParentId) return@forEach
+
+                val sourceDirectory = fileStore.chapterDirectory(
+                    chainNames(currentFolders, chapter.folderId),
+                    chapter.title,
+                )
+                val sourceExisted = sourceDirectory.exists()
+                val reservedNames = chapterDao.getByFolder(targetParentId)
+                    .filter { it.id != chapterId }
+                    .mapTo(mutableSetOf()) { it.title }
+
+                val destination = fileStore.moveDirectory(
+                    source = sourceDirectory,
+                    targetParent = targetDirectory,
+                    desiredName = chapter.title,
+                    reservedNames = reservedNames,
+                )
+
+                val updated = chapter.copy(
+                    folderId = targetParentId,
+                    title = destination.name,
+                )
+                try {
+                    chapterDao.update(updated)
+                } catch (throwable: Throwable) {
+                    if (sourceExisted) {
+                        destination.renameTo(sourceDirectory)
+                    } else {
+                        destination.deleteRecursively()
+                    }
+                    throw throwable
+                }
+
+                recomputePagePaths(chapterId, destination)
+            }
+        }
+
+    private suspend fun recomputePagePaths(chapterId: Long, chapterDirectory: File) {
+        val pages = pageDao?.getByChapter(chapterId).orEmpty()
+        pages.forEach { page ->
+            val fileName = File(page.originalPath).name
+            val newPath = File(chapterDirectory, fileName).absolutePath
+            if (newPath != page.originalPath) {
+                pageDao?.update(page.copy(originalPath = newPath))
+            }
         }
     }
 

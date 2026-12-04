@@ -57,10 +57,12 @@ object AppModule {
         folderDao: FolderDao,
         chapterDao: ChapterDao,
         fileStore: LibraryFileStore,
+        pageDao: PageDao,
     ): LibraryRepository = LibraryRepositoryImpl(
         folderDao = folderDao,
         chapterDao = chapterDao,
         fileStore = fileStore,
+        pageDao = pageDao,
     )
 
     @Provides

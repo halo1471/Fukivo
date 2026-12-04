@@ -89,6 +89,9 @@ fun LibraryScreen(
     var renameTarget by remember { mutableStateOf<Folder?>(null) }
     var moveTargetIds by remember { mutableStateOf<Set<Long>?>(null) }
     var deleteTargetIds by remember { mutableStateOf<Set<Long>?>(null) }
+    var chapterRenameTarget by remember { mutableStateOf<Chapter?>(null) }
+    var chapterMoveTarget by remember { mutableStateOf<Chapter?>(null) }
+    var chapterDeleteTarget by remember { mutableStateOf<Chapter?>(null) }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
@@ -252,7 +255,12 @@ fun LibraryScreen(
                             items = state.chapters,
                             key = { chapter -> "chapter-${chapter.id}" },
                         ) { chapter ->
-                            ChapterRow(chapter = chapter)
+                            ChapterRow(
+    chapter = chapter,
+    onRename = { chapterRenameTarget = chapter },
+    onMove = { chapterMoveTarget = chapter },
+    onDelete = { chapterDeleteTarget = chapter },
+)
                         }
                     }
                 }
@@ -319,6 +327,46 @@ fun LibraryScreen(
             onConfirm = {
                 deleteTargetIds = null
                 viewModel.deleteFolders(ids)
+            },
+        )
+    }
+
+    chapterRenameTarget?.let { chapter ->
+        ChapterRenameDialog(
+            chapter = chapter,
+            onDismiss = { chapterRenameTarget = null },
+            onConfirm = { name ->
+                chapterRenameTarget = null
+                viewModel.renameChapter(chapter.id, name)
+            },
+        )
+    }
+
+    chapterDeleteTarget?.let { chapter ->
+        ChapterDeleteDialog(
+            chapter = chapter,
+            onDismiss = { chapterDeleteTarget = null },
+            onConfirm = {
+                chapterDeleteTarget = null
+                viewModel.deleteChapter(chapter.id)
+            },
+        )
+    }
+
+    chapterMoveTarget?.let { chapter ->
+        FolderPickerDialog(
+            allFolders = state.allFolders,
+            excludedIds = emptySet(),
+            initialTargetId = null,
+            title = stringResource(R.string.chapter_move_title),
+            targetLabel = stringResource(R.string.chapter_move_target),
+            confirmLabel = stringResource(R.string.library_move),
+            onDismiss = { chapterMoveTarget = null },
+            onConfirm = { targetParentId ->
+                chapterMoveTarget = null
+                if (targetParentId != null) {
+                    viewModel.moveChapters(setOf(chapter.id), targetParentId)
+                }
             },
         )
     }
@@ -510,7 +558,14 @@ private fun FolderRow(
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapter) {
+private fun ChapterRow(
+    chapter: Chapter,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -540,6 +595,56 @@ private fun ChapterRow(chapter: Chapter) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = null,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.library_rename)) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Edit, contentDescription = null)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.library_move)) },
+                        onClick = {
+                            menuOpen = false
+                            onMove()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.library_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                    )
+                }
             }
         }
     }
@@ -613,6 +718,88 @@ private fun DeleteFoldersDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.library_delete_title)) },
         text = { Text(stringResource(R.string.library_delete_message, count)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = stringResource(R.string.library_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ChapterRenameDialog(
+    chapter: Chapter,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(chapter.title) { mutableStateOf(chapter.title) }
+    val safeName = LibraryNaming.sanitizeName(name)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chapter_rename_title)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.chapter_rename_message)) },
+                    singleLine = true,
+                    isError = name.isNotBlank() && safeName.isBlank(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+                if (name.isNotBlank() && safeName.isBlank()) {
+                    Text(
+                        text = stringResource(R.string.library_invalid_name),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = safeName.isNotBlank(),
+                onClick = { onConfirm(name) },
+            ) {
+                Text(stringResource(R.string.library_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ChapterDeleteDialog(
+    chapter: Chapter,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chapter_delete_title)) },
+        text = { Text(stringResource(R.string.chapter_delete_message)) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
