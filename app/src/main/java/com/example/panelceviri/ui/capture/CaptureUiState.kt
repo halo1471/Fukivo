@@ -2,6 +2,7 @@ package com.example.panelceviri.ui.capture
 
 import com.example.panelceviri.domain.capture.CaptureImage
 import com.example.panelceviri.domain.capture.CaptureReadingMode
+import com.example.panelceviri.domain.download.DownloadState
 import com.example.panelceviri.domain.model.Folder
 
 data class CaptureUiState(
@@ -24,19 +25,25 @@ data class CaptureUiState(
     val allFolders: List<Folder> = emptyList(),
     val readingMode: CaptureReadingMode = CaptureReadingMode.UNKNOWN,
     val notice: CaptureNotice? = null,
+    val download: DownloadState = DownloadState(),
+    val isPreparingSave: Boolean = false,
+    val showDuplicateWarning: Boolean = false,
 ) {
     /** Yer tutucu (yüklenemeyen) sayfalar seçilemez ve indirilemez. */
     val selectableImages: List<CaptureImage> get() = images.filter { it.isSelectable }
     val selectedCount: Int get() = selectableImages.count { it.url in selectedUrls }
     val allSelected: Boolean
         get() = selectableImages.isNotEmpty() && selectedCount == selectableImages.size
-    val canSave: Boolean get() = selectedCount > 0 && chapterName.isNotBlank()
+    val canSave: Boolean
+        get() = selectedCount > 0 && chapterName.isNotBlank() && !download.isActive && !isPreparingSave
 }
 
 enum class CaptureNotice {
     NO_IMAGES,
     SCAN_FAILED,
     SAVE_INVALID,
-    SESSION_LOGGED,
+    TARGET_FOLDER_REQUIRED,
+    INSUFFICIENT_STORAGE,
+    BLOB_FAILED,
     PAGED_MODE,
 }

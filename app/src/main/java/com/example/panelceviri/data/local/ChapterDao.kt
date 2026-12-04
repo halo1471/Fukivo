@@ -20,6 +20,9 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ChapterEntity?
 
+    @Query("SELECT * FROM chapters WHERE sourceUrl = :sourceUrl LIMIT 1")
+    suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity?
+
     @Insert
     suspend fun insert(chapter: ChapterEntity): Long
 
@@ -31,6 +34,9 @@ interface ChapterDao {
 
     @Delete
     suspend fun delete(chapter: ChapterEntity)
+
+    @Query("DELETE FROM chapters WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM chapters WHERE folderId = :folderId")
     suspend fun deleteByFolder(folderId: Long)

@@ -17,6 +17,15 @@ interface LibraryRepository {
 
     suspend fun getFolder(folderId: Long): Folder?
 
+    /** Bir klasörün kökten kendisine kadar ad zincirini döndürür. */
+    suspend fun getFolderPathNames(folderId: Long?): List<String>
+
+    /** Aynı kaynak URL ile kayıtlı bölümü bulur (yinelenen indirme uyarısı için). */
+    suspend fun findChapterBySourceUrl(sourceUrl: String): Chapter?
+
+    /** Kök seviyede [name] klasörünü bulur, yoksa oluşturur. */
+    suspend fun ensureRootFolder(name: String): Folder
+
     suspend fun createFolder(parentId: Long?, name: String): Folder
 
     /**

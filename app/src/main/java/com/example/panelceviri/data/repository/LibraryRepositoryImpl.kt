@@ -42,6 +42,25 @@ class LibraryRepositoryImpl(
         folderDao.getById(folderId)?.toDomain()
     }
 
+    override suspend fun getFolderPathNames(folderId: Long?): List<String> =
+        withContext(ioDispatcher) {
+            if (folderId == null) emptyList() else chainNames(foldersById(), folderId)
+        }
+
+    override suspend fun findChapterBySourceUrl(sourceUrl: String): Chapter? =
+        withContext(ioDispatcher) {
+            if (sourceUrl.isBlank()) {
+                null
+            } else {
+                chapterDao.getBySourceUrl(sourceUrl)?.toDomain()
+            }
+        }
+
+    override suspend fun ensureRootFolder(name: String): Folder = withContext(ioDispatcher) {
+        val safeName = validName(name)
+        folderDao.getRootByName(safeName)?.toDomain() ?: createFolder(parentId = null, name = safeName)
+    }
+
     override suspend fun createFolder(parentId: Long?, name: String): Folder =
         withContext(ioDispatcher) {
             val all = foldersById()

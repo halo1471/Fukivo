@@ -22,6 +22,9 @@ interface FolderDao {
     @Query("SELECT * FROM folders WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): FolderEntity?
 
+    @Query("SELECT * FROM folders WHERE parentId IS NULL AND name = :name LIMIT 1")
+    suspend fun getRootByName(name: String): FolderEntity?
+
     @Query(
         "SELECT * FROM folders WHERE (:parentId IS NULL AND parentId IS NULL) " +
             "OR parentId = :parentId ORDER BY name COLLATE NOCASE",

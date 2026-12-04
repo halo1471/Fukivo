@@ -183,6 +183,9 @@ class LibraryRepositoryTest {
 
         override suspend fun getById(id: Long): FolderEntity? = folders[id]
 
+        override suspend fun getRootByName(name: String): FolderEntity? =
+            folders.values.firstOrNull { it.parentId == null && it.name == name }
+
         override suspend fun getChildren(parentId: Long?): List<FolderEntity> =
             folders.values.filter { it.parentId == parentId }
 
@@ -233,6 +236,9 @@ class LibraryRepositoryTest {
 
         override suspend fun getById(id: Long): ChapterEntity? = chapters[id]
 
+        override suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity? =
+            chapters.values.firstOrNull { it.sourceUrl == sourceUrl }
+
         override suspend fun insert(chapter: ChapterEntity): Long {
             val id = nextId++
             chapters[id] = chapter.copy(id = id)
@@ -250,6 +256,11 @@ class LibraryRepositoryTest {
 
         override suspend fun delete(chapter: ChapterEntity) {
             chapters.remove(chapter.id)
+            revision.value++
+        }
+
+        override suspend fun deleteById(id: Long) {
+            chapters.remove(id)
             revision.value++
         }
 

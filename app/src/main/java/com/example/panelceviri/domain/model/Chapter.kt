@@ -15,6 +15,8 @@ data class Chapter(
 
 object ChapterStatus {
     const val PENDING = "pending"
+    /** Ham sayfalar indirildi, henüz OCR/çeviri yapılmadı. */
+    const val RAW = "RAW"
     const val CAPTURED = "captured"
     const val TRANSLATING = "translating"
     const val TRANSLATED = "translated"

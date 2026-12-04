@@ -64,7 +64,17 @@ fun PanelCeviriApp() {
                 LibraryScreen()
             }
             composable(PanelCeviriDestination.CAPTURE.route) {
-                CaptureScreen()
+                CaptureScreen(
+                    onOpenLibrary = {
+                        navController.navigate(PanelCeviriDestination.LIBRARY.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                )
             }
             composable(PanelCeviriDestination.SETTINGS.route) {
                 SettingsScreen()

@@ -74,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.domain.capture.CaptureImageType
 import com.example.panelceviri.domain.capture.CaptureUrls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -84,6 +85,7 @@ import org.json.JSONObject
 @Composable
 fun CaptureScreen(
     modifier: Modifier = Modifier,
+    onOpenLibrary: () -> Unit = {},
     viewModel: CaptureViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -100,10 +102,13 @@ fun CaptureScreen(
         }
     }
     val bridge = remember(viewModel) { CaptureBridge(viewModel::onScanResult) }
-    val webView = remember(context, bridge) {
+    val blobBridge = remember { BlobBridge() }
+    var blobResolver by remember { mutableStateOf<BlobResolver?>(null) }
+    val webView = remember(context, bridge, blobBridge) {
         createWebView(
             context = context,
             bridge = bridge,
+            blobBridge = blobBridge,
             onPageStarted = viewModel::onPageStarted,
             onPageFinished = { url ->
                 viewModel.onPageFinished(url)
@@ -119,7 +124,9 @@ fun CaptureScreen(
     val noImagesMessage = stringResource(R.string.capture_no_images)
     val scanFailedMessage = stringResource(R.string.capture_scan_failed)
     val saveInvalidMessage = stringResource(R.string.capture_save_invalid)
-    val sessionLoggedMessage = stringResource(R.string.capture_session_logged)
+    val targetFolderMessage = stringResource(R.string.capture_target_folder_required)
+    val storageMessage = stringResource(R.string.capture_storage_low)
+    val blobFailedMessage = stringResource(R.string.capture_blob_failed)
     val pagedModeMessage = stringResource(R.string.capture_paged_mode_warning)
 
     LaunchedEffect(state.notice) {
@@ -127,7 +134,9 @@ fun CaptureScreen(
             CaptureNotice.NO_IMAGES -> noImagesMessage
             CaptureNotice.SCAN_FAILED -> scanFailedMessage
             CaptureNotice.SAVE_INVALID -> saveInvalidMessage
-            CaptureNotice.SESSION_LOGGED -> sessionLoggedMessage
+            CaptureNotice.TARGET_FOLDER_REQUIRED -> targetFolderMessage
+            CaptureNotice.INSUFFICIENT_STORAGE -> storageMessage
+            CaptureNotice.BLOB_FAILED -> blobFailedMessage
             CaptureNotice.PAGED_MODE -> pagedModeMessage
             null -> return@LaunchedEffect
         }
@@ -186,7 +195,11 @@ fun CaptureScreen(
     DisposableEffect(webView) {
         onDispose {
             viewModel.cancelScan()
+            viewModel.setPreparingSave(false)
+            blobResolver?.abandon()
+            blobResolver = null
             webView.removeJavascriptInterface(BRIDGE_NAME)
+            webView.removeJavascriptInterface(BLOB_BRIDGE_NAME)
             webView.stopLoading()
             webView.destroy()
         }
@@ -272,6 +285,55 @@ fun CaptureScreen(
     val previewUserAgent = if (state.desktopMode) DESKTOP_USER_AGENT else originalUserAgent
     val showStartPrompt = state.pageUrl.isBlank() && !state.isScanning && !state.showResults
 
+    fun startSave() {
+        val current = viewModel.uiState.value
+        if (current.isPreparingSave || current.download.isActive) return
+        val selected = current.images.filter { it.url in current.selectedUrls }
+        val blobUrls = selected
+            .filter { it.type == CaptureImageType.BLOB }
+            .map { it.url }
+        if (blobUrls.isEmpty()) {
+            viewModel.requestSave(previewUserAgent, selected)
+            return
+        }
+        if (selected.isEmpty() || current.chapterName.isBlank() || current.targetFolderId == null) {
+            viewModel.requestSave(previewUserAgent, selected)
+            return
+        }
+
+        viewModel.setPreparingSave(true)
+        val resolver = BlobResolver(webView, blobBridge) { resolved ->
+            webView.post {
+                blobResolver = null
+                viewModel.setPreparingSave(false)
+                val converted = selected.map { image ->
+                    if (image.type == CaptureImageType.BLOB) {
+                        val data = resolved[image.url]
+                        if (data == null) image else image.copy(
+                            url = data,
+                            type = CaptureImageType.DATA,
+                        )
+                    } else {
+                        image
+                    }
+                }
+                if (converted.any { it.type == CaptureImageType.BLOB }) {
+                    viewModel.onBlobResolutionFailed()
+                } else {
+                    viewModel.requestSave(previewUserAgent, converted)
+                }
+            }
+        }
+        blobResolver = resolver
+        resolver.start(blobUrls)
+    }
+
+    fun cancelPreparation() {
+        blobResolver?.abandon()
+        blobResolver = null
+        viewModel.setPreparingSave(false)
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -342,7 +404,18 @@ fun CaptureScreen(
                     onChapterNameChanged = viewModel::onChapterNameChanged,
                     onFolderSelected = viewModel::selectTargetFolder,
                     onCreateFolder = viewModel::createFolder,
-                    onSave = viewModel::saveSession,
+                    onSave = ::startSave,
+                    onCancelDownload = viewModel::cancelDownload,
+                    onRetryFailed = viewModel::retryFailedPages,
+                    onSaveWithoutFailures = viewModel::saveWithoutFailedPages,
+                    onDismissDownload = viewModel::dismissDownloadResult,
+                    onConfirmDuplicate = viewModel::confirmDuplicateSave,
+                    onDismissDuplicate = viewModel::dismissDuplicateWarning,
+                    onCancelPreparation = ::cancelPreparation,
+                    onOpenLibrary = {
+                        viewModel.dismissDownloadResult()
+                        onOpenLibrary()
+                    },
                 )
             }
         }
@@ -648,6 +721,7 @@ private fun ScanningOverlay(
 private fun createWebView(
     context: Context,
     bridge: CaptureBridge,
+    blobBridge: BlobBridge,
     onPageStarted: (String) -> Unit,
     onPageFinished: (String) -> Unit,
     onProgress: (Int) -> Unit,
@@ -668,6 +742,7 @@ private fun createWebView(
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     addJavascriptInterface(bridge, BRIDGE_NAME)
+    addJavascriptInterface(blobBridge, BLOB_BRIDGE_NAME)
 
     webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

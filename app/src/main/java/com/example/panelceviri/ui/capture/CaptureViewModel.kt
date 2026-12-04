@@ -1,13 +1,21 @@
 package com.example.panelceviri.ui.capture
 
+import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.capture.CaptureResultParser
+import com.example.panelceviri.data.download.ChapterDownloadManager
+import com.example.panelceviri.data.download.ChapterDownloadService
+import com.example.panelceviri.domain.capture.CaptureImage
 import com.example.panelceviri.domain.capture.CaptureReadingMode
-import com.example.panelceviri.domain.capture.CaptureSession
+import com.example.panelceviri.domain.download.ChapterDownloadRequest
+import com.example.panelceviri.domain.download.DuplicateChapterPolicy
 import com.example.panelceviri.domain.repository.LibraryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,15 +28,19 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class CaptureViewModel @Inject constructor(
     private val repository: LibraryRepository,
+    private val downloadManager: ChapterDownloadManager,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val state = MutableStateFlow(CaptureUiState())
+    private var pendingSave: ChapterDownloadRequest? = null
 
     val uiState: StateFlow<CaptureUiState> = combine(
         state,
         repository.observeAllFolders(),
-    ) { current, folders ->
-        current.copy(allFolders = folders)
+        downloadManager.state,
+    ) { current, folders, download ->
+        current.copy(allFolders = folders, download = download)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -236,27 +248,107 @@ class CaptureViewModel @Inject constructor(
         }
     }
 
-    fun saveSession() {
+    fun setPreparingSave(value: Boolean) {
+        state.update { it.copy(isPreparingSave = value) }
+    }
+
+    fun onBlobResolutionFailed() {
+        state.update {
+            it.copy(
+                isPreparingSave = false,
+                notice = CaptureNotice.BLOB_FAILED,
+            )
+        }
+    }
+
+    /**
+     * Seçili sayfaları indirme kuyruğuna hazırlar. [selectedImages] verilmişse
+     * blob URL'leri data URL'lerine çevrilmiş hâlde gelir; verilmemişse mevcut
+     * seçim kullanılır.
+     */
+    fun requestSave(userAgent: String, selectedImages: List<CaptureImage>? = null) {
         val current = state.value
-        val selected = current.images.filter { it.url in current.selectedUrls }
+        if (current.download.isActive) return
+
+        val selected = selectedImages
+            ?: current.images.filter { image -> image.url in current.selectedUrls }
         if (selected.isEmpty() || current.chapterName.isBlank()) {
             state.update { it.copy(notice = CaptureNotice.SAVE_INVALID) }
             return
         }
-
-        val folderName = current.targetFolderId?.let { id ->
-            current.allFolders.firstOrNull { it.id == id }?.name
+        val folderId = current.targetFolderId
+        if (folderId == null) {
+            state.update { it.copy(notice = CaptureNotice.TARGET_FOLDER_REQUIRED) }
+            return
         }
-        val session = CaptureSession(
+        if (!hasEnoughStorage(selected.size)) {
+            state.update { it.copy(notice = CaptureNotice.INSUFFICIENT_STORAGE) }
+            return
+        }
+
+        val request = ChapterDownloadRequest(
+            id = UUID.randomUUID().toString(),
             chapterName = current.chapterName.trim(),
-            folderId = current.targetFolderId,
-            folderName = folderName,
+            folderId = folderId,
             pageUrl = current.pageUrl,
             pageTitle = current.pageTitle,
+            userAgent = userAgent,
             images = selected,
         )
-        Log.i(TAG, "CaptureSession hazır: $session")
-        state.update { it.copy(notice = CaptureNotice.SESSION_LOGGED) }
+
+        viewModelScope.launch {
+            val existing = runCatching {
+                repository.findChapterBySourceUrl(current.pageUrl)
+            }.getOrNull()
+            if (DuplicateChapterPolicy.shouldWarn(existing?.id, allowDuplicate = false)) {
+                pendingSave = request
+                state.update { it.copy(showDuplicateWarning = true) }
+            } else {
+                startDownload(request)
+            }
+        }
+    }
+
+    fun confirmDuplicateSave() {
+        val pending = pendingSave ?: return
+        pendingSave = null
+        state.update { it.copy(showDuplicateWarning = false) }
+        startDownload(pending.copy(allowDuplicate = true))
+    }
+
+    fun dismissDuplicateWarning() {
+        pendingSave = null
+        state.update { it.copy(showDuplicateWarning = false) }
+    }
+
+    fun cancelDownload() {
+        downloadManager.cancel()
+    }
+
+    fun retryFailedPages() {
+        ChapterDownloadService.start(context)
+        downloadManager.retryFailed()
+    }
+
+    fun saveWithoutFailedPages() {
+        ChapterDownloadService.start(context)
+        downloadManager.saveWithoutFailures()
+    }
+
+    fun dismissDownloadResult() {
+        downloadManager.reset()
+    }
+
+    private fun startDownload(request: ChapterDownloadRequest) {
+        downloadManager.reset()
+        ChapterDownloadService.start(context)
+        downloadManager.enqueue(request)
+    }
+
+    private fun hasEnoughStorage(pageCount: Int): Boolean {
+        val required = pageCount.toLong() * ESTIMATED_PAGE_BYTES
+        val stat = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull() ?: return true
+        return stat.availableBytes >= required
     }
 
     fun consumeNotice() {
@@ -266,5 +358,8 @@ class CaptureViewModel @Inject constructor(
     private companion object {
         const val TAG = "PanelCeviriCapture"
         const val DEFAULT_CHAPTER_NAME = "Bölüm"
+
+        /** Sayfa başına kaba tahmin; indirme öncesi boş alan uyarısı için. */
+        const val ESTIMATED_PAGE_BYTES = 1_500_000L
     }
 }

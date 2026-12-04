@@ -58,7 +58,7 @@
     <string name="capture_target_folder">Hedef klasör</string>
     <string name="capture_choose">Seç</string>
     <string name="capture_save">Kaydet</string>
-    <string name="capture_save_note">İndirme Adım 3’te eklenecek.</string>
+    <string name="capture_save_note">Seçilen sayfalar hedef klasöre indirilir; orijinal görseller değiştirilmez.</string>
     <string name="capture_blob_badge">BLOB</string>
     <string name="capture_data_badge">DATA</string>
     <string name="capture_failed_badge">Yüklenemedi</string>
@@ -68,7 +68,39 @@
     <string name="capture_scan_failed">Sayfalar taranamadı. Seçici girmeyi dene.</string>
     <string name="capture_paged_mode_warning">Bu site sayfalı modda, okuyucu ayarlarından uzun şerit moduna geçip tekrar dene.</string>
     <string name="capture_save_invalid">Bölüm adı girin ve en az bir görsel seçin.</string>
-    <string name="capture_session_logged">Oturum oluşturuldu. İndirme bir sonraki adımda.</string>
+    <string name="capture_target_folder_required">Önce bir hedef klasör seçin.</string>
+    <string name="capture_storage_low">Boş depolama alanı yetersiz olabilir. Yer açıp tekrar deneyin.</string>
+    <string name="capture_blob_failed">BLOB görselleri okunamadı. Sayfayı yenileyip tekrar deneyin.</string>
+
+    <string name="capture_preparing_title">Hazırlanıyor</string>
+    <string name="capture_preparing_blob">BLOB görselleri WebView üzerinden okunuyor…</string>
+    <string name="capture_duplicate_title">Bölüm zaten kayıtlı</string>
+    <string name="capture_duplicate_message">Bu bölüm zaten kütüphanede, yine de kaydet?</string>
+    <string name="capture_duplicate_confirm">Yine de kaydet</string>
+
+    <string name="capture_download_title">Bölüm kaydediliyor</string>
+    <string name="capture_download_progress">%1$s: %2$d/%3$d</string>
+    <string name="capture_download_counts">Başarılı: %1$d · Hatalı: %2$d</string>
+    <string name="capture_download_speed">Hız: %1$s</string>
+    <string name="capture_partial_title">Bazı sayfalar indirilemedi</string>
+    <string name="capture_partial_message">%1$d sayfa indirilemedi. Ne yapmak istersiniz?</string>
+    <string name="capture_failure_line">• Sayfa %1$d: %2$s</string>
+    <string name="capture_failure_more">… ve %1$d hata daha</string>
+    <string name="capture_missing_pages">Eksik sayfa numaraları: %1$s</string>
+    <string name="capture_retry_failed">Hatalıları tekrar dene</string>
+    <string name="capture_save_without_failed">Hatalılar olmadan kaydet</string>
+    <string name="capture_done_title">Kaydedildi</string>
+    <string name="capture_done_message">%1$d sayfa kaydedildi.</string>
+    <string name="capture_open_library">Kütüphanede aç</string>
+    <string name="capture_close">Kapat</string>
+    <string name="capture_download_failed_title">İndirme başarısız</string>
+    <string name="capture_download_failed_message">Bölüm kaydedilemedi.</string>
+    <string name="capture_download_cancelled_title">İptal edildi</string>
+    <string name="capture_download_cancelled_message">İndirme iptal edildi, geçici dosyalar silindi.</string>
+
+    <string name="capture_download_notification_title">Bölüm kaydediliyor</string>
+    <string name="capture_download_channel_name">Bölüm indirmeleri</string>
+    <string name="capture_download_channel_description">Bölüm sayfaları indirilirken gösterilen bildirim.</string>
 
     <string name="settings_title">Ayarlar</string>
     <string name="settings_placeholder">Çeviri servisi ve görsel gönderimi ayarları burada yer alacak.</string>

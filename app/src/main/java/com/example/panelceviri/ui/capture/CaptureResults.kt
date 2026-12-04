@@ -28,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,8 +70,10 @@ import com.example.panelceviri.R
 import com.example.panelceviri.data.capture.DataUriDecoder
 import com.example.panelceviri.domain.capture.CaptureImage
 import com.example.panelceviri.domain.capture.CaptureImageType
+import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.ui.library.FolderPickerDialog
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Headers
@@ -86,6 +90,14 @@ fun CaptureResultsContent(
     onFolderSelected: (Long?) -> Unit,
     onCreateFolder: (String, (Long?) -> Unit) -> Unit,
     onSave: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onSaveWithoutFailures: () -> Unit,
+    onDismissDownload: () -> Unit,
+    onConfirmDuplicate: () -> Unit,
+    onDismissDuplicate: () -> Unit,
+    onCancelPreparation: () -> Unit,
+    onOpenLibrary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showFolderPicker by remember { mutableStateOf(false) }
@@ -235,6 +247,224 @@ fun CaptureResultsContent(
             onCreateFolder = onCreateFolder,
         )
     }
+
+    if (state.isPreparingSave) {
+        AlertDialog(
+            onDismissRequest = onCancelPreparation,
+            title = { Text(stringResource(R.string.capture_preparing_title)) },
+            text = { Text(stringResource(R.string.capture_preparing_blob)) },
+            confirmButton = {
+                TextButton(onClick = onCancelPreparation) {
+                    Text(stringResource(R.string.capture_cancel))
+                }
+            },
+        )
+    }
+
+    if (state.showDuplicateWarning) {
+        AlertDialog(
+            onDismissRequest = onDismissDuplicate,
+            title = { Text(stringResource(R.string.capture_duplicate_title)) },
+            text = { Text(stringResource(R.string.capture_duplicate_message)) },
+            confirmButton = {
+                TextButton(onClick = onConfirmDuplicate) {
+                    Text(stringResource(R.string.capture_duplicate_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDuplicate) {
+                    Text(stringResource(R.string.capture_cancel))
+                }
+            },
+        )
+    }
+
+    val download = state.download
+    when (download.phase) {
+        DownloadPhase.PREPARING,
+        DownloadPhase.DOWNLOADING,
+        DownloadPhase.SAVING,
+        -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(stringResource(R.string.capture_download_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(
+                                R.string.capture_download_progress,
+                                download.chapterName,
+                                download.completed + download.failed,
+                                download.total,
+                            ),
+                        )
+                        LinearProgressIndicator(
+                            progress = { download.progressPercent / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.capture_download_counts,
+                                download.completed,
+                                download.failed,
+                            ),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.capture_download_speed,
+                                formatSpeed(download.bytesPerSecond),
+                            ),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onCancelDownload) {
+                        Text(stringResource(R.string.capture_cancel))
+                    }
+                },
+            )
+        }
+
+        DownloadPhase.PARTIAL -> {
+            val shownFailures = download.failures.take(8)
+            val partialMessage = stringResource(
+                R.string.capture_partial_message,
+                download.failed,
+            )
+            val missingMessage = if (download.missingIndices.isEmpty()) {
+                ""
+            } else {
+                stringResource(
+                    R.string.capture_missing_pages,
+                    download.missingIndices.joinToString(", "),
+                )
+            }
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(stringResource(R.string.capture_partial_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(partialMessage)
+                        shownFailures.forEach { failure ->
+                            Text(
+                                text = stringResource(
+                                    R.string.capture_failure_line,
+                                    failure.index,
+                                    failure.reason,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (download.failures.size > shownFailures.size) {
+                            Text(
+                                text = stringResource(
+                                    R.string.capture_failure_more,
+                                    download.failures.size - shownFailures.size,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (missingMessage.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(missingMessage, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = onRetryFailed) {
+                            Text(stringResource(R.string.capture_retry_failed))
+                        }
+                        TextButton(onClick = onSaveWithoutFailures) {
+                            Text(stringResource(R.string.capture_save_without_failed))
+                        }
+                        TextButton(onClick = onCancelDownload) {
+                            Text(stringResource(R.string.capture_cancel))
+                        }
+                    }
+                },
+            )
+        }
+
+        DownloadPhase.DONE -> {
+            val missingMessage = if (download.missingIndices.isEmpty()) {
+                ""
+            } else {
+                stringResource(
+                    R.string.capture_missing_pages,
+                    download.missingIndices.joinToString(", "),
+                )
+            }
+            AlertDialog(
+                onDismissRequest = onDismissDownload,
+                title = { Text(stringResource(R.string.capture_done_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            stringResource(
+                                R.string.capture_done_message,
+                                download.savedPageCount,
+                            ),
+                        )
+                        if (missingMessage.isNotBlank()) {
+                            Text(missingMessage, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onOpenLibrary) {
+                        Text(stringResource(R.string.capture_open_library))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissDownload) {
+                        Text(stringResource(R.string.capture_close))
+                    }
+                },
+            )
+        }
+
+        DownloadPhase.FAILED -> {
+            AlertDialog(
+                onDismissRequest = onDismissDownload,
+                title = { Text(stringResource(R.string.capture_download_failed_title)) },
+                text = {
+                    Text(
+                        download.message
+                            ?: stringResource(R.string.capture_download_failed_message),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismissDownload) {
+                        Text(stringResource(R.string.capture_close))
+                    }
+                },
+            )
+        }
+
+        DownloadPhase.CANCELLED -> {
+            AlertDialog(
+                onDismissRequest = onDismissDownload,
+                title = { Text(stringResource(R.string.capture_download_cancelled_title)) },
+                text = { Text(stringResource(R.string.capture_download_cancelled_message)) },
+                confirmButton = {
+                    TextButton(onClick = onDismissDownload) {
+                        Text(stringResource(R.string.capture_close))
+                    }
+                },
+            )
+        }
+
+        DownloadPhase.IDLE -> Unit
+    }
+}
+
+private fun formatSpeed(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1_048_576L ->
+        String.format(Locale.US, "%.1f MB/s", bytesPerSecond / 1_048_576.0)
+    bytesPerSecond >= 1024L ->
+        String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024.0)
+    else -> "$bytesPerSecond B/s"
 }
 
 @Composable
