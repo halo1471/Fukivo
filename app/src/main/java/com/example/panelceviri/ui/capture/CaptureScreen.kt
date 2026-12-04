@@ -341,6 +341,7 @@ fun CaptureScreen(
                     onMoveImage = viewModel::moveImage,
                     onChapterNameChanged = viewModel::onChapterNameChanged,
                     onFolderSelected = viewModel::selectTargetFolder,
+                    onCreateFolder = viewModel::createFolder,
                     onSave = viewModel::saveSession,
                 )
             }

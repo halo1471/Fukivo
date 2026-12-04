@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 @HiltViewModel
 class CaptureViewModel @Inject constructor(
@@ -217,6 +218,22 @@ class CaptureViewModel @Inject constructor(
 
     fun selectTargetFolder(folderId: Long?) {
         state.update { it.copy(targetFolderId = folderId) }
+    }
+
+    /**
+     * Hedef klasör seçiminden yeni bir kök klasör oluşturur. Oluşan klasörün
+     * kimliği [onCreated] ile geri verilir; böylece seçim otomatik yapılabilir.
+     */
+    fun createFolder(name: String, onCreated: (Long?) -> Unit) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            onCreated(null)
+            return
+        }
+        viewModelScope.launch {
+            val folder = runCatching { repository.createFolder(null, trimmed) }.getOrNull()
+            onCreated(folder?.id)
+        }
     }
 
     fun saveSession() {

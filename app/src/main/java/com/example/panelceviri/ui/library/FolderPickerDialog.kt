@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +44,7 @@ fun FolderPickerDialog(
     title: String = stringResource(R.string.library_move_title),
     targetLabel: String = stringResource(R.string.library_move_target),
     confirmLabel: String = stringResource(R.string.library_move),
+    onCreateFolder: ((name: String, onCreated: (Long?) -> Unit) -> Unit)? = null,
 ) {
     val options = remember(allFolders, excludedIds) {
         LibraryTree.flatten(allFolders).filterNot { (folder, _) -> folder.id in excludedIds }
@@ -53,6 +55,9 @@ fun FolderPickerDialog(
     var targetId by remember(excludedIds, initialTargetId) {
         mutableStateOf(validInitialTarget)
     }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    val createFolder = onCreateFolder
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,6 +90,17 @@ fun FolderPickerDialog(
                         )
                     }
                 }
+                if (createFolder != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            newFolderName = ""
+                            showNewFolderDialog = true
+                        },
+                    ) {
+                        Text(stringResource(R.string.library_new_folder))
+                    }
+                }
             }
         },
         confirmButton = {
@@ -98,6 +114,41 @@ fun FolderPickerDialog(
             }
         },
     )
+
+    if (showNewFolderDialog && createFolder != null) {
+        AlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = { Text(stringResource(R.string.library_new_folder)) },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.library_folder_name)) },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newFolderName.isNotBlank(),
+                    onClick = {
+                        val name = newFolderName.trim()
+                        showNewFolderDialog = false
+                        createFolder(name) { id ->
+                            if (id != null) targetId = id
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.library_create))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewFolderDialog = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable

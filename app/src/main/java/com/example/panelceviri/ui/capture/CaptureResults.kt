@@ -84,6 +84,7 @@ fun CaptureResultsContent(
     onMoveImage: (Int, Int) -> Unit,
     onChapterNameChanged: (String) -> Unit,
     onFolderSelected: (Long?) -> Unit,
+    onCreateFolder: (String, (Long?) -> Unit) -> Unit,
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -231,6 +232,7 @@ fun CaptureResultsContent(
                 showFolderPicker = false
                 onFolderSelected(folderId)
             },
+            onCreateFolder = onCreateFolder,
         )
     }
 }
