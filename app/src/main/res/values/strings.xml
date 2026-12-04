@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">PanelCeviri</string>
+
+    <string name="nav_library">Kütüphane</string>
+    <string name="nav_capture">Yakala</string>
+    <string name="nav_settings">Ayarlar</string>
+
+    <string name="library_title">Kütüphane</string>
+    <string name="library_placeholder">Kaydedilen manhwa bölümleri burada listelenecek.</string>
+
+    <string name="capture_title">Yakala</string>
+    <string name="capture_placeholder">WebView ile bölüm yakalama akışı burada yer alacak.</string>
+
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_placeholder">Çeviri servisi ve görsel gönderimi ayarları burada yer alacak.</string>
+</resources>
