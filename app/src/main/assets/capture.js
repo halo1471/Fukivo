@@ -6,23 +6,65 @@
   var MIN_SIZE_PX = 300;
   var PROBE_TIMEOUT_MS = 4000;
   var PROBE_CONCURRENCY = 6;
+  var PAGE_RETRY_ATTEMPTS = 3;
+  var PAGE_RETRY_WAIT_MS = 700;
+
+  var BLACKLIST_SELECTOR = [
+    '#comments',
+    '.comments',
+    '.comment',
+    '.comment-list',
+    '#disqus_thread',
+    '.disqus',
+    '[id*="comment"]',
+    '[class*="comment"]',
+    '[class*="reply"]',
+    '[class*="avatar"]',
+    'footer',
+    'aside',
+    'header',
+    'nav',
+    '[class*="sidebar"]',
+    '[class*="related"]',
+    '[class*="recommend"]'
+  ].join(', ');
+
+  var BOTTOM_STOP_SELECTOR = [
+    '#comments',
+    '.comments',
+    '.comment',
+    '.comment-list',
+    '#disqus_thread',
+    '.disqus',
+    '[id*="comment"]',
+    '[class*="comment"]',
+    'footer',
+    '[class*="related"]',
+    '[class*="recommend"]'
+  ].join(', ');
+
+  var SPECIFIC_PAGE_SELECTORS = [
+    '.rpage-page',
+    '.page-break',
+    '.reading-content > div'
+  ];
+
+  var GENERIC_PAGE_SELECTORS = [
+    '[class*="page"][data-page]',
+    '[data-page]'
+  ];
+
+  var PAGED_MODE_WARNING =
+    'Bu site sayfalı modda, okuyucu ayarlarından uzun şerit moduna geçip tekrar dene.';
 
   window.__panelCeviriCaptureProgress = 0;
   window.__panelCeviriCaptureRunning = false;
   window.__panelCeviriCaptureCancelled = false;
+  window.__panelCeviriCaptureWarning = null;
+  window.__panelCeviriCaptureMode = 'unknown';
 
   function sleep(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-
-  function nextFrame() {
-    return new Promise(function (resolve) {
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(function () { resolve(); });
-      } else {
-        setTimeout(resolve, 16);
-      }
-    });
   }
 
   function isCancelled() {
@@ -31,6 +73,15 @@
 
   function setProgress(value) {
     window.__panelCeviriCaptureProgress = Math.max(0, Math.min(100, Math.round(value)));
+  }
+
+  function isBlacklisted(element) {
+    if (!element || element.nodeType !== 1) return false;
+    try {
+      return element.closest(BLACKLIST_SELECTOR) !== null;
+    } catch (error) {
+      return false;
+    }
   }
 
   function absoluteUrl(raw) {
@@ -82,13 +133,96 @@
     return 'http';
   }
 
+  function isPlaceholderUrl(url) {
+    if (!url) return true;
+    return url === 'about:blank' || url.indexOf('data:image/svg+xml') === 0;
+  }
+
+  function readNoReferrer(element) {
+    if (!element) return false;
+    try {
+      var attr = element.getAttribute && element.getAttribute('referrerpolicy');
+      if (attr && attr.toLowerCase() === 'no-referrer') return true;
+      var prop = element.referrerPolicy;
+      return typeof prop === 'string' && prop.toLowerCase() === 'no-referrer';
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function readNoReferrerWithFallback(element) {
+    if (readNoReferrer(element)) return true;
+    if (element && element.parentElement) {
+      var parent = element.parentElement;
+      if (parent.tagName === 'IMG' && readNoReferrer(parent)) return true;
+      var image = parent.querySelector ? parent.querySelector('img') : null;
+      if (image && readNoReferrer(image)) return true;
+    }
+    return false;
+  }
+
+  function attributeSize(element) {
+    if (!element || !element.getAttribute) return { width: 0, height: 0 };
+    var width = parseInt(element.getAttribute('width'), 10) || 0;
+    var height = parseInt(element.getAttribute('height'), 10) || 0;
+    if (width > 0 && height > 0) return { width: width, height: height };
+    try {
+      var style = element.style || {};
+      var styleWidth = parseFloat(style.width);
+      var styleHeight = parseFloat(style.height);
+      if (styleWidth > 0 && styleHeight > 0) {
+        return { width: Math.round(styleWidth), height: Math.round(styleHeight) };
+      }
+    } catch (error) {
+      // ölçü okunamadı
+    }
+    return { width: 0, height: 0 };
+  }
+
+  function pageSizeHint(element) {
+    var node = element;
+    var depth = 0;
+    while (node && node.nodeType === 1 && depth < 4) {
+      var style = null;
+      try {
+        style = window.getComputedStyle(node);
+      } catch (error) {
+        style = null;
+      }
+      if (style) {
+        var pageWidth = parseFloat(style.getPropertyValue('--page-w'));
+        var width = parseFloat(style.width);
+        var aspect = style.aspectRatio || style.getPropertyValue('aspect-ratio');
+        if (pageWidth > 0 && width > 0) {
+          return { width: Math.round(pageWidth), height: Math.round(width) };
+        }
+        if (pageWidth > 0) {
+          return { width: Math.round(pageWidth), height: Math.round(pageWidth) };
+        }
+        if (aspect && String(aspect).indexOf('/') > -1 && width > 0) {
+          var parts = String(aspect).split('/');
+          var ratio = (parseFloat(parts[0]) || 0) / (parseFloat(parts[1]) || 1);
+          if (ratio > 0) {
+            return { width: Math.round(width), height: Math.round(width / ratio) };
+          }
+        }
+      }
+      node = node.parentElement;
+      depth += 1;
+    }
+    return { width: 0, height: 0 };
+  }
+
+  function estimateSize(element) {
+    var attr = attributeSize(element);
+    if (attr.width > 0 && attr.height > 0) return attr;
+    return pageSizeHint(element);
+  }
+
   function naturalSize(element, url) {
     if (!element || element.tagName !== 'IMG') return null;
     var current = element.currentSrc || element.src || '';
-    if (!current) return null;
-    // Yalnızca gerçekten yüklü olan adresin boyutuna güven. Lazy-load
-    // yer tutucuları ayrıca ölçülsün.
-    if (absoluteUrl(current) !== url) return null;
+    if (!current || absoluteUrl(current) !== url) return null;
     var width = element.naturalWidth || 0;
     var height = element.naturalHeight || 0;
     if (width >= MIN_SIZE_PX && height >= MIN_SIZE_PX) {
@@ -129,142 +263,562 @@
     });
   }
 
-  function collectRoots(selector) {
-    var trimmed = (selector || '').trim();
-    if (!trimmed) return [document.documentElement];
-    return Array.prototype.slice.call(document.querySelectorAll(trimmed));
+  function passesSizeFilter(size, hint) {
+    var width = size.width || 0;
+    var height = size.height || 0;
+    if (width > 0 && height > 0) {
+      return width >= MIN_SIZE_PX && height >= MIN_SIZE_PX;
+    }
+    var hintWidth = hint.width || 0;
+    var hintHeight = hint.height || 0;
+    if (hintWidth > 0 && hintHeight > 0) {
+      return hintWidth >= MIN_SIZE_PX && hintHeight >= MIN_SIZE_PX;
+    }
+    return true;
   }
 
-  function collectCandidates(roots) {
-    var candidates = [];
-    var sequence = 0;
-    var seenImages = new Set();
-    var seenBackgrounds = new Set();
-
-    function push(raw, element) {
-      var url = absoluteUrl(raw);
-      if (!url) return;
-      candidates.push({ url: url, element: element, sequence: sequence++ });
-    }
-
-    function processSource(source) {
-      if (!source || seenImages.has(source)) return;
-      seenImages.add(source);
-      push(source.getAttribute('src'), source);
-      push(bestFromSrcset(source.getAttribute('srcset')), source);
-    }
-
-    function processImage(image) {
-      if (!image || seenImages.has(image)) return;
-      seenImages.add(image);
-      push(image.getAttribute('src'), image);
-      push(image.getAttribute('data-src'), image);
-      push(image.getAttribute('data-original'), image);
-      push(image.getAttribute('data-lazy-src'), image);
-      push(image.getAttribute('data-lazy'), image);
-      push(bestFromSrcset(image.getAttribute('srcset')), image);
-
-      var picture = image.closest ? image.closest('picture') : null;
-      if (picture) {
-        Array.prototype.forEach.call(picture.querySelectorAll('source'), processSource);
-      }
-    }
-
-    function processBackground(element) {
-      if (!element || seenBackgrounds.has(element)) return;
-      seenBackgrounds.add(element);
-      var background = '';
-      try {
-        background = window.getComputedStyle(element).backgroundImage;
-      } catch (error) {
+  function pushUrl(out, raw, element, noReferrer) {
+    if (raw === null || raw === undefined) return;
+    if (typeof raw === 'string' && raw.trim() === '') return;
+    var url = absoluteUrl(raw);
+    if (!url || isPlaceholderUrl(url)) return;
+    for (var i = 0; i < out.length; i += 1) {
+      if (out[i].url === url) {
+        if (noReferrer) out[i].noReferrer = true;
         return;
       }
-      if (!background || background === 'none') return;
-      var pattern = /url\((["']?)(.*?)\1\)/g;
-      var match;
-      while ((match = pattern.exec(background)) !== null) {
-        push(match[2], element);
+    }
+    out.push({ url: url, element: element, noReferrer: noReferrer === true });
+  }
+
+  function extractFromImage(image, out, seen) {
+    if (!image || seen.has(image)) return;
+    seen.add(image);
+    var noReferrer = readNoReferrer(image);
+    pushUrl(out, image.getAttribute('src'), image, noReferrer);
+    pushUrl(out, image.getAttribute('data-src'), image, noReferrer);
+    pushUrl(out, image.getAttribute('data-original'), image, noReferrer);
+    pushUrl(out, image.getAttribute('data-lazy-src'), image, noReferrer);
+    pushUrl(out, image.getAttribute('data-lazy'), image, noReferrer);
+    pushUrl(out, bestFromSrcset(image.getAttribute('srcset')), image, noReferrer);
+    if (image.currentSrc) pushUrl(out, image.currentSrc, image, noReferrer);
+    var picture = image.closest ? image.closest('picture') : null;
+    if (picture) {
+      var sources = picture.querySelectorAll('source');
+      for (var i = 0; i < sources.length; i += 1) {
+        extractFromSource(sources[i], out, seen);
       }
     }
+  }
 
-    roots.forEach(function (root) {
-      if (!root || root.nodeType !== 1) return;
-      if (root.tagName === 'IMG') processImage(root);
-      if (root.tagName === 'SOURCE') processSource(root);
+  function extractFromSource(source, out, seen) {
+    if (!source || seen.has(source)) return;
+    seen.add(source);
+    var noReferrer = readNoReferrerWithFallback(source);
+    pushUrl(out, source.getAttribute('src'), source, noReferrer);
+    pushUrl(out, bestFromSrcset(source.getAttribute('srcset')), source, noReferrer);
+  }
 
-      Array.prototype.forEach.call(root.querySelectorAll('img'), processImage);
-      Array.prototype.forEach.call(root.querySelectorAll('source'), processSource);
+  function extractFromSvgImage(svgImage, out, seen) {
+    if (!svgImage || seen.has(svgImage)) return;
+    seen.add(svgImage);
+    var noReferrer = readNoReferrer(svgImage);
+    pushUrl(out, svgImage.getAttribute('href'), svgImage, noReferrer);
+    pushUrl(out, svgImage.getAttribute('xlink:href'), svgImage, noReferrer);
+    try {
+      pushUrl(
+        out,
+        svgImage.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+        svgImage,
+        noReferrer
+      );
+    } catch (error) {
+      // xlink ad alanı yok
+    }
+  }
 
-      processBackground(root);
-      var descendants = root.querySelectorAll('*');
-      for (var i = 0; i < descendants.length; i += 1) {
-        processBackground(descendants[i]);
+  function extractBackground(element, out, seen) {
+    if (!element || seen.has(element)) return;
+    seen.add(element);
+    var background = '';
+    try {
+      background = window.getComputedStyle(element).backgroundImage;
+    } catch (error) {
+      return;
+    }
+    if (!background || background === 'none') return;
+    var pattern = /url\((["']?)(.*?)\1\)/g;
+    var match;
+    while ((match = pattern.exec(background)) !== null) {
+      pushUrl(out, match[2], element, readNoReferrer(element));
+    }
+  }
+
+  function collectFromRoot(root) {
+    var out = [];
+    var seen = new Set();
+    if (!root || root.nodeType !== 1 || isBlacklisted(root)) return out;
+
+    var tag = root.tagName ? root.tagName.toUpperCase() : '';
+    if (tag === 'IMG') extractFromImage(root, out, seen);
+    else if (tag === 'SOURCE') extractFromSource(root, out, seen);
+    else if (tag === 'IMAGE') extractFromSvgImage(root, out, seen);
+
+    var images = root.querySelectorAll ? root.querySelectorAll('img') : [];
+    for (var i = 0; i < images.length; i += 1) {
+      if (!isBlacklisted(images[i])) extractFromImage(images[i], out, seen);
+    }
+    var sources = root.querySelectorAll ? root.querySelectorAll('source') : [];
+    for (var j = 0; j < sources.length; j += 1) {
+      if (!isBlacklisted(sources[j])) extractFromSource(sources[j], out, seen);
+    }
+    var svgImages = root.querySelectorAll ? root.querySelectorAll('svg image') : [];
+    for (var k = 0; k < svgImages.length; k += 1) {
+      if (!isBlacklisted(svgImages[k])) extractFromSvgImage(svgImages[k], out, seen);
+    }
+
+    extractBackground(root, out, seen);
+    var descendants = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var m = 0; m < descendants.length; m += 1) {
+      if (!isBlacklisted(descendants[m])) extractBackground(descendants[m], out, seen);
+    }
+    return out;
+  }
+
+  function pickBestCandidate(candidates) {
+    var visual = [];
+    for (var i = 0; i < candidates.length; i += 1) {
+      var tag = candidates[i].element && candidates[i].element.tagName
+        ? candidates[i].element.tagName.toUpperCase()
+        : '';
+      if (tag === 'IMG' || tag === 'IMAGE') visual.push(candidates[i]);
+    }
+    var pool = visual.length ? visual : candidates;
+    return pool.length ? pool[0] : null;
+  }
+
+  function forceLoadLazyImages(root) {
+    if (!root) return;
+    var images = [];
+    if (root.tagName === 'IMG') {
+      images = [root];
+    } else if (root.querySelectorAll) {
+      images = root.querySelectorAll('img');
+    }
+    for (var i = 0; i < images.length; i += 1) {
+      var image = images[i];
+      if (image.getAttribute('loading') === 'lazy' || image.loading === 'lazy') {
+        image.removeAttribute('loading');
+        image.loading = 'eager';
       }
-    });
+      var lazyAttrs = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy'];
+      for (var a = 0; a < lazyAttrs.length; a += 1) {
+        var value = image.getAttribute(lazyAttrs[a]);
+        if (value && !isPlaceholderUrl(value)) {
+          var absolute = absoluteUrl(value);
+          if (absolute && image.src !== absolute) {
+            try { image.src = absolute; } catch (error) { /* yoksay */ }
+          }
+          break;
+        }
+      }
+    }
+  }
 
-    candidates.sort(function (a, b) {
-      if (a.element === b.element) return a.sequence - b.sequence;
+  function pageSortValue(element) {
+    var raw = element.getAttribute ? element.getAttribute('data-page') : null;
+    if (raw === null) return null;
+    var parsed = parseInt(raw, 10);
+    return isNaN(parsed) ? null : parsed;
+  }
+
+  function orderByDataPage(elements) {
+    return elements.slice().sort(function (a, b) {
+      var pageA = pageSortValue(a);
+      var pageB = pageSortValue(b);
+      if (pageA !== null && pageB !== null && pageA !== pageB) return pageA - pageB;
+      if (pageA !== null && pageB === null) return -1;
+      if (pageA === null && pageB !== null) return 1;
+      try {
+        var position = a.compareDocumentPosition(b);
+        if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+        if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      } catch (error) {
+        // DOM sırası okunamadı
+      }
+      return 0;
+    });
+  }
+
+  function looksLikePage(element) {
+    var className = element.className && typeof element.className === 'string'
+      ? element.className
+      : '';
+    if (/page/i.test(className)) return true;
+    if (element.hasAttribute('data-page')) {
+      var rect = element.getBoundingClientRect();
+      return rect.height > 300 && rect.width > 100;
+    }
+    return false;
+  }
+
+  function looksLikePageContent(element) {
+    if (!element) return false;
+    if (element.hasAttribute && element.hasAttribute('data-page')) return true;
+    if (element.querySelector && element.querySelector('img, picture, svg image')) return true;
+    try {
+      var background = window.getComputedStyle(element).backgroundImage;
+      if (background && background !== 'none') return true;
+    } catch (error) {
+      // stil okunamadı
+    }
+    var rect = element.getBoundingClientRect();
+    return rect.height > 200 && rect.width > 100;
+  }
+
+  function findExplicitPageContainers() {
+    var groups = [SPECIFIC_PAGE_SELECTORS, GENERIC_PAGE_SELECTORS];
+    for (var g = 0; g < groups.length; g += 1) {
+      for (var s = 0; s < groups[g].length; s += 1) {
+        var selector = groups[g][s];
+        var found;
+        try {
+          found = document.querySelectorAll(selector);
+        } catch (error) {
+          continue;
+        }
+        var isGeneric = g === 1;
+        var isStrong = selector === '.rpage-page';
+        var list = Array.prototype.filter.call(found, function (element) {
+          if (!element || element.nodeType !== 1 || isBlacklisted(element)) return false;
+          if (!isStrong && !looksLikePageContent(element)) return false;
+          if (isGeneric && !looksLikePage(element)) return false;
+          return true;
+        });
+        if (list.length) return orderByDataPage(list);
+      }
+    }
+    return null;
+  }
+
+  function hasAspectRatio(element) {
+    try {
+      var style = window.getComputedStyle(element);
+      var aspect = style.aspectRatio || style.getPropertyValue('aspect-ratio');
+      return !!aspect && aspect !== 'auto';
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function findRepeatedSiblingPages() {
+    var parents = document.querySelectorAll('body *');
+    var best = null;
+    var bestScore = 0;
+
+    for (var p = 0; p < parents.length; p += 1) {
+      var parent = parents[p];
+      if (isBlacklisted(parent)) continue;
+      var children = Array.prototype.filter.call(parent.children || [], function (child) {
+        return child.nodeType === 1 && !isBlacklisted(child);
+      });
+      if (children.length < 3) continue;
+
+      var groups = {};
+      for (var c = 0; c < children.length; c += 1) {
+        var rect = children[c].getBoundingClientRect();
+        if (rect.width < 50) continue;
+        var key = Math.round(rect.width) + ':' + Math.round(rect.left);
+        if (!groups[key]) groups[key] = [];
+        groups[key].push({ element: children[c], rect: rect });
+      }
+
+      var keys = Object.keys(groups);
+      for (var k = 0; k < keys.length; k += 1) {
+        var group = groups[keys[k]];
+        if (group.length < 3) continue;
+
+        var stacked = true;
+        for (var i = 1; i < group.length; i += 1) {
+          if (group[i].rect.top < group[i - 1].rect.top - 2) {
+            stacked = false;
+            break;
+          }
+        }
+
+        var aspectCount = 0;
+        for (var a = 0; a < group.length; a += 1) {
+          if (hasAspectRatio(group[a].element)) aspectCount += 1;
+        }
+        if (!stacked && aspectCount < 3) continue;
+
+        var score = group.length + aspectCount;
+        if (score > bestScore) {
+          bestScore = score;
+          best = group.map(function (item) { return item.element; });
+        }
+      }
+    }
+    return best;
+  }
+
+  function findPageContainers() {
+    var explicit = findExplicitPageContainers();
+    if (explicit && explicit.length) return explicit;
+    var repeated = findRepeatedSiblingPages();
+    if (repeated && repeated.length >= 3) return orderByDataPage(repeated);
+    return null;
+  }
+
+  async function resolvePageImage(pageElement) {
+    var candidates = collectFromRoot(pageElement);
+    var attempt = 0;
+    while (!pickBestCandidate(candidates) && attempt < PAGE_RETRY_ATTEMPTS && !isCancelled()) {
+      attempt += 1;
+      try {
+        pageElement.scrollIntoView({ behavior: 'instant', block: 'center' });
+      } catch (error) {
+        try { pageElement.scrollIntoView(); } catch (ignored) { /* yoksay */ }
+      }
+      forceLoadLazyImages(pageElement);
+      await sleep(PAGE_RETRY_WAIT_MS);
+      candidates = collectFromRoot(pageElement);
+    }
+    var chosen = pickBestCandidate(candidates);
+    if (!chosen) {
+      var hint = pageSizeHint(pageElement);
+      return { failed: true, width: hint.width || 0, height: hint.height || 0 };
+    }
+    return {
+      failed: false,
+      url: chosen.url,
+      element: chosen.element,
+      noReferrer: chosen.noReferrer === true
+    };
+  }
+
+  async function collectPageResults(pageElements) {
+    var results = [];
+    var cache = {};
+    for (var i = 0; i < pageElements.length; i += 1) {
+      if (isCancelled()) break;
+      setProgress(82 + Math.round(((i + 1) / pageElements.length) * 8));
+      var page = await resolvePageImage(pageElements[i]);
+      if (page.failed) {
+        results.push({
+          url: '',
+          type: 'http',
+          width: page.width || 0,
+          height: page.height || 0,
+          index: results.length,
+          noReferrer: false,
+          failed: true
+        });
+        continue;
+      }
+      var size = naturalSize(page.element, page.url) || estimateSize(page.element);
+      if (!size.width || !size.height) {
+        var probed = await probeSize(page.url, cache);
+        if (probed.width > 0 && probed.height > 0) size = probed;
+      }
+      results.push({
+        url: page.url,
+        type: imageType(page.url),
+        width: size.width || 0,
+        height: size.height || 0,
+        index: results.length,
+        noReferrer: page.noReferrer === true,
+        failed: false
+      });
+    }
+    return results;
+  }
+
+  function collectRoots(selector) {
+    var trimmed = (selector || '').trim();
+    if (!trimmed) return [document.body || document.documentElement];
+    var found;
+    try {
+      found = document.querySelectorAll(trimmed);
+    } catch (error) {
+      return [document.body || document.documentElement];
+    }
+    var roots = [];
+    for (var i = 0; i < found.length; i += 1) {
+      if (!isBlacklisted(found[i])) roots.push(found[i]);
+    }
+    return roots.length ? roots : [document.body || document.documentElement];
+  }
+
+  function collectGlobalCandidates(selector) {
+    var roots = collectRoots(selector);
+    var out = [];
+    var seenUrls = {};
+    roots.forEach(function (root) {
+      var found = collectFromRoot(root);
+      found.forEach(function (candidate) {
+        var existing = seenUrls[candidate.url];
+        if (existing) {
+          if (candidate.noReferrer) existing.noReferrer = true;
+          return;
+        }
+        seenUrls[candidate.url] = candidate;
+        out.push(candidate);
+      });
+    });
+    out.sort(function (a, b) {
+      if (a.element === b.element) return 0;
       try {
         var position = a.element.compareDocumentPosition(b.element);
         if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
         if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
       } catch (error) {
-        // Aşağıdaki sıra numarasına düş.
+        // DOM sırası okunamadı
       }
-      return a.sequence - b.sequence;
+      return 0;
     });
-
-    var unique = [];
-    var seenUrls = new Set();
-    candidates.forEach(function (candidate) {
-      if (seenUrls.has(candidate.url)) return;
-      seenUrls.add(candidate.url);
-      unique.push(candidate);
-    });
-    return unique;
+    return out;
   }
 
-  function resolveSizes(candidates) {
-    var results = new Array(candidates.length);
+  async function resolveCandidates(candidates) {
+    var results = [];
     var cache = {};
     var cursor = 0;
     var completed = 0;
+    var total = candidates.length;
+    var sizes = new Array(total);
 
     async function worker() {
       while (true) {
-        var index = cursor++;
-        if (index >= candidates.length || isCancelled()) return;
+        var index = cursor;
+        cursor += 1;
+        if (index >= total || isCancelled()) return;
         var candidate = candidates[index];
-        var known = naturalSize(candidate.element, candidate.url);
-        results[index] = known || await probeSize(candidate.url, cache);
+        var natural = naturalSize(candidate.element, candidate.url);
+        var hint = estimateSize(candidate.element);
+        var size = natural;
+        if (!size && hint.width > 0 && hint.height > 0) size = hint;
+        if (!size) size = await probeSize(candidate.url, cache);
+        sizes[index] = size || { width: 0, height: 0 };
         completed += 1;
-        setProgress(88 + Math.round((completed / candidates.length) * 12));
+        setProgress(88 + Math.round((completed / total) * 12));
       }
     }
 
     var workers = [];
-    var count = Math.min(PROBE_CONCURRENCY, candidates.length);
+    var count = Math.min(PROBE_CONCURRENCY, total);
     for (var i = 0; i < count; i += 1) workers.push(worker());
-    return Promise.all(workers).then(function () { return results; });
+    await Promise.all(workers);
+
+    for (var j = 0; j < total; j += 1) {
+      var size = sizes[j] || { width: 0, height: 0 };
+      var hint = estimateSize(candidates[j].element);
+      if (!passesSizeFilter(size, hint)) continue;
+      results.push({
+        url: candidates[j].url,
+        type: imageType(candidates[j].url),
+        width: size.width || hint.width || 0,
+        height: size.height || hint.height || 0,
+        index: results.length,
+        noReferrer: candidates[j].noReferrer === true,
+        failed: false
+      });
+    }
+    return results;
+  }
+
+  function findLargestScrollableContainer() {
+    var best = null;
+    var bestHeight = 0;
+    var all = document.querySelectorAll('body *');
+    for (var i = 0; i < all.length; i += 1) {
+      var element = all[i];
+      if (isBlacklisted(element)) continue;
+      if (element.scrollHeight > element.clientHeight + 20 && element.clientHeight > 100) {
+        var style = null;
+        try {
+          style = window.getComputedStyle(element);
+        } catch (error) {
+          style = null;
+        }
+        if (!style) continue;
+        var overflow = style.overflowY;
+        if (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') {
+          if (element.scrollHeight > bestHeight) {
+            bestHeight = element.scrollHeight;
+            best = element;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  function forceLoadVisibleImages() {
+    var images = document.querySelectorAll('img');
+    var viewportHeight = window.innerHeight || 800;
+    for (var i = 0; i < images.length; i += 1) {
+      var image = images[i];
+      if (isBlacklisted(image)) continue;
+      var rect = image.getBoundingClientRect();
+      if (rect.bottom >= -200 && rect.top <= viewportHeight + 400) {
+        forceLoadLazyImages(image);
+      }
+    }
+  }
+
+  function reachedBlacklistedBottom(inner) {
+    var scrolled = (window.scrollY || 0) + (inner ? inner.scrollTop : 0);
+    if (scrolled < 200) return false;
+    var viewportHeight = window.innerHeight || 800;
+    var nodes = document.querySelectorAll(BOTTOM_STOP_SELECTOR);
+    for (var i = 0; i < nodes.length; i += 1) {
+      var rect = nodes[i].getBoundingClientRect();
+      if (rect.height > 20 && rect.top >= 0 && rect.top < viewportHeight * 0.85) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async function autoScroll() {
     var started = Date.now();
+    var inner = findLargestScrollableContainer();
     var lastHeight = 0;
     var stableRounds = 0;
-    var step = Math.max(1, Math.floor(window.innerHeight / 2));
+    var step = Math.max(1, Math.floor((window.innerHeight || 800) / 2));
+
+    forceLoadVisibleImages();
 
     while (!isCancelled()) {
       var elapsed = Date.now() - started;
       if (elapsed >= MAX_SCROLL_MS) break;
 
-      window.scrollBy(0, step);
+      var previousY = window.scrollY;
+      try {
+        window.scrollBy(0, step);
+      } catch (error) {
+        // yoksay
+      }
+      if (window.scrollY === previousY) {
+        if (document.documentElement) document.documentElement.scrollTop += step;
+        if (document.body) document.body.scrollTop += step;
+      }
+      if (inner) {
+        inner.scrollTop += step;
+        try { inner.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (error) { /* yoksay */ }
+      }
+      try { window.dispatchEvent(new Event('scroll')); } catch (error) { /* yoksay */ }
+
       await sleep(SCROLL_INTERVAL_MS);
       if (isCancelled()) break;
 
+      forceLoadVisibleImages();
+
       var height = Math.max(
         document.documentElement ? document.documentElement.scrollHeight : 0,
-        document.body ? document.body.scrollHeight : 0
+        document.body ? document.body.scrollHeight : 0,
+        inner ? inner.scrollHeight : 0
       );
       if (height === lastHeight) {
         stableRounds += 1;
@@ -273,10 +827,13 @@
         lastHeight = height;
       }
       setProgress(Math.min(80, (elapsed / MAX_SCROLL_MS) * 80));
+
+      if (reachedBlacklistedBottom(inner)) break;
       if (stableRounds >= 3) break;
     }
 
-    window.scrollTo(0, 0);
+    try { window.scrollTo(0, 0); } catch (error) { /* yoksay */ }
+    if (inner) inner.scrollTop = 0;
     await sleep(200);
   }
 
@@ -290,7 +847,7 @@
       }
       if (typeof target === 'function') target(payload);
     } catch (error) {
-      // Sonuç gönderilemezse tarama sessizce biter; kullanıcı iptal edebilir.
+      // Sonuç gönderilemezse tarama sessizce biter.
     }
   }
 
@@ -298,6 +855,8 @@
     if (window.__panelCeviriCaptureRunning) return;
     window.__panelCeviriCaptureRunning = true;
     window.__panelCeviriCaptureCancelled = false;
+    window.__panelCeviriCaptureWarning = null;
+    window.__panelCeviriCaptureMode = 'unknown';
     setProgress(0);
 
     try {
@@ -305,42 +864,50 @@
       if (isCancelled()) return;
 
       setProgress(82);
-      var roots = collectRoots(selector);
-      var candidates = collectCandidates(roots);
-      if (isCancelled()) return;
+      var trimmed = (selector || '').trim();
+      var warning = null;
+      var mode = 'unknown';
+      var results = [];
 
-      if (!candidates.length) {
-        setProgress(100);
-        sendResult(callbackName, '[]');
-        return;
-      }
-
-      setProgress(88);
-      var sizes = await resolveSizes(candidates);
-      if (isCancelled()) return;
-
-      var result = [];
-      for (var i = 0; i < candidates.length; i += 1) {
-        var size = sizes[i] || { width: 0, height: 0 };
-        if (size.width > 0 && size.height > 0 &&
-            (size.width < MIN_SIZE_PX || size.height < MIN_SIZE_PX)) {
-          continue;
+      if (trimmed) {
+        mode = 'selector';
+        var selectedCandidates = collectGlobalCandidates(trimmed);
+        results = await resolveCandidates(selectedCandidates);
+      } else {
+        var pages = findPageContainers();
+        if (pages && pages.length) {
+          if (pages.length === 1) {
+            mode = 'paged';
+            warning = PAGED_MODE_WARNING;
+          } else {
+            mode = 'strip';
+          }
+          results = await collectPageResults(pages);
+        } else {
+          mode = 'auto';
+          var autoCandidates = collectGlobalCandidates('');
+          results = await resolveCandidates(autoCandidates);
         }
-        result.push({
-          url: candidates[i].url,
-          type: imageType(candidates[i].url),
-          width: size.width,
-          height: size.height,
-          index: result.length
-        });
       }
 
+      if (isCancelled()) return;
+
+      window.__panelCeviriCaptureWarning = warning;
+      window.__panelCeviriCaptureMode = mode;
       setProgress(100);
-      sendResult(callbackName, JSON.stringify(result));
+      sendResult(callbackName, JSON.stringify({
+        images: results,
+        warning: warning,
+        readingMode: mode
+      }));
     } catch (error) {
       if (!isCancelled()) {
         setProgress(100);
-        sendResult(callbackName, '[]');
+        sendResult(callbackName, JSON.stringify({
+          images: [],
+          warning: null,
+          readingMode: 'unknown'
+        }));
       }
     } finally {
       window.__panelCeviriCaptureRunning = false;
@@ -359,7 +926,6 @@
 
   window.__panelCeviriStartCapture = function (selector, callbackName) {
     if (window.__panelCeviriCaptureRunning) {
-      // Önceki tarama iptal ediliyor; bitince bu isteği başlat.
       pendingStart = { selector: selector, callbackName: callbackName };
       window.__panelCeviriCaptureCancelled = true;
       return;

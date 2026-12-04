@@ -1,7 +1,9 @@
 package com.example.panelceviri.data.capture
 
 import com.example.panelceviri.domain.capture.CaptureImageType
+import com.example.panelceviri.domain.capture.CaptureReadingMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,7 +19,7 @@ class CaptureResultParserTest {
             ]
         """.trimIndent()
 
-        val images = CaptureResultParser.parse(json)
+        val images = CaptureResultParser.parse(json).images
 
         assertEquals(3, images.size)
         assertEquals("https://example.com/1.jpg", images[0].url)
@@ -33,7 +35,7 @@ class CaptureResultParserTest {
     fun `parse defaults unknown type to http and fills missing index`() {
         val json = """[{"url":"https://example.com/a.jpg","width":500,"height":700}]"""
 
-        val images = CaptureResultParser.parse(json)
+        val images = CaptureResultParser.parse(json).images
 
         assertEquals(1, images.size)
         assertEquals(CaptureImageType.HTTP, images[0].type)
@@ -51,7 +53,7 @@ class CaptureResultParserTest {
             ]
         """.trimIndent()
 
-        val images = CaptureResultParser.parse(json)
+        val images = CaptureResultParser.parse(json).images
 
         assertEquals(2, images.size)
         assertEquals("https://example.com/a.jpg", images[0].url)
@@ -59,11 +61,65 @@ class CaptureResultParserTest {
     }
 
     @Test
-    fun `parse returns empty list for malformed payloads`() {
-        assertTrue(CaptureResultParser.parse("").isEmpty())
-        assertTrue(CaptureResultParser.parse("null").isEmpty())
-        assertTrue(CaptureResultParser.parse("not json").isEmpty())
-        assertTrue(CaptureResultParser.parse("""{"url":"https://example.com"}""").isEmpty())
-        assertTrue(CaptureResultParser.parse("[]").isEmpty())
+    fun `parse reads noReferrer flag per image`() {
+        val json = """
+            [
+              {"url":"https://example.com/a.jpg","noReferrer":true},
+              {"url":"https://example.com/b.jpg"}
+            ]
+        """.trimIndent()
+
+        val images = CaptureResultParser.parse(json).images
+
+        assertTrue(images[0].noReferrer)
+        assertFalse(images[1].noReferrer)
+    }
+
+    @Test
+    fun `parse reads object payload with warning and reading mode`() {
+        val json = """
+            {
+              "images":[{"url":"https://example.com/a.jpg","width":800,"height":1200}],
+              "warning":"Bu site sayfalı modda",
+              "readingMode":"paged"
+            }
+        """.trimIndent()
+
+        val result = CaptureResultParser.parse(json)
+
+        assertEquals(1, result.images.size)
+        assertEquals("Bu site sayfalı modda", result.warning)
+        assertEquals(CaptureReadingMode.PAGED, result.readingMode)
+    }
+
+    @Test
+    fun `parse keeps failed placeholder with stable url and index`() {
+        val json = """
+            {
+              "images":[
+                {"url":"https://example.com/a.jpg","index":0},
+                {"url":"","failed":true,"index":1},
+                {"url":"https://example.com/c.jpg","index":2}
+              ]
+            }
+        """.trimIndent()
+
+        val images = CaptureResultParser.parse(json).images
+
+        assertEquals(3, images.size)
+        assertFalse(images[0].failed)
+        assertTrue(images[1].failed)
+        assertTrue(images[1].url.startsWith("placeholder://failed/"))
+        assertFalse(images[1].isSelectable)
+        assertEquals("https://example.com/c.jpg", images[2].url)
+    }
+
+    @Test
+    fun `parse returns empty result for malformed payloads`() {
+        assertTrue(CaptureResultParser.parse("").images.isEmpty())
+        assertTrue(CaptureResultParser.parse("null").images.isEmpty())
+        assertTrue(CaptureResultParser.parse("not json").images.isEmpty())
+        assertTrue(CaptureResultParser.parse("""{"url":"https://example.com"}""").images.isEmpty())
+        assertTrue(CaptureResultParser.parse("[]").images.isEmpty())
     }
 }

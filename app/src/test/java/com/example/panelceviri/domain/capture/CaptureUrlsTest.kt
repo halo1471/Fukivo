@@ -82,4 +82,18 @@ class CaptureUrlsTest {
         assertTrue(!CaptureUrls.isLargeEnough(299, 1200))
         assertTrue(!CaptureUrls.isLargeEnough(800, 120))
     }
+
+    @Test
+    fun `passesSizeFilter prefers natural size when image is loaded`() {
+        assertTrue(CaptureUrls.passesSizeFilter(800, 1200, 0, 0))
+        assertTrue(!CaptureUrls.passesSizeFilter(299, 1200, 800, 1200))
+        assertTrue(!CaptureUrls.passesSizeFilter(800, 120, 0, 0))
+    }
+
+    @Test
+    fun `passesSizeFilter falls back to attributes for unloaded images`() {
+        assertTrue(CaptureUrls.passesSizeFilter(0, 0, 800, 1200))
+        assertTrue(!CaptureUrls.passesSizeFilter(0, 0, 200, 200))
+        assertTrue(CaptureUrls.passesSizeFilter(0, 0, 0, 0))
+    }
 }

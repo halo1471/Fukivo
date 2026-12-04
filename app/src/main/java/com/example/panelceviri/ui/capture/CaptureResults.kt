@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -245,6 +246,11 @@ private fun CaptureImageTile(
     onMove: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (image.failed) {
+        CaptureFailedTile(position = position, modifier = modifier)
+        return
+    }
+
     val context = LocalContext.current
     val density = LocalDensity.current
     val dragThreshold = with(density) { 130.dp.toPx() }
@@ -268,12 +274,13 @@ private fun CaptureImageTile(
         dataDecoding = false
     }
 
-    val request = remember(image.url, pageUrl, userAgent, image.type) {
+    val request = remember(image.url, pageUrl, userAgent, image.type, image.noReferrer) {
         if (image.type == CaptureImageType.BLOB || image.type == CaptureImageType.DATA) {
             null
         } else {
             val headers = Headers.Builder().apply {
-                if (pageUrl.isNotBlank()) add("Referer", pageUrl)
+                // noReferrer ise Referer başlığı gönderilmez.
+                if (!image.noReferrer && pageUrl.isNotBlank()) add("Referer", pageUrl)
                 if (userAgent.isNotBlank()) add("User-Agent", userAgent)
                 val cookie = runCatching {
                     CookieManager.getInstance().getCookie(image.url)
@@ -463,5 +470,35 @@ private fun CaptureImageTile(
                 .padding(6.dp)
                 .size(16.dp),
         )
+    }
+}
+
+/** Lazy yüklenemeyen sayfa için sırası korunan, seçilemeyen yer tutucu. */
+@Composable
+private fun CaptureFailedTile(
+    position: Int,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .aspectRatio(0.72f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = (position + 1).toString(),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.capture_failed_badge),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

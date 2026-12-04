@@ -117,6 +117,7 @@ fun CaptureScreen(
     val scanFailedMessage = stringResource(R.string.capture_scan_failed)
     val saveInvalidMessage = stringResource(R.string.capture_save_invalid)
     val sessionLoggedMessage = stringResource(R.string.capture_session_logged)
+    val pagedModeMessage = stringResource(R.string.capture_paged_mode_warning)
 
     LaunchedEffect(state.notice) {
         val message = when (state.notice) {
@@ -124,6 +125,7 @@ fun CaptureScreen(
             CaptureNotice.SCAN_FAILED -> scanFailedMessage
             CaptureNotice.SAVE_INVALID -> saveInvalidMessage
             CaptureNotice.SESSION_LOGGED -> sessionLoggedMessage
+            CaptureNotice.PAGED_MODE -> pagedModeMessage
             null -> return@LaunchedEffect
         }
         snackbarHostState.showSnackbar(message)

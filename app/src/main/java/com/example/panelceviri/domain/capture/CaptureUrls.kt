@@ -89,6 +89,24 @@ object CaptureUrls {
     fun isLargeEnough(width: Int, height: Int, minimum: Int = 300): Boolean =
         width <= 0 || height <= 0 || (width >= minimum && height >= minimum)
 
+    /**
+     * Boyut filtresi. Görsel yüklendiyse doğal boyut, yüklenmediyse öznitelik/üst
+     * kapsayıcıdan tahmin edilen boyut kullanılır. Hiçbir ölçü yoksa görsel korunur.
+     */
+    fun passesSizeFilter(
+        naturalWidth: Int,
+        naturalHeight: Int,
+        attributeWidth: Int,
+        attributeHeight: Int,
+        minimum: Int = 300,
+    ): Boolean = when {
+        naturalWidth > 0 && naturalHeight > 0 ->
+            naturalWidth >= minimum && naturalHeight >= minimum
+        attributeWidth > 0 && attributeHeight > 0 ->
+            attributeWidth >= minimum && attributeHeight >= minimum
+        else -> true
+    }
+
     data class SrcSetCandidate(
         val url: String,
         val width: Int?,

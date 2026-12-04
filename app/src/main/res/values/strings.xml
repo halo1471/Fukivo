@@ -45,7 +45,7 @@
     <string name="capture_mobile_mode">Mobil</string>
     <string name="capture_desktop_mode">Masaüstü</string>
     <string name="capture_selector_label">CSS seçici (isteğe bağlı)</string>
-    <string name="capture_selector_hint">div.reading-content img</string>
+    <string name="capture_selector_hint">.rpage-page img, .rpage-page svg image</string>
     <string name="capture_find_pages">Sayfaları Bul</string>
     <string name="capture_scanning">Sayfalar aranıyor… %1$d</string>
     <string name="capture_cancel">İptal</string>
@@ -61,10 +61,12 @@
     <string name="capture_save_note">İndirme Adım 3’te eklenecek.</string>
     <string name="capture_blob_badge">BLOB</string>
     <string name="capture_data_badge">DATA</string>
+    <string name="capture_failed_badge">Yüklenemedi</string>
     <string name="capture_image_number">Görsel %1$d</string>
 
     <string name="capture_no_images">Hiç görsel bulunamadı, seçici girmeyi dene.</string>
     <string name="capture_scan_failed">Sayfalar taranamadı. Seçici girmeyi dene.</string>
+    <string name="capture_paged_mode_warning">Bu site sayfalı modda, okuyucu ayarlarından uzun şerit moduna geçip tekrar dene.</string>
     <string name="capture_save_invalid">Bölüm adı girin ve en az bir görsel seçin.</string>
     <string name="capture_session_logged">Oturum oluşturuldu. İndirme bir sonraki adımda.</string>
 

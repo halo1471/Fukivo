@@ -1,7 +1,9 @@
 package com.example.panelceviri.domain.capture
 
 /**
- * Adım 3'te indirilecek yakalama oturumu. Şimdilik yalnızca oluşturulup log'lanır.
+ * Adım 3'te indirilecek yakalama oturumu. Her [CaptureImage] kendi
+ * `noReferrer` bilgisini taşır; indirme sırasında bu değer `Referer`
+ * başlığının gönderilip gönderilmeyeceğini belirler.
  */
 data class CaptureSession(
     val chapterName: String,

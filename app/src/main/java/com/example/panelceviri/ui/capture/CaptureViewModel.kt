@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.capture.CaptureResultParser
+import com.example.panelceviri.domain.capture.CaptureReadingMode
 import com.example.panelceviri.domain.capture.CaptureSession
 import com.example.panelceviri.domain.repository.LibraryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -52,6 +53,7 @@ class CaptureViewModel @Inject constructor(
                 loadingProgress = 0,
                 isScanning = false,
                 scanProgress = 0,
+                readingMode = CaptureReadingMode.UNKNOWN,
             )
         }
     }
@@ -103,6 +105,7 @@ class CaptureViewModel @Inject constructor(
                 showResults = false,
                 images = emptyList(),
                 selectedUrls = emptySet(),
+                readingMode = CaptureReadingMode.UNKNOWN,
                 notice = null,
             )
         }
@@ -124,25 +127,33 @@ class CaptureViewModel @Inject constructor(
     fun onScanResult(rawJson: String) {
         if (!state.value.isScanning) return
 
-        val images = CaptureResultParser.parse(rawJson)
+        val parsed = CaptureResultParser.parse(rawJson)
+        val images = parsed.images
+        val pagedWarning = parsed.warning != null
         state.update { current ->
-            if (!current.isScanning) {
-                current
-            } else if (images.isEmpty()) {
-                current.copy(
+            when {
+                !current.isScanning -> current
+                images.isEmpty() -> current.copy(
                     isScanning = false,
                     scanProgress = 0,
-                    notice = CaptureNotice.NO_IMAGES,
+                    readingMode = parsed.readingMode,
+                    notice = if (pagedWarning) {
+                        CaptureNotice.PAGED_MODE
+                    } else {
+                        CaptureNotice.NO_IMAGES
+                    },
                 )
-            } else {
-                current.copy(
+                else -> current.copy(
                     isScanning = false,
                     scanProgress = 100,
                     showResults = true,
                     images = images,
-                    selectedUrls = images.mapTo(linkedSetOf()) { image -> image.url },
+                    selectedUrls = images
+                        .filter { it.isSelectable }
+                        .mapTo(linkedSetOf()) { image -> image.url },
                     chapterName = current.pageTitle.trim().ifBlank { DEFAULT_CHAPTER_NAME },
-                    notice = null,
+                    readingMode = parsed.readingMode,
+                    notice = if (pagedWarning) CaptureNotice.PAGED_MODE else null,
                 )
             }
         }
@@ -160,6 +171,8 @@ class CaptureViewModel @Inject constructor(
 
     fun toggleImage(url: String) {
         state.update {
+            val image = it.images.firstOrNull { candidate -> candidate.url == url }
+            if (image == null || !image.isSelectable) return@update it
             val selected = if (url in it.selectedUrls) {
                 it.selectedUrls - url
             } else {
@@ -175,7 +188,7 @@ class CaptureViewModel @Inject constructor(
                 selectedUrls = if (it.allSelected) {
                     emptySet()
                 } else {
-                    it.images.mapTo(linkedSetOf()) { image -> image.url }
+                    it.selectableImages.mapTo(linkedSetOf()) { image -> image.url }
                 },
             )
         }
