@@ -9,6 +9,8 @@
     <string name="reader_page_failed">Yüklenemedi, dokun tekrar dene</string>
     <string name="reader_next_chapter">Sonraki bölüm</string>
     <string name="reader_previous_chapter">Önceki bölüm</string>
+    <string name="reader_switch_to_light">Aydınlık moda geç</string>
+    <string name="reader_switch_to_dark">Karanlık moda geç</string>
 
     <string name="library_title">Kütüphane</string>
     <string name="library_empty">Henüz bir şey yok</string>

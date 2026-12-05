@@ -3,6 +3,8 @@ package com.example.panelceviri.ui.reader
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.domain.reader.ChapterNavigator
+import com.example.panelceviri.domain.reader.ReaderSettingsStore
+import com.example.panelceviri.domain.reader.ReaderThemeMode
 import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.repository.ReaderRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,10 +19,23 @@ import kotlinx.coroutines.launch
 class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
     private val readingProgressStore: ReadingProgressStore,
+    private val readerSettingsStore: ReaderSettingsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    /** Kullanıcı temayı değiştirdiyse ilk okuma sonucu onun üzerine yazmasın. */
+    private var themeLoaded = false
+
+    init {
+        viewModelScope.launch {
+            val savedMode = readerSettingsStore.themeMode()
+            if (!themeLoaded) {
+                _state.update { it.copy(themeMode = savedMode) }
+            }
+        }
+    }
 
     fun load(chapterId: Long) {
         viewModelScope.launch {
@@ -74,6 +89,14 @@ class ReaderViewModel @Inject constructor(
         if (clamped == _state.value.currentIndex) return
         _state.update { it.copy(currentIndex = clamped) }
         persist(clamped)
+    }
+
+    /** Okuyucuyu aydınlık/karanlık mod arasında değiştirir ve tercihi saklar. */
+    fun toggleTheme(currentlyDark: Boolean) {
+        themeLoaded = true
+        val newMode = if (currentlyDark) ReaderThemeMode.LIGHT else ReaderThemeMode.DARK
+        _state.update { it.copy(themeMode = newMode) }
+        viewModelScope.launch { readerSettingsStore.setThemeMode(newMode) }
     }
 
     /**

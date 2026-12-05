@@ -16,6 +16,9 @@ import com.example.panelceviri.data.local.ReadingProgressDao
 import com.example.panelceviri.data.reader.RoomReadingProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
 import com.example.panelceviri.data.repository.ReaderRepositoryImpl
+import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
+import com.example.panelceviri.data.settings.readerSettingsDataStore
+import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
@@ -62,6 +65,11 @@ object AppModule {
     @Singleton
     fun provideReadingProgressStore(dao: ReadingProgressDao): ReadingProgressStore =
         RoomReadingProgressStore(dao)
+
+    @Provides
+    @Singleton
+    fun provideReaderSettingsStore(@ApplicationContext context: Context): ReaderSettingsStore =
+        DataStoreReaderSettingsStore(context.readerSettingsDataStore)
 
     @Provides
     @Singleton

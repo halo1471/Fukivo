@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,15 +47,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -64,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.panelceviri.R
+import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -83,6 +89,10 @@ fun ReaderScreen(
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    val systemDark = isSystemInDarkTheme()
+    val readerDark = state.themeMode.isDark(systemDark)
+    val readerBackground = if (readerDark) Color.Black else Color.White
 
     LaunchedEffect(chapterId) {
         viewModel.load(chapterId)
@@ -107,104 +117,138 @@ fun ReaderScreen(
             .collect { viewModel.onPageVisible(it) }
     }
 
-    // Tam ekran sistem çubukları
+    // Tam ekran sistem çubukları ve okuyucu temasına uygun çubuk ikonları
     val view = LocalView.current
-    DisposableEffect(state.fullscreen) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (state.fullscreen) {
-            controller?.hide(WindowInsetsCompat.Type.systemBars())
-            controller?.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        } else {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+    val insetsController = remember(view) {
+        view.context.findActivity()?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view)
         }
     }
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            if (state.toolbarVisible && !state.fullscreen) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = state.chapterTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = state.progressLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = null,
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                )
-            }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(if (state.fullscreen) PaddingValues(0.dp) else innerPadding)
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { viewModel.toggleChrome() })
-                },
-        ) {
-            when {
-                state.isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator() }
+    SideEffect {
+        insetsController?.isAppearanceLightStatusBars = !readerDark
+        insetsController?.isAppearanceLightNavigationBars = !readerDark
+    }
+    DisposableEffect(state.fullscreen, insetsController) {
+        if (state.fullscreen) {
+            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+            insetsController?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            insetsController?.isAppearanceLightStatusBars = !systemDark
+            insetsController?.isAppearanceLightNavigationBars = !systemDark
+        }
+    }
+    PanelCeviriTheme(darkTheme = readerDark, dynamicColor = false) {
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            containerColor = readerBackground,
+            topBar = {
+                if (state.toolbarVisible && !state.fullscreen) {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = state.chapterTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = state.progressLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = null,
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { viewModel.toggleTheme(currentlyDark = readerDark) },
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (readerDark) {
+                                            R.drawable.ic_reader_light_mode
+                                        } else {
+                                            R.drawable.ic_reader_dark_mode
+                                        },
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (readerDark) {
+                                            R.string.reader_switch_to_light
+                                        } else {
+                                            R.string.reader_switch_to_dark
+                                        },
+                                    ),
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = readerBackground,
+                        ),
+                    )
                 }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (state.fullscreen) PaddingValues(0.dp) else innerPadding)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { viewModel.toggleChrome() })
+                    },
+            ) {
+                when {
+                    state.isLoading -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) { CircularProgressIndicator() }
+                    }
 
-                state.error != null -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(state.error ?: "", color = MaterialTheme.colorScheme.error) }
-                }
+                    state.error != null -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(state.error ?: "", color = MaterialTheme.colorScheme.error) }
+                    }
 
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(0.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
-                    ) {
-                        items(
-                            items = state.pages,
-                            key = { it.id },
-                        ) { page ->
-                            ZoomablePage(
-                                page = page,
-                                onSingleTap = { viewModel.toggleChrome() },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(0.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            items(
+                                items = state.pages,
+                                key = { it.id },
+                            ) { page ->
+                                ZoomablePage(
+                                    page = page,
+                                    onSingleTap = { viewModel.toggleChrome() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
 
-                        item(key = "chapter-end") {
-                            ChapterEndActions(
-                                hasNext = state.hasNext,
-                                hasPrevious = state.hasPrevious,
-                                onNext = { state.nextChapterId?.let(onOpenChapter) },
-                                onPrevious = { state.previousChapterId?.let(onOpenChapter) },
-                            )
+                            item(key = "chapter-end") {
+                                ChapterEndActions(
+                                    hasNext = state.hasNext,
+                                    hasPrevious = state.hasPrevious,
+                                    onNext = { state.nextChapterId?.let(onOpenChapter) },
+                                    onPrevious = { state.previousChapterId?.let(onOpenChapter) },
+                                )
+                            }
                         }
                     }
                 }
