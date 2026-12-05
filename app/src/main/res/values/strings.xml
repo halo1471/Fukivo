@@ -118,4 +118,14 @@
 
     <string name="settings_title">Ayarlar</string>
     <string name="settings_placeholder">Çeviri servisi ve görsel gönderimi ayarları burada yer alacak.</string>
+
+    <string name="settings_extensions">Uzantılar</string>
+    <string name="settings_extensions_summary">Kurulu uzantıları inceleyin, kaynakları test edin.</string>
+    <string name="settings_extension_store">Uzantı Mağazası</string>
+    <string name="settings_extension_store_summary">Keiyoushi mağazasından uzantı kurun.</string>
+    <string name="settings_network_log">Ağ günlüğü</string>
+    <string name="settings_network_log_summary">Son 15 isteğin özetini tutar; çerez ve gövde kaydedilmez.</string>
+
+    <string name="nav_extensions">Uzantılar</string>
+    <string name="nav_extension_store">Uzantı Mağazası</string>
 </resources>

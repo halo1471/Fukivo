@@ -18,6 +18,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.panelceviri.ui.capture.CaptureScreen
+import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
+import com.example.panelceviri.ui.extensions.ExtensionsScreen
 import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderScreen
@@ -90,7 +92,27 @@ fun PanelCeviriApp() {
                 )
             }
             composable(PanelCeviriDestination.SETTINGS.route) {
-                SettingsScreen()
+                SettingsScreen(
+                    onOpenExtensions = {
+                        navController.navigate(PanelCeviriDestination.EXTENSIONS.route)
+                    },
+                    onOpenExtensionStore = {
+                        navController.navigate(PanelCeviriDestination.EXTENSION_STORE.route)
+                    },
+                )
+            }
+            composable(PanelCeviriDestination.EXTENSIONS.route) {
+                ExtensionsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenStore = {
+                        navController.navigate(PanelCeviriDestination.EXTENSION_STORE.route)
+                    },
+                )
+            }
+            composable(PanelCeviriDestination.EXTENSION_STORE.route) {
+                ExtensionStoreScreen(
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(
                 route = PanelCeviriDestination.READER.route,

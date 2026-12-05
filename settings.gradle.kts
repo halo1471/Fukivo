@@ -17,8 +17,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io")
     }
 }
 
 rootProject.name = "PanelCeviri"
 include(":app")
+include(":source-api")
+include(":core-common")

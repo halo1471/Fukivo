@@ -23,6 +23,10 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
 
     buildTypes {
@@ -46,6 +50,12 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    lint {
+        // Uygulama genelinde uzanti paketlerini taramak icin tasarlanmistir.
+        disable.add("QueryAllPackagesPermission")
     }
 
     packaging {
@@ -53,6 +63,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+configurations.configureEach {
+    // OkHttp 5'in Android varyanti compileSdk 37 ve Kotlin 2.2 stdlib istiyor.
+    // JVM varyantini kullaniyoruz; Coil'in getirdigi KMP okhttp modulunu disliyoruz.
+    exclude(group = "com.squareup.okhttp3", module = "okhttp")
 }
 
 dependencies {
@@ -78,6 +94,16 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.datastore.preferences)
+
+    implementation(project(":source-api"))
+    implementation(project(":core-common"))
+    implementation(platform(libs.kotlinx.coroutines.bom))
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.protobuf)
+    implementation(libs.androidx.preference)
+    implementation(libs.rxjava)
+    implementation(libs.jsoup)
 
     implementation(libs.coil.compose)
     implementation(libs.okhttp)

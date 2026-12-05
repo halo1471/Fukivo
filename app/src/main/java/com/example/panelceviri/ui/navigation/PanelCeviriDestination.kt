@@ -4,7 +4,9 @@ import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.panelceviri.R
 
@@ -33,6 +35,18 @@ enum class PanelCeviriDestination(
         route = "reader/{chapterId}",
         labelRes = R.string.nav_reader,
         icon = Icons.AutoMirrored.Filled.List,
+        showInBottomBar = false,
+    ),
+    EXTENSIONS(
+        route = "extensions",
+        labelRes = R.string.nav_extensions,
+        icon = Icons.Filled.Build,
+        showInBottomBar = false,
+    ),
+    EXTENSION_STORE(
+        route = "extension_store",
+        labelRes = R.string.nav_extension_store,
+        icon = Icons.Filled.ShoppingCart,
         showInBottomBar = false,
     ),
     ;
