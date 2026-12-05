@@ -11,13 +11,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
+import com.example.panelceviri.ui.reader.ReaderScreen
 import com.example.panelceviri.ui.settings.SettingsScreen
 
 @Composable
@@ -25,32 +28,37 @@ fun PanelCeviriApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val isReader = currentRoute == PanelCeviriDestination.READER.route
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                PanelCeviriDestination.entries.forEach { destination ->
-                    NavigationBarItem(
-                        selected = currentRoute == destination.route,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = null,
+            if (!isReader) {
+                NavigationBar {
+                    PanelCeviriDestination.entries
+                        .filter { it.isBottomBarItem }
+                        .forEach { destination ->
+                            NavigationBarItem(
+                                selected = currentRoute == destination.route,
+                                onClick = {
+                                    navController.navigate(destination.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = destination.icon,
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = {
+                                    Text(text = stringResource(destination.labelRes))
+                                },
                             )
-                        },
-                        label = {
-                            Text(text = stringResource(destination.labelRes))
-                        },
-                    )
+                        }
                 }
             }
         },
@@ -58,10 +66,15 @@ fun PanelCeviriApp() {
         NavHost(
             navController = navController,
             startDestination = PanelCeviriDestination.LIBRARY.route,
-            modifier = Modifier.padding(innerPadding),
+            // Okuyucu tam ekran çalışır; dış Scaffold boşluğu uygulanmaz.
+            modifier = if (isReader) Modifier else Modifier.padding(innerPadding),
         ) {
             composable(PanelCeviriDestination.LIBRARY.route) {
-                LibraryScreen()
+                LibraryScreen(
+                    onOpenChapter = { chapterId ->
+                        navController.navigate("reader/$chapterId")
+                    },
+                )
             }
             composable(PanelCeviriDestination.CAPTURE.route) {
                 CaptureScreen(
@@ -78,6 +91,19 @@ fun PanelCeviriApp() {
             }
             composable(PanelCeviriDestination.SETTINGS.route) {
                 SettingsScreen()
+            }
+            composable(
+                route = PanelCeviriDestination.READER.route,
+                arguments = listOf(
+                    navArgument("chapterId") { type = NavType.LongType },
+                ),
+            ) { backStackEntry ->
+                val chapterId = backStackEntry.arguments?.getLong("chapterId") ?: 0L
+                ReaderScreen(
+                    chapterId = chapterId,
+                    onBack = { navController.popBackStack() },
+                    onOpenChapter = { id -> navController.navigate("reader/$id") },
+                )
             }
         }
     }
