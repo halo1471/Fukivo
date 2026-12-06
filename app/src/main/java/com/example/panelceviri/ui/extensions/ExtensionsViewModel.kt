@@ -62,8 +62,8 @@ class ExtensionsViewModel @Inject constructor(
         manager.reload()
     }
 
-    fun trustAndLoad(hash: String) {
-        viewModelScope.launch { manager.trust(hash) }
+    fun trustAndLoad(signatureHash: String) {
+        viewModelScope.launch { manager.trust(signatureHash) }
     }
 
     fun uninstall(pkgName: String) {

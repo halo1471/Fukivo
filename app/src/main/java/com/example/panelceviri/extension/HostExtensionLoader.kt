@@ -1,7 +1,6 @@
 package com.example.panelceviri.extension
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,7 +9,6 @@ import dalvik.system.PathClassLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
-import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +17,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * `tachiyomi.extension` feature'i tasiyan kurulu paketleri tarar ve yukler.
+ *
+ * Mihon `ExtensionLoader` ile ayni kurallar:
+ * - lib surumu `tachiyomix.extensionLib` metadata'sindan okunur, yalnizca 1.6 desteklenir
+ * - guven, imza sertifikasi SHA-256 ozeti uzerinden yapilir
+ * - siniflar `PathClassLoader` (parent = uygulama ClassLoader'i) ile yuklenir
  */
 @Singleton
 class HostExtensionLoader @Inject constructor(
@@ -27,7 +30,10 @@ class HostExtensionLoader @Inject constructor(
 ) {
 
     suspend fun loadAll(): List<HostExtension> = withContext(Dispatchers.IO) {
-        val trusted = runCatching { trustStore.trustedHashes.first() }.getOrDefault(emptySet())
+        val trustedSignatures = runCatching { trustStore.trustedSignatures.first() }
+            .getOrDefault(emptySet())
+        val storeSigningKeys = runCatching { trustStore.storeSigningKeys.first() }
+            .getOrDefault(emptySet())
         val packageManager = context.packageManager
 
         val packages = runCatching { installedPackages(packageManager) }
@@ -36,7 +42,7 @@ class HostExtensionLoader @Inject constructor(
         packages
             .asSequence()
             .filter { it.isExtensionPackage() }
-            .map { loadPackage(packageManager, it, trusted) }
+            .map { loadPackage(packageManager, it, trustedSignatures, storeSigningKeys) }
             .sortedBy { it.name.lowercase() }
             .toList()
     }
@@ -44,13 +50,15 @@ class HostExtensionLoader @Inject constructor(
     private fun loadPackage(
         packageManager: PackageManager,
         packageInfo: PackageInfo,
-        trustedHashes: Set<String>,
+        trustedSignatures: Set<String>,
+        storeSigningKeys: Set<String>,
     ): HostExtension {
         val pkgName = packageInfo.packageName
         val appInfo = packageInfo.applicationInfo
         val versionName = packageInfo.versionName.orEmpty()
         val versionCode = packageInfo.longVersionCodeCompat()
         val metaData = appInfo?.metaData
+        val apkPath = appInfo?.sourceDir
 
         val displayName = runCatching { packageManager.getApplicationLabel(appInfo!!).toString() }
             .getOrDefault(pkgName)
@@ -64,8 +72,7 @@ class HostExtensionLoader @Inject constructor(
         fun failure(
             reason: ExtensionFailureReason,
             libVersion: LibVersion? = null,
-            hash: String? = null,
-            path: String? = appInfo?.sourceDir,
+            signatureHash: String? = null,
             details: String? = null,
         ) = HostExtension(
             name = extensionName,
@@ -74,8 +81,8 @@ class HostExtensionLoader @Inject constructor(
             versionCode = versionCode,
             libVersion = libVersion,
             contentWarning = readContentWarning(metaData),
-            apkHash = hash,
-            apkPath = path,
+            signatureHash = signatureHash,
+            apkPath = apkPath,
             sources = emptyList(),
             failureReason = reason,
             failureDetails = details,
@@ -88,40 +95,37 @@ class HostExtensionLoader @Inject constructor(
             return failure(ExtensionFailureReason.MALFORMED, details = "versionName bos")
         }
 
+        // Lib surumu: metadata metne cevrilir, (major, minor) tam sayi olarak karsilastirilir.
+        // Float karsilastirmasi yapilmaz. Metadata yoksa tahmin edilmez (Mihon gibi reddedilir).
         val rawLibVersion = runCatching { metaData.get(METADATA_EXTENSION_LIB) }.getOrNull()
-            ?: fallbackLibVersionText(versionName)
-        val libVersion = LibVersion.parse(rawLibVersion)
+        if (rawLibVersion == null) {
+            return failure(
+                ExtensionFailureReason.UNSUPPORTED_LIB_VERSION,
+                details = "$METADATA_EXTENSION_LIB metadata yok - beklenen: ${LibVersion.SUPPORTED.joinToString()}",
+            )
+        }
 
+        val libVersion = LibVersion.parse(rawLibVersion)
         if (libVersion == null || libVersion !in LibVersion.SUPPORTED) {
             return failure(
                 ExtensionFailureReason.UNSUPPORTED_LIB_VERSION,
                 libVersion = libVersion,
-                details = "Beklenen: ${LibVersion.SUPPORTED.joinToString()} - bulunan: ${libVersion ?: rawLibVersion}",
+                details = "Beklenen: ${LibVersion.SUPPORTED.joinToString()} - bulunan: $rawLibVersion",
             )
         }
 
-        val apkPath = appInfo.sourceDir ?: return failure(
-            ExtensionFailureReason.HASH_ERROR,
-            libVersion = libVersion,
-            details = "APK yolu okunamadi",
-        )
+        val signatures = SignatureHasher.fromPackageInfo(packageInfo)
+        if (signatures.isEmpty()) {
+            return failure(ExtensionFailureReason.UNSIGNED, libVersion = libVersion, details = "APK imzalanmamis")
+        }
 
-        val hash = runCatching { ApkHasher.sha256(File(apkPath)) }
-            .getOrElse {
-                return failure(
-                    ExtensionFailureReason.HASH_ERROR,
-                    libVersion = libVersion,
-                    path = apkPath,
-                    details = it.stackTraceToString(),
-                )
-            }
-
-        if (!trustedHashes.contains(hash)) {
+        val signatureHash = signatures.first()
+        val isTrusted = signatures.any { it in trustedSignatures || it in storeSigningKeys }
+        if (!isTrusted) {
             return failure(
                 ExtensionFailureReason.UNTRUSTED,
                 libVersion = libVersion,
-                hash = hash,
-                path = apkPath,
+                signatureHash = signatureHash,
             )
         }
 
@@ -132,9 +136,17 @@ class HostExtensionLoader @Inject constructor(
             return failure(
                 ExtensionFailureReason.MALFORMED,
                 libVersion = libVersion,
-                hash = hash,
-                path = apkPath,
+                signatureHash = signatureHash,
                 details = "Kaynak sinifi veya factory tanimli degil",
+            )
+        }
+
+        if (apkPath.isNullOrBlank()) {
+            return failure(
+                ExtensionFailureReason.LOAD_ERROR,
+                libVersion = libVersion,
+                signatureHash = signatureHash,
+                details = "APK yolu okunamadi",
             )
         }
 
@@ -144,8 +156,7 @@ class HostExtensionLoader @Inject constructor(
             return failure(
                 ExtensionFailureReason.LOAD_ERROR,
                 libVersion = libVersion,
-                hash = hash,
-                path = apkPath,
+                signatureHash = signatureHash,
                 details = it.stackTraceToString(),
             )
         }
@@ -160,8 +171,7 @@ class HostExtensionLoader @Inject constructor(
             return failure(
                 ExtensionFailureReason.LOAD_ERROR,
                 libVersion = libVersion,
-                hash = hash,
-                path = apkPath,
+                signatureHash = signatureHash,
                 details = throwable.stackTraceToString(),
             )
         }
@@ -170,8 +180,7 @@ class HostExtensionLoader @Inject constructor(
             return failure(
                 ExtensionFailureReason.NO_SOURCES,
                 libVersion = libVersion,
-                hash = hash,
-                path = apkPath,
+                signatureHash = signatureHash,
             )
         }
 
@@ -182,7 +191,7 @@ class HostExtensionLoader @Inject constructor(
             versionCode = versionCode,
             libVersion = libVersion,
             contentWarning = readContentWarning(metaData),
-            apkHash = hash,
+            signatureHash = signatureHash,
             apkPath = apkPath,
             sources = sources,
         )
@@ -200,7 +209,7 @@ class HostExtensionLoader @Inject constructor(
             .filter { it.isNotEmpty() }
             .forEach { rawName ->
                 val className = if (rawName.startsWith(".")) pkgName + rawName else rawName
-                val instance = Class.forName(className, true, classLoader)
+                val instance = Class.forName(className, false, classLoader)
                     .getDeclaredConstructor()
                     .newInstance()
 
@@ -215,7 +224,7 @@ class HostExtensionLoader @Inject constructor(
     }
 
     private fun instantiateFactory(classLoader: ClassLoader, factoryClass: String): List<Source> {
-        val instance = Class.forName(factoryClass, true, classLoader)
+        val instance = Class.forName(factoryClass, false, classLoader)
             .getDeclaredConstructor()
             .newInstance()
 
@@ -240,9 +249,6 @@ class HostExtensionLoader @Inject constructor(
         }
     }
 
-    private fun fallbackLibVersionText(versionName: String): String =
-        if (versionName.count { it == '.' } >= 2) versionName.substringBeforeLast('.') else versionName
-
     private fun PackageInfo.isExtensionPackage(): Boolean =
         reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
 
@@ -262,8 +268,6 @@ class HostExtensionLoader @Inject constructor(
             versionCode.toLong()
         }
 
-    private fun ApplicationInfo.unusedGuard() = Unit
-
     private companion object {
         const val EXTENSION_FEATURE = "tachiyomi.extension"
         const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
@@ -274,6 +278,9 @@ class HostExtensionLoader @Inject constructor(
         const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
         const val METADATA_CONTENT_WARNING = "tachiyomix.contentWarning"
 
-        const val PACKAGE_FLAGS = PackageManager.GET_CONFIGURATIONS or PackageManager.GET_META_DATA
+        const val PACKAGE_FLAGS = PackageManager.GET_CONFIGURATIONS or
+            PackageManager.GET_META_DATA or
+            PackageManager.GET_SIGNATURES or
+            PackageManager.GET_SIGNING_CERTIFICATES
     }
 }

@@ -27,12 +27,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -49,6 +53,16 @@ fun ExtensionStoreScreen(
     viewModel: ExtensionStoreViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+
+    // Bilinmeyen kaynaklar ayarindan donunce kurulumu otomatik dene.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.onResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -160,14 +174,27 @@ fun ExtensionStoreScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${pending.extension.name} - v${pending.extension.versionName}")
-                    Text("APK SHA-256:")
+                    Text("Imza SHA-256:")
                     Text(
-                        text = pending.sha256,
+                        text = pending.signatureHashes.joinToString("\n"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        text = "Kurulumdan once ozeti dogrulayin. Onaylarsaniz dosya sistem yukleyicisiyle acilir.",
+                        text = if (pending.storeKeyMatches) {
+                            "Imza magaza anahtariyla eslesiyor; guvenilir listeye eklenecek."
+                        } else {
+                            "Imza magaza anahtariyla eslesmiyor. Kurulumdan sonra Uzantilar ekranindan guvenmeniz gerekir."
+                        },
                         style = MaterialTheme.typography.bodySmall,
+                        color = if (pending.storeKeyMatches) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                    Text(
+                        text = "Dosya SHA-256 (butunluk): ${pending.sha256}",
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             },

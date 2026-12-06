@@ -1,5 +1,6 @@
 package com.example.panelceviri.extension
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,6 +28,22 @@ data class DownloadedApk(
     val file: File,
     val sha256: String,
 )
+
+/** Indirilen APK'nin kurulum oncesi incelenmesi. */
+data class ApkInspection(
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val libVersion: LibVersion?,
+    val signatureHashes: Set<String>,
+)
+
+/** Sistem yukleyicisinin acilip acilmadigi. */
+sealed interface InstallLaunch {
+    data object Launched : InstallLaunch
+    data object PermissionRequired : InstallLaunch
+    data class Failed(val reason: String) : InstallLaunch
+}
 
 /** Uzantilari yukler, guven listesini yonetir ve APK kurar/kaldirir. */
 @Singleton
@@ -72,8 +89,9 @@ class ExtensionManager @Inject constructor(
         }
     }
 
-    suspend fun trust(hash: String) {
-        trustStore.trust(hash)
+    /** Verilen **imza** ozetini guvenilir listeye ekler. */
+    suspend fun trust(signatureHash: String) {
+        trustStore.trust(signatureHash)
         loadNow()
     }
 
@@ -98,22 +116,62 @@ class ExtensionManager @Inject constructor(
     }
 
     /**
-     * @return sistem yukleyicisi acildiysa true. Bilinmeyen kaynak izni yoksa
-     * ilgili ayar ekrani acilir ve false doner.
+     * Indirilen dosyanin gercekten bir uzanti APK'si oldugunu ve host ile uyumlu
+     * oldugunu kurulumdan once dogrular.
      */
-    fun installApk(file: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            runCatching {
+    fun inspectApk(file: File): Result<ApkInspection> = runCatching {
+        val packageManager = context.packageManager
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageArchiveInfo(
+                file.absolutePath,
+                android.content.pm.PackageManager.PackageInfoFlags.of(ARCHIVE_FLAGS.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageArchiveInfo(file.absolutePath, ARCHIVE_FLAGS)
+        } ?: error("APK okunamadi (bozuk veya APK degil)")
+
+        val metaData = packageInfo.applicationInfo?.metaData
+        val rawLib = runCatching { metaData?.get("tachiyomix.extensionLib") }.getOrNull()
+
+        ApkInspection(
+            packageName = packageInfo.packageName.orEmpty(),
+            versionName = packageInfo.versionName.orEmpty(),
+            versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.versionCode.toLong()
+            },
+            libVersion = LibVersion.parse(rawLib),
+            signatureHashes = SignatureHasher.fromPackageInfo(packageInfo),
+        )
+    }
+
+    fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    /**
+     * Sistem yukleyicisini acar. Bilinmeyen kaynak izni yoksa ilgili ayar ekrani
+     * acilir ve [InstallLaunch.PermissionRequired] doner; izin verildikten sonra
+     * cagiran taraf tekrar denemelidir.
+     */
+    fun installApk(file: File): InstallLaunch {
+        if (!canInstallPackages()) {
+            val opened = runCatching {
                 context.startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:${context.packageName}"),
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
+            }.isSuccess
+
+            return if (opened) {
+                InstallLaunch.PermissionRequired
+            } else {
+                InstallLaunch.Failed("Bilinmeyen kaynaklar ayari acilamadi")
             }
-            return false
         }
 
         val uri = FileProvider.getUriForFile(
@@ -126,12 +184,19 @@ class ExtensionManager @Inject constructor(
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Bazi OEM yukleyicileri URI iznini yalnizca ClipData uzerinden alir.
+            clipData = ClipData.newRawUri("apk", uri)
         }
 
         return runCatching {
             context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+            InstallLaunch.Launched
+        }.getOrElse { throwable ->
+            InstallLaunch.Failed(
+                throwable.message?.takeIf { it.isNotBlank() }
+                    ?: "Sistem yukleyicisi bulunamadi",
+            )
+        }
     }
 
     fun uninstall(pkgName: String): Boolean {
@@ -142,5 +207,12 @@ class ExtensionManager @Inject constructor(
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    private companion object {
+        @Suppress("DEPRECATION")
+        const val ARCHIVE_FLAGS = android.content.pm.PackageManager.GET_META_DATA or
+            android.content.pm.PackageManager.GET_SIGNATURES or
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
     }
 }

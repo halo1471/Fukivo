@@ -176,15 +176,15 @@ private fun ExtensionCard(
                 )
             }
 
-            if (extension.failureReason == ExtensionFailureReason.UNTRUSTED && extension.apkHash != null) {
-                Text("APK SHA-256:")
+            if (extension.failureReason == ExtensionFailureReason.UNTRUSTED && extension.signatureHash != null) {
+                Text("Imza SHA-256:")
                 SelectionContainer {
                     Text(
-                        text = extension.apkHash,
+                        text = extension.signatureHash,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Button(onClick = { onTrust(extension.apkHash) }) {
+                Button(onClick = { onTrust(extension.signatureHash) }) {
                     Text("Guven ve Yukle")
                 }
             }

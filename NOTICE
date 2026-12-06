@@ -1,0 +1,59 @@
+PanelCeviri
+Copyright 2026 PanelCeviri contributors
+
+Bu urun, asagidaki acik kaynak projelerden turetilmis kod ve API tanimlari icerir.
+Tum turetilmis dosyalar orijinal lisanslari altinda dagitilir.
+
+===============================================================================
+Mihon
+===============================================================================
+Kaynak:  https://github.com/mihonapp/mihon
+Lisans:  Apache License, Version 2.0
+Telif:   Copyright 2018-2026 Mihon contributors
+Referans commit:
+         200ec95c0f7ef7316244fb7c1b61ea9a0ef99ed2 (2026-12-06, main)
+
+Bu commit'ten birebir kopyalanan / uyarlanan bilesenler:
+
+  * :source-api modulu
+      - eu.kanade.tachiyomi.source.Source, CatalogueSource, ConfigurableSource,
+        SourceFactory, UnmeteredSource
+      - eu.kanade.tachiyomi.source.model.* (SManga, SChapter, Page, Filter,
+        FilterList, MangasPage, UpdateStrategy, ...)
+      - eu.kanade.tachiyomi.source.online.* (HttpSource, ParsedHttpSource,
+        ResolvableSource)
+      - eu.kanade.tachiyomi.util.JsoupExtensions
+  * :core-common ag katmani
+      - eu.kanade.tachiyomi.network.* (NetworkHelper, AndroidCookieJar,
+        Requests, HttpException, OkHttpExtensions, JavaScriptEngine, ...)
+      - eu.kanade.tachiyomi.network.interceptor.*
+      - eu.kanade.tachiyomi.util.lang.Hash
+  * Uzanti yukleme ve imza dogrulama mantigi
+      - ExtensionLoader.getSignatures / SUPPORTED_LIB_VERSIONS semantigi
+
+Not: Bu proje Mihon'un bagimsiz bir fork'u degildir; yalnizca uzanti
+uyumlulugu icin gerekli API ve ag katmanini Mihon'dan uyarlar.
+
+===============================================================================
+keiyoushi/extensions-lib
+===============================================================================
+Kaynak:  https://github.com/keiyoushi/extensions-lib
+Lisans:  Apache License, Version 2.0
+Surum:   1.6 (commit 42255ee5fa96d9425697b7c143587483207308d1)
+
+Uzanti APK'larinin derlendigi stub kutuphane. PanelCeviri bu kutuphanenin
+sagladigi API'yi (extension-lib 1.6) host tarafinda karsilar.
+
+===============================================================================
+Ucuncu taraf kutuphaneler
+===============================================================================
+OkHttp, Okio       Apache License 2.0   (Square, Inc.)
+kotlinx.serialization Apache License 2.0 (JetBrains)
+kotlinx.coroutines Apache License 2.0   (JetBrains)
+Jsoup              MIT License          (Jonathan Hedley)
+RxJava 1.x         Apache License 2.0   (ReactiveX)
+Injekt             Apache License 2.0   (Casey Marshall)
+QuickJS Android    MIT License          (zhanghai)
+AndroidX           Apache License 2.0   (Google)
+
+Apache License 2.0'in tam metni: https://www.apache.org/licenses/LICENSE-2.0

@@ -20,6 +20,11 @@
 -keep class app.cash.quickjs.** { public protected *; }
 -keep class com.facebook.coral.** { public protected *; }
 
+# Native metotlar JNI ile ada gore baglanir (QuickJS, ONNX Runtime, OpenCV, ML Kit).
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
 # Extension API classes used reflectively.
 -keep class eu.kanade.tachiyomi.source.Source { public protected *; }
 -keep class eu.kanade.tachiyomi.source.SourceFactory { public protected *; }

@@ -16,8 +16,8 @@ android {
         applicationId = "com.example.panelceviri"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,6 +36,20 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+    }
+
+    /**
+     * Sabit debug imzasi. Makine/format degisse de ayni anahtar kullanilir; boylece
+     * kurulu uygulamanin uzerine guncelleme kurulabilir. Bu bir *debug* anahtaridir,
+     * release imzasi degildir ve sir olarak kabul edilmez.
+     */
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/panelceviri-debug.jks")
+            storePassword = "android"
+            keyAlias = "panelceviri-debug"
+            keyPassword = "android"
         }
     }
 

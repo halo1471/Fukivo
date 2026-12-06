@@ -12,7 +12,8 @@ enum class ExtensionContentWarning {
 /** Uzanti yuklenemediginde gosterilen neden. */
 enum class ExtensionFailureReason(val label: String) {
     UNSUPPORTED_LIB_VERSION("Desteklenmeyen extension-lib surumu"),
-    UNTRUSTED("Guvenilmemis APK"),
+    UNTRUSTED("Guvenilmemis imza"),
+    UNSIGNED("Imzasiz APK"),
     MALFORMED("Bozuk uzanti metadata'si"),
     NO_SOURCES("Kaynak sinifi bulunamadi"),
     LOAD_ERROR("Sinif yukleme hatasi"),
@@ -36,7 +37,7 @@ data class LibVersion(
     companion object {
         private val PATTERN = Regex("""^(\d+)(?:\.(\d+))?""")
 
-        val SUPPORTED: Set<LibVersion> = setOf(LibVersion(1, 4), LibVersion(1, 6))
+        val SUPPORTED: Set<LibVersion> = setOf(LibVersion(1, 6))
 
         /**
          * `Float` metadata once `toString()` ile metne cevrilir; ardindan
@@ -62,7 +63,8 @@ data class HostExtension(
     val versionCode: Long,
     val libVersion: LibVersion?,
     val contentWarning: ExtensionContentWarning,
-    val apkHash: String?,
+    /** Imza sertifikasi SHA-256 ozeti (guven anahtari). */
+    val signatureHash: String?,
     val apkPath: String?,
     val sources: List<Source>,
     val failureReason: ExtensionFailureReason? = null,
