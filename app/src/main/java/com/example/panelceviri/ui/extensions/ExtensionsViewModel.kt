@@ -54,6 +54,13 @@ class ExtensionsViewModel @Inject constructor(
 
     val networkLog = NetworkLogStore.state
 
+    /** Eklenti basina secilen diller; tek okuma noktasi DataStore'dur. */
+    val selectedLanguages = settingsStore.selectedLanguagesByExtension.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap(),
+    )
+
     init {
         viewModelScope.launch {
             settingsStore.networkLogEnabled.collect { enabled ->
@@ -114,6 +121,12 @@ class ExtensionsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsStore.setNetworkLogEnabled(enabled)
             NetworkLogStore.setEnabled(enabled)
+        }
+    }
+
+    fun setSelectedLanguages(pkgName: String, languages: Set<String>) {
+        viewModelScope.launch {
+            settingsStore.setSelectedLanguages(pkgName, languages)
         }
     }
 

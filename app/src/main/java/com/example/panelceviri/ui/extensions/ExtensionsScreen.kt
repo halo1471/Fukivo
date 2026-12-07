@@ -2,8 +2,11 @@ package com.example.panelceviri.ui.extensions
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -21,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -28,19 +35,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.extension.ExtensionFailureReason
+import com.example.panelceviri.extension.ExtensionLanguages
 import com.example.panelceviri.extension.HostExtension
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.debug.HttpDiagnosticResult
@@ -62,6 +73,7 @@ fun ExtensionsScreen(
     val error by viewModel.error.collectAsStateWithLifecycle()
     val tests by viewModel.tests.collectAsStateWithLifecycle()
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
+    val selectedLanguages by viewModel.selectedLanguages.collectAsStateWithLifecycle()
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
     val networkLog by viewModel.networkLog.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -70,7 +82,7 @@ fun ExtensionsScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Uzantilar") },
+                title = { Text("Uzantılar") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -81,7 +93,7 @@ fun ExtensionsScreen(
                 },
                 actions = {
                     TextButton(onClick = viewModel::refresh) { Text("Yenile") }
-                    TextButton(onClick = onOpenStore) { Text("Magaza") }
+                    TextButton(onClick = onOpenStore) { Text("Mağaza") }
                 },
             )
         },
@@ -108,15 +120,19 @@ fun ExtensionsScreen(
 
             if (!loading && extensions.isEmpty()) {
                 item {
-                    Text("Kurulu uzanti bulunamadi. Uzanti Magazasi'ndan bir uzanti kurun.")
+                    Text("Kurulu uzantı bulunamadı. Uzantı Mağazası'ndan bir uzantı kurun.")
                 }
             }
 
             items(extensions, key = { it.pkgName }) { extension ->
                 ExtensionCard(
                     extension = extension,
+                    selectedLanguages = selectedLanguages[extension.pkgName],
                     tests = tests,
                     diagnostics = diagnostics,
+                    onLanguagesChange = { languages ->
+                        viewModel.setSelectedLanguages(extension.pkgName, languages)
+                    },
                     onTrust = viewModel::trustAndLoad,
                     onTest = { source -> viewModel.testPopular(extension, source) },
                     onHttpDiagnostic = { source -> viewModel.runHttpDiagnostic(extension, source) },
@@ -137,34 +153,62 @@ fun ExtensionsScreen(
     }
 }
 
+/**
+ * Tek eklenti karti. Varsayilan olarak kapalidir; basliga dokununca acilir.
+ *
+ * Acilan icerik ayri bir kaydirma kabi kullanmaz: tum liste dis LazyColumn
+ * icinde akar, boylece ic ice iki dikey kaydirma olusmaz.
+ */
 @Composable
 private fun ExtensionCard(
     extension: HostExtension,
+    selectedLanguages: Set<String>?,
     tests: Map<String, SourceTestState>,
     diagnostics: Map<String, HttpDiagnosticResult>,
+    onLanguagesChange: (Set<String>) -> Unit,
     onTrust: (String) -> Unit,
     onTest: (Source) -> Unit,
     onHttpDiagnostic: (Source) -> Unit,
     onOpenBrowser: (Source) -> Unit,
     onUninstall: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
+    var expanded by rememberSaveable(extension.pkgName) { mutableStateOf(false) }
+    var languageQuery by rememberSaveable(extension.pkgName) { mutableStateOf("") }
+
+    val languages = remember(extension.sources) {
+        ExtensionLanguages.languagesOf(extension.sources)
+    }
+    val selection = remember(selectedLanguages, languages) {
+        ExtensionLanguages.resolveSelection(selectedLanguages, languages)
+    }
+    val visibleSources = remember(extension.sources, selection) {
+        ExtensionLanguages.filterSources(extension.sources, selection)
+    }
+    val sourceCounts = remember(extension.sources) {
+        ExtensionLanguages.sourceCounts(extension.sources)
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = extension.name, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "${extension.pkgName} - v${extension.versionName} - lib ${extension.libVersionText}",
+                        text = "v${extension.versionName} - ${extension.sources.size} kaynak",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
-                    text = extension.contentWarning.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.tertiary,
+                    text = if (expanded) "Kapat" else "Aç",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
@@ -173,118 +217,279 @@ private fun ExtensionCard(
                     text = extension.failureReason.label,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
 
-            if (extension.failureReason == ExtensionFailureReason.UNTRUSTED && extension.signatureHash != null) {
-                Text("Imza SHA-256:")
-                SelectionContainer {
+            if (expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = extension.signatureHash,
+                        text = "${extension.pkgName} - lib ${extension.libVersionText} - " +
+                            extension.contentWarning.name,
                         style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Button(onClick = { onTrust(extension.signatureHash) }) {
-                    Text("Guven ve Yukle")
-                }
-            }
-
-            if (extension.failureDetails != null && extension.failureReason != ExtensionFailureReason.UNTRUSTED) {
-                SelectionContainer {
-                    Text(
-                        text = extension.failureDetails,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 10,
-                    )
-                }
-            }
-
-            if (extension.isLoaded) {
-                extension.sources.forEach { source ->
-                    val key = "${extension.pkgName}#${source.id}"
-
-                    HorizontalDivider()
-                    Text(
-                        text = "${source.name} (${source.lang})",
-                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { onTest(source) }) { Text("Test: Populer") }
-                        TextButton(onClick = { onHttpDiagnostic(source) }) { Text("HTTP Tanilama") }
-                        TextButton(onClick = { onOpenBrowser(source) }) { Text("Tarayicida dogrula") }
-                    }
-
-                    when (val result = tests[key]) {
-                        null -> Unit
-                        SourceTestState.Loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        is SourceTestState.Titles -> Column {
-                            Text(
-                                text = "Basarili: ${result.titles.size} baslik",
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            result.titles.forEach { title ->
-                                Text(text = "- $title", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-
-                        is SourceTestState.Failure -> Column {
-                            Text(
-                                text = result.missingClass ?: "Test basarisiz",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            SelectionContainer {
-                                Text(
-                                    text = result.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 12,
-                                )
-                            }
-                            if (result.cloudflare) {
-                                Text(
-                                    text = "Site Cloudflare dogrulamasi istiyor. Sayfayi acip " +
-                                        "dogrulamayi elle tamamlayin, sonra testi yeniden calistirin.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                TextButton(onClick = { onOpenBrowser(source) }) {
-                                    Text("Tarayicida dogrula")
-                                }
-                            }
-                            TextButton(
-                                onClick = { clipboard.setText(AnnotatedString(result.text)) },
-                            ) { Text("Stacktrace kopyala") }
-                        }
-                    }
-
-                    diagnostics[key]?.let { diagnostic ->
+                    if (extension.failureReason == ExtensionFailureReason.UNTRUSTED &&
+                        extension.signatureHash != null
+                    ) {
+                        Text("İmza SHA-256:")
                         SelectionContainer {
                             Text(
-                                text = buildString {
-                                    appendLine("URL: ${diagnostic.url}")
-                                    appendLine("Kod: ${diagnostic.code ?: "-"}")
-                                    appendLine("Server: ${diagnostic.server ?: "-"}")
-                                    appendLine("cf-mitigated: ${diagnostic.cfMitigated ?: "-"}")
-                                    appendLine("UA eslesiyor: ${if (diagnostic.userAgentsMatch) "evet" else "hayir"}")
-                                    appendLine("OkHttp UA: ${diagnostic.okhttpUserAgent}")
-                                    appendLine("WebView UA: ${diagnostic.webViewUserAgent}")
-                                    appendLine("cf_clearance: ${if (diagnostic.clearancePresent) "var" else "yok"}")
-                                    if (diagnostic.error != null) {
-                                        appendLine("Hata: ${diagnostic.error}")
-                                    } else {
-                                        append("Govde: ${diagnostic.bodyHead.orEmpty()}")
-                                    }
-                                },
+                                text = extension.signatureHash,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
+                        Button(onClick = { onTrust(extension.signatureHash) }) {
+                            Text("Güven ve Yükle")
+                        }
                     }
+
+                    if (extension.failureDetails != null &&
+                        extension.failureReason != ExtensionFailureReason.UNTRUSTED
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = extension.failureDetails,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 10,
+                            )
+                        }
+                    }
+
+                    if (extension.isLoaded) {
+                        if (languages.size > 1) {
+                            LanguageSelector(
+                                languages = languages,
+                                selected = selection,
+                                sourceCounts = sourceCounts,
+                                query = languageQuery,
+                                onQueryChange = { languageQuery = it },
+                                onToggle = { language ->
+                                    onLanguagesChange(ExtensionLanguages.toggle(selection, language))
+                                },
+                            )
+                        }
+
+                        HorizontalDivider()
+                        Text(
+                            text = "Kaynaklar (${visibleSources.size}/${extension.sources.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (visibleSources.size != extension.sources.size) {
+                            Text(
+                                text = "Dil filtresi nedeniyle gizlenen kaynak: " +
+                                    (extension.sources.size - visibleSources.size),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        visibleSources.forEach { source ->
+                            val key = "${extension.pkgName}#${source.id}"
+                            SourceSection(
+                                source = source,
+                                testState = tests[key],
+                                diagnostic = diagnostics[key],
+                                onTest = { onTest(source) },
+                                onHttpDiagnostic = { onHttpDiagnostic(source) },
+                                onOpenBrowser = { onOpenBrowser(source) },
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+                    TextButton(onClick = onUninstall) { Text("Kaldır") }
                 }
             }
+        }
+    }
+}
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onUninstall) { Text("Kaldir") }
+/**
+ * Cok dilli eklentilerde dil secimi. Liste kaydirilabilir bir kutu degildir;
+ * dis LazyColumn ile birlikte akar. Arama kutusu listeyi daraltir.
+ */
+@Composable
+private fun LanguageSelector(
+    languages: List<String>,
+    selected: Set<String>,
+    sourceCounts: Map<String, Int>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onToggle: (String) -> Unit,
+) {
+    HorizontalDivider()
+    Text(
+        text = "Diller (${selected.size}/${languages.size})",
+        style = MaterialTheme.typography.titleSmall,
+    )
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Dil ara") },
+        singleLine = true,
+    )
+
+    val filtered = languages.filter { language ->
+        query.isBlank() || language.contains(query.trim(), ignoreCase = true)
+    }
+
+    if (filtered.isEmpty()) {
+        Text(
+            text = "Eşleşen dil yok.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Column {
+            filtered.forEach { language ->
+                val checked = language in selected
+                // Son secili dil kaldirilamaz.
+                val locked = checked && selected.size == 1
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !locked) { onToggle(language) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { if (!locked) onToggle(language) },
+                        enabled = !locked,
+                    )
+                    Text(
+                        text = language,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${sourceCounts[language] ?: 0} kaynak",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    Text(
+        text = "En az bir dil seçili kalmalı.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SourceSection(
+    source: Source,
+    testState: SourceTestState?,
+    diagnostic: HttpDiagnosticResult?,
+    onTest: () -> Unit,
+    onHttpDiagnostic: () -> Unit,
+    onOpenBrowser: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+
+    HorizontalDivider()
+    Text(
+        text = "${source.name} (${source.lang.ifBlank { ExtensionLanguages.ALL }})",
+        style = MaterialTheme.typography.titleSmall,
+    )
+
+    // Dar ekranda butonlar alt satira gecer; metin harf harf kirilmaz.
+    FlowRowButtons(
+        actions = listOf(
+            "Test: Popüler" to onTest,
+            "HTTP Tanılama" to onHttpDiagnostic,
+            "Tarayıcıda doğrula" to onOpenBrowser,
+        ),
+    )
+
+    when (testState) {
+        null -> Unit
+        SourceTestState.Loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp))
+        is SourceTestState.Titles -> Column {
+            Text(
+                text = "Başarılı: ${testState.titles.size} başlık",
+                color = MaterialTheme.colorScheme.primary,
+            )
+            testState.titles.forEach { title ->
+                Text(text = "- $title", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        is SourceTestState.Failure -> Column {
+            Text(
+                text = testState.missingClass ?: "Test başarısız",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            SelectionContainer {
+                Text(
+                    text = testState.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 12,
+                )
+            }
+            if (testState.cloudflare) {
+                Text(
+                    text = "Site Cloudflare doğrulaması istiyor. Sayfayı açıp doğrulamayı " +
+                        "elle tamamlayın, sonra testi yeniden çalıştırın.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onOpenBrowser) { Text("Tarayıcıda doğrula") }
+            }
+            TextButton(
+                onClick = { clipboard.setText(AnnotatedString(testState.text)) },
+            ) { Text("Stacktrace kopyala") }
+        }
+    }
+
+    diagnostic?.let {
+        SelectionContainer {
+            Text(
+                text = buildString {
+                    appendLine("URL: ${it.url}")
+                    appendLine("Kod: ${it.code ?: "-"}")
+                    appendLine("Server: ${it.server ?: "-"}")
+                    appendLine("cf-mitigated: ${it.cfMitigated ?: "-"}")
+                    appendLine("UA eşleşiyor: ${if (it.userAgentsMatch) "evet" else "hayır"}")
+                    appendLine("OkHttp UA: ${it.okhttpUserAgent}")
+                    appendLine("WebView UA: ${it.webViewUserAgent}")
+                    appendLine("cf_clearance: ${if (it.clearancePresent) "var" else "yok"}")
+                    if (it.error != null) {
+                        appendLine("Hata: ${it.error}")
+                    } else {
+                        append("Gövde: ${it.bodyHead.orEmpty()}")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowButtons(actions: List<Pair<String, () -> Unit>>) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        actions.forEach { (label, action) ->
+            TextButton(onClick = action) {
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -301,9 +506,9 @@ private fun NetworkLogCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Ag gunlugu", style = MaterialTheme.typography.titleMedium)
+                    Text("Ağ günlüğü", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Cerez ve govde kaydedilmez; son 15 istek tutulur.",
+                        "Çerez ve gövde kaydedilmez; son 15 istek tutulur.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -313,7 +518,7 @@ private fun NetworkLogCard(
 
             if (enabled) {
                 if (entries.isEmpty()) {
-                    Text("Henuz istek yok.", style = MaterialTheme.typography.bodySmall)
+                    Text("Henüz istek yok.", style = MaterialTheme.typography.bodySmall)
                 } else {
                     entries.forEach { entry ->
                         Column {

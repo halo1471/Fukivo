@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -14,10 +15,13 @@ import kotlinx.coroutines.flow.map
 
 private const val DATA_STORE_NAME = "extension_settings"
 private val NETWORK_LOG_ENABLED = booleanPreferencesKey("network_log_enabled")
+private const val LANGUAGES_KEY_PREFIX = "selected_languages:"
 
 val Context.extensionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = DATA_STORE_NAME)
 
-/** Uzanti hata ayiklama tercihleri. */
+private fun languagesKey(pkgName: String) = stringSetPreferencesKey(LANGUAGES_KEY_PREFIX + pkgName)
+
+/** Uzanti hata ayiklama ve dil tercihleri. */
 @Singleton
 class ExtensionSettingsStore @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -25,6 +29,36 @@ class ExtensionSettingsStore @Inject constructor(
 
     val networkLogEnabled: Flow<Boolean> = context.extensionSettingsDataStore.data.map { preferences ->
         preferences[NETWORK_LOG_ENABLED] ?: false
+    }
+
+    /**
+     * Eklenti basina secilen diller. Uzantilar ekrani ve ileride Kesfet ekrani
+     * ayni kaynagi buradan okur.
+     */
+    val selectedLanguagesByExtension: Flow<Map<String, Set<String>>> =
+        context.extensionSettingsDataStore.data.map { preferences ->
+            preferences.asMap().mapNotNull { (key, value) ->
+                if (!key.name.startsWith(LANGUAGES_KEY_PREFIX)) return@mapNotNull null
+
+                val pkgName = key.name.removePrefix(LANGUAGES_KEY_PREFIX)
+                val languages = (value as? Set<*>)
+                    .orEmpty()
+                    .filterIsInstance<String>()
+                    .toSet()
+                pkgName to languages
+            }.toMap()
+        }
+
+    /** Tek bir eklentinin secimi (tek eklenti ekranlari icin). */
+    fun selectedLanguages(pkgName: String): Flow<Set<String>> =
+        context.extensionSettingsDataStore.data.map { preferences ->
+            preferences[languagesKey(pkgName)].orEmpty()
+        }
+
+    suspend fun setSelectedLanguages(pkgName: String, languages: Set<String>) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[languagesKey(pkgName)] = languages
+        }
     }
 
     suspend fun setNetworkLogEnabled(enabled: Boolean) {
