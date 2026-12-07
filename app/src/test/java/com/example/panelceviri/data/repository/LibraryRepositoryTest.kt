@@ -239,6 +239,16 @@ class LibraryRepositoryTest {
         override suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity? =
             chapters.values.firstOrNull { it.sourceUrl == sourceUrl }
 
+        override suspend fun getByChapterUrl(chapterUrl: String): ChapterEntity? =
+            chapters.values.firstOrNull { it.chapterUrl == chapterUrl }
+
+        override fun observeChapterUrlsByManga(mangaUrl: String): Flow<List<String>> =
+            revision.map {
+                chapters.values
+                    .filter { it.mangaUrl == mangaUrl }
+                    .mapNotNull { it.chapterUrl }
+            }
+
         override suspend fun insert(chapter: ChapterEntity): Long {
             val id = nextId++
             chapters[id] = chapter.copy(id = id)

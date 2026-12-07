@@ -54,6 +54,9 @@ class ChapterSaver(
             pageCount = finalized.pages.size,
             status = ChapterStatus.RAW,
             createdAt = now(),
+            sourceId = request.sourceId,
+            mangaUrl = request.mangaUrl,
+            chapterUrl = request.chapterUrl,
         )
 
         val chapterId = chapterDao.insert(chapterEntity)

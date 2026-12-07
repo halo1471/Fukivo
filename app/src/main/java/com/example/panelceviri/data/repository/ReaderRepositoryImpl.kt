@@ -40,6 +40,9 @@ class ReaderRepositoryImpl(
         pageCount = pageCount,
         status = status,
         createdAt = createdAt,
+        sourceId = sourceId,
+        mangaUrl = mangaUrl,
+        chapterUrl = chapterUrl,
     )
 
     private fun PageEntity.toDomain(): Page = Page(

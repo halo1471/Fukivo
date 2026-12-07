@@ -46,6 +46,7 @@ object AppModule {
         ).addMigrations(
             PanelCeviriDatabase.MIGRATION_1_2,
             PanelCeviriDatabase.MIGRATION_2_3,
+            PanelCeviriDatabase.MIGRATION_3_4,
         ).build()
 
     @Provides

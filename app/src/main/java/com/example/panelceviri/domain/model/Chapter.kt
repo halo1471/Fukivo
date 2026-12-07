@@ -11,6 +11,9 @@ data class Chapter(
     val pageCount: Int,
     val status: String,
     val createdAt: Long,
+    val sourceId: String? = null,
+    val mangaUrl: String? = null,
+    val chapterUrl: String? = null,
 )
 
 object ChapterStatus {

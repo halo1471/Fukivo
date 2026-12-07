@@ -26,4 +26,10 @@ data class ChapterEntity(
     val pageCount: Int = 0,
     val status: String,
     val createdAt: Long,
+    /** Uzanti paket adi; bölüm bir uzantidan indirildiyse dolu. */
+    val sourceId: String? = null,
+    /** Serinin kaynaktaki adresi. */
+    val mangaUrl: String? = null,
+    /** Bölümün kaynaktaki adresi; indirilmis bölüm eşleştirmesi için. */
+    val chapterUrl: String? = null,
 )

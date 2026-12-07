@@ -363,5 +363,8 @@ class LibraryRepositoryImpl(
         pageCount = pageCount,
         status = status,
         createdAt = createdAt,
+        sourceId = sourceId,
+        mangaUrl = mangaUrl,
+        chapterUrl = chapterUrl,
     )
 }

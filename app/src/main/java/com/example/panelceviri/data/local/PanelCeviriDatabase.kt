@@ -16,7 +16,7 @@ import com.example.panelceviri.data.local.entity.ReadingProgressEntity
         PageEntity::class,
         ReadingProgressEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -66,6 +66,18 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
+            }
+        }
+
+        /**
+         * Bölümün hangi uzantidan ve hangi seri/bölüm adresinden indirildiğini
+         * tutar. Kolonlar nullable'dir; mevcut kayıtlar korunur.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `chapters` ADD COLUMN `sourceId` TEXT")
+                database.execSQL("ALTER TABLE `chapters` ADD COLUMN `mangaUrl` TEXT")
+                database.execSQL("ALTER TABLE `chapters` ADD COLUMN `chapterUrl` TEXT")
             }
         }
     }

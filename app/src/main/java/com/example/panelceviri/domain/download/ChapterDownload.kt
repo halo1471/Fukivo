@@ -13,8 +13,11 @@ data class ChapterDownloadRequest(
     val pageUrl: String,
     val pageTitle: String,
     val userAgent: String,
-    val images: List<CaptureImage>,
+    val images: List<CaptureImage> = emptyList(),
     val allowDuplicate: Boolean = false,
+    val sourceId: String? = null,
+    val mangaUrl: String? = null,
+    val chapterUrl: String? = null,
 )
 
 enum class DownloadPhase {

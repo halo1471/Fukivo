@@ -72,6 +72,17 @@ android {
         disable.add("QueryAllPackagesPermission")
     }
 
+    testOptions {
+        // Robolectric tabanli Room migration testi kaynaklara erisir.
+        unitTests.isIncludeAndroidResources = true
+    }
+
+    sourceSets {
+        // Room sema JSON'lari Robolectric migration testinde okunur. Yalnizca
+        // debug varyantina eklenir; release APK'ya girmez.
+        getByName("debug").assets.srcDir(layout.projectDirectory.dir("schemas"))
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -146,6 +157,9 @@ dependencies {
     implementation(libs.opencv)
 
     testImplementation(libs.junit)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

@@ -23,6 +23,12 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE sourceUrl = :sourceUrl LIMIT 1")
     suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity?
 
+    @Query("SELECT * FROM chapters WHERE chapterUrl = :chapterUrl LIMIT 1")
+    suspend fun getByChapterUrl(chapterUrl: String): ChapterEntity?
+
+    @Query("SELECT chapterUrl FROM chapters WHERE mangaUrl = :mangaUrl AND chapterUrl IS NOT NULL")
+    fun observeChapterUrlsByManga(mangaUrl: String): Flow<List<String>>
+
     @Insert
     suspend fun insert(chapter: ChapterEntity): Long
 
