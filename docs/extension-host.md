@@ -29,8 +29,8 @@ yalnizca **1.6** desteklenir.
 | RxJava | 1.3.8 | Mihon |
 | androidx.preference | 1.2.1 | Mihon |
 | QuickJS Android | `547f5b1597` | Mihon |
-| kotlinx.serialization | 1.7.3 | **bilincli sapma** (bkz. Riskler) |
-| kotlinx.coroutines | 1.10.2 (tum modullerde sabit) | **bilincli sapma** |
+| kotlinx.serialization | 1.9.0 | **bilincli sapma** (bkz. Riskler) |
+| kotlinx.coroutines | 1.11.0 (tum modullerde sabit) | Mihon `gradle/libs.versions.toml` |
 
 `abiFilters`: `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
@@ -86,12 +86,21 @@ Ardindan `app\build\outputs\apk\debug\app-debug.apk` kurulabilir.
 
 ## Bilincli sapmalar ve riskler
 
-* **Kotlin 2.0.21 / serialization 1.7.3:** Proje toolchain'i AGENTS.md'de sabittir.
-  extensions-lib 1.6 ise serialization 1.11.0 ile derlenir. `@Serializable` kullanan
-  bir kaynakta calisma zamaninda `NoSuchMethodError` riski vardir; bu adimda
-  toolchain degistirilmemistir.
-* **CompressionInterceptor:** Mihon'da boyle bir sinif yoktur (tum depoda arandi).
-  Gzip'i OkHttp kendisi cozer; bu nedenle eklenmedi.
+* **serialization 1.9.0 siniri (bilinen risk):** Mihon guncel katalogu
+  `kotlinx-serialization 1.13.0` kullanir; ancak 1.13.0 siniflari `mv=[2,4,0]`
+  metadata'siyla derlenmistir ve projedeki Kotlin 2.2.20 bunu okuyamaz. Bu nedenle
+  Kotlin 2.2.20 ile okunabilen en yeni surum olan **1.9.0** (`mv=[2,2,0]`) secildi.
+  `@Serializable` kullanan bir kaynak, 1.9.0'da bulunmayan yeni bir serialization
+  API'sine cagri yapiyorsa calisma zamaninda `NoSuchMethodError` riski devam eder.
+  Serialization 1.13.0'a gecis ancak Kotlin 2.4+ ile birlikte yapilmalidir.
+* **`cancel$default` / coroutines 1.11.0:** Mihon eklentileri `Job.cancel$default`
+  metodunu `Job` uzerinde statik olarak bekler. 1.10.2'de bu metot yalnizca
+  `Job$DefaultImpls` icindedir; 1.11.0'da hem `Job` hem `Job$DefaultImpls` uzerinde
+  bulunur. Bu yuzden coroutines 1.11.0'a gecildi; 1.10.2'ye donulmemelidir.
+* **CompressionInterceptor:** OkHttp 5.5.1 ile birlikte
+  `CompressionInterceptor(Zstd, Brotli, Gzip)` olarak eklendi (Mihon sirasi).
+  `okhttp-brotli`, `okhttp-zstd`, `okhttp-dnsoverhttps` ve `logging-interceptor`
+  host'ta saglanir; eksik olduklarinda eklentiler `NoClassDefFoundError` verir.
 * **1.4 destegi:** Mihon'la uyum icin kaldirildi; yalnizca 1.6 kabul edilir.
 * **`index.min.json`:** Resmi Keiyoushi deposu artik `index.pb` yayinliyor;
   `index.min.json` yalnizca "Outdated App" stub'lari donduruyor.
