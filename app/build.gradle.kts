@@ -81,6 +81,11 @@ android {
     }
 }
 
+ksp {
+    // Room sema JSON'leri migration testleri ve surum gecmisi icin saklanir.
+    arg("room.schemaLocation", layout.projectDirectory.dir("schemas").asFile.absolutePath)
+}
+
 configurations.configureEach {
     // OkHttp 5'in Android varyanti compileSdk 37 ve Kotlin 2.2 stdlib istiyor.
     // JVM varyantini kullaniyoruz; Coil'in getirdigi KMP okhttp modulunu disliyoruz.

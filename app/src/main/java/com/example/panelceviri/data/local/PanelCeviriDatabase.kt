@@ -17,7 +17,7 @@ import com.example.panelceviri.data.local.entity.ReadingProgressEntity
         ReadingProgressEntity::class,
     ],
     version = 3,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
 
