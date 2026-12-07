@@ -21,7 +21,7 @@ sealed interface FetchResult {
  * 401/403'te Referer'ı bir kez ters çevirir, diğer hatalarda 3 kez dener.
  */
 class ImageFetcher(
-    private val client: OkHttpClient,
+    val client: OkHttpClient,
     private val cookieProvider: (String) -> String?,
 ) {
 

@@ -1,5 +1,6 @@
 package com.example.panelceviri.data.download
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -128,10 +129,23 @@ class ChapterDownloadService : Service() {
         private const val ACTION_CANCEL = "com.example.panelceviri.action.CANCEL_DOWNLOAD"
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, ChapterDownloadService::class.java),
-            )
+            // Foreground service yalnizca uygulama on plandayken baslatilir.
+            if (!ForegroundTracker.isInForeground) return
+
+            try {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, ChapterDownloadService::class.java),
+                )
+            } catch (error: Exception) {
+                // Android 12+ arka plandan baslatmayi reddedebilir; indirme
+                // ChapterDownloadManager'in kendi kapsaminda devam eder.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    error !is ForegroundServiceStartNotAllowedException
+                ) {
+                    throw error
+                }
+            }
         }
     }
 }

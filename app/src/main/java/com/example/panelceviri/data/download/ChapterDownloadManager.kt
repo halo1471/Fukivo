@@ -48,14 +48,17 @@ class ChapterDownloadManager @Inject constructor(
     val state: StateFlow<DownloadState> = _state.asStateFlow()
 
     private val lock = Any()
-    private val queue = ArrayDeque<ChapterDownloadRequest>()
+    private val queue = ArrayDeque<QueueEntry>()
     private var workerJob: Job? = null
     private val cancelRequested = AtomicBoolean(false)
     private var partialSession: PartialSession? = null
 
-    /** Kuyruğa yeni bir bölüm ekler; işçi zaten çalışıyorsa sıraya girer. */
-    fun enqueue(request: ChapterDownloadRequest) {
-        synchronized(lock) { queue.addLast(request) }
+    /**
+     * Kuyruğa yeni bir bölüm ekler; işçi zaten çalışıyorsa sıraya girer.
+     * [pageSource] verilmezse yakalama hattı ([CapturePageSource]) kullanılır.
+     */
+    fun enqueue(request: ChapterDownloadRequest, pageSource: PageSource? = null) {
+        synchronized(lock) { queue.addLast(QueueEntry(request, pageSource)) }
         publishQueueSize()
         start()
     }
@@ -128,9 +131,9 @@ class ChapterDownloadManager @Inject constructor(
 
     private suspend fun processQueue() {
         while (true) {
-            val request = synchronized(lock) { queue.removeFirstOrNull() } ?: break
+            val entry = synchronized(lock) { queue.removeFirstOrNull() } ?: break
             publishQueueSize()
-            when (runDownload(request)) {
+            when (runDownload(entry)) {
                 Outcome.SUCCESS -> Unit
                 Outcome.PARTIAL -> return
                 Outcome.FAILED, Outcome.CANCELLED -> {
@@ -143,12 +146,12 @@ class ChapterDownloadManager @Inject constructor(
         _state.update { it.copy(queuedCount = 0) }
     }
 
-    private suspend fun runDownload(request: ChapterDownloadRequest): Outcome {
+    private suspend fun runDownload(entry: QueueEntry): Outcome {
+        val request = entry.request
         cancelRequested.set(false)
         _state.value = DownloadState(
             requestId = request.id,
             chapterName = request.chapterName,
-            total = request.images.size,
             phase = DownloadPhase.PREPARING,
             queuedCount = queueSize(),
         )
@@ -164,20 +167,38 @@ class ChapterDownloadManager @Inject constructor(
             return fail(request, "Hedef klasör bulunamadı")
         }
 
+        val pageSource = entry.pageSource ?: CapturePageSource(
+            fetcher = fetcher,
+            images = request.images,
+            pageUrl = request.pageUrl,
+            userAgent = request.userAgent,
+        )
+
+        val pages = try {
+            pageSource.getPageList()
+        } catch (error: Throwable) {
+            return fail(request, error.message ?: "Sayfa listesi alınamadı")
+        }
+        if (pages.isEmpty()) {
+            return fail(request, "Bölümde indirilecek sayfa bulunamadı")
+        }
+
         val tempDirectory = try {
             staging.createTempDirectory()
         } catch (error: Throwable) {
             return fail(request, error.message ?: "Geçici klasör oluşturulamadı")
         }
 
-        val items = request.images.mapIndexed { position, image ->
-            DownloadItem(position = position + 1, image = image)
+        val items = pages.mapIndexed { position, page ->
+            DownloadItem(position = position + 1, page = page)
         }
+        val total = items.size
+        _state.update { it.copy(total = total) }
         val successes = mutableListOf<StagedPage>()
         val failures = mutableListOf<PageFailure>()
 
         _state.update { it.copy(phase = DownloadPhase.DOWNLOADING) }
-        downloadItems(request, tempDirectory, items, successes, failures)
+        downloadItems(pageSource, tempDirectory, items, successes, failures)
 
         if (cancelRequested.get()) {
             staging.delete(tempDirectory)
@@ -195,9 +216,10 @@ class ChapterDownloadManager @Inject constructor(
             return savePartial(
                 PartialSession(
                     request = request,
+                    pageSource = pageSource,
                     folderNames = folderNames,
                     tempDirectory = tempDirectory,
-                    total = request.images.size,
+                    total = total,
                     successes = successes.toList(),
                     failedItems = emptyList(),
                     failures = emptyList(),
@@ -209,9 +231,10 @@ class ChapterDownloadManager @Inject constructor(
         val failedItems = items.filter { it.position in failedPositions }
         partialSession = PartialSession(
             request = request,
+            pageSource = pageSource,
             folderNames = folderNames,
             tempDirectory = tempDirectory,
-            total = request.images.size,
+            total = total,
             successes = successes.toList(),
             failedItems = failedItems,
             failures = failures.toList(),
@@ -243,7 +266,7 @@ class ChapterDownloadManager @Inject constructor(
         val failures = mutableListOf<PageFailure>()
         _state.update { it.copy(phase = DownloadPhase.DOWNLOADING) }
         downloadItems(
-            request = session.request,
+            pageSource = session.pageSource,
             tempDirectory = session.tempDirectory,
             items = session.failedItems,
             successes = successes,
@@ -327,7 +350,7 @@ class ChapterDownloadManager @Inject constructor(
     }
 
     private suspend fun downloadItems(
-        request: ChapterDownloadRequest,
+        pageSource: PageSource,
         tempDirectory: File,
         items: List<DownloadItem>,
         successes: MutableList<StagedPage>,
@@ -346,7 +369,7 @@ class ChapterDownloadManager @Inject constructor(
                     semaphore.withPermit {
                         if (cancelRequested.get()) return@withPermit
                         val outcome = try {
-                            fetchAndStage(request, tempDirectory, item)
+                            fetchAndStage(pageSource, tempDirectory, item)
                         } catch (error: Throwable) {
                             StageOutcome.Failure(error.message ?: "Bilinmeyen hata")
                         }
@@ -379,11 +402,11 @@ class ChapterDownloadManager @Inject constructor(
     }
 
     private suspend fun fetchAndStage(
-        request: ChapterDownloadRequest,
+        pageSource: PageSource,
         tempDirectory: File,
         item: DownloadItem,
     ): StageOutcome {
-        val result = fetcher.fetch(item.image, request.pageUrl, request.userAgent)
+        val result = pageSource.fetch(item.page)
         return when (result) {
             is FetchResult.Failure -> StageOutcome.Failure(result.reason)
             is FetchResult.Success -> withContext(Dispatchers.IO) {
@@ -412,7 +435,6 @@ class ChapterDownloadManager @Inject constructor(
         _state.value = DownloadState(
             requestId = request.id,
             chapterName = request.chapterName,
-            total = request.images.size,
             phase = DownloadPhase.FAILED,
             message = message,
             queuedCount = queueSize(),
@@ -426,13 +448,19 @@ class ChapterDownloadManager @Inject constructor(
 
     private fun queueSize(): Int = synchronized(lock) { queue.size }
 
+    private data class QueueEntry(
+        val request: ChapterDownloadRequest,
+        val pageSource: PageSource?,
+    )
+
     private data class DownloadItem(
         val position: Int,
-        val image: com.example.panelceviri.domain.capture.CaptureImage,
+        val page: DownloadPage,
     )
 
     private data class PartialSession(
         val request: ChapterDownloadRequest,
+        val pageSource: PageSource,
         val folderNames: List<String>,
         val tempDirectory: File,
         val total: Int,
