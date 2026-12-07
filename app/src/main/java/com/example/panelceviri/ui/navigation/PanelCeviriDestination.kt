@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -20,6 +21,11 @@ enum class PanelCeviriDestination(
         route = "library",
         labelRes = R.string.nav_library,
         icon = Icons.AutoMirrored.Filled.List,
+    ),
+    SOURCES(
+        route = "sources",
+        labelRes = R.string.nav_sources,
+        icon = Icons.Filled.Search,
     ),
     CAPTURE(
         route = "capture",

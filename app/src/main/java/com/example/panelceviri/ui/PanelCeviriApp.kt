@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -17,6 +18,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.web.HostWebViewActivity
 import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
@@ -24,6 +27,8 @@ import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderScreen
 import com.example.panelceviri.ui.settings.SettingsScreen
+import com.example.panelceviri.ui.sources.SourcesScreen
+import eu.kanade.tachiyomi.source.online.HttpSource
 
 @Composable
 fun PanelCeviriApp() {
@@ -31,6 +36,7 @@ fun PanelCeviriApp() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isReader = currentRoute == PanelCeviriDestination.READER.route
+    val context = LocalContext.current
 
     Scaffold(
         bottomBar = {
@@ -75,6 +81,26 @@ fun PanelCeviriApp() {
                 LibraryScreen(
                     onOpenChapter = { chapterId ->
                         navController.navigate("reader/$chapterId")
+                    },
+                )
+            }
+            composable(PanelCeviriDestination.SOURCES.route) {
+                SourcesScreen(
+                    onOpenSource = { source ->
+                        // Faz C'de kaynak tarama ekranina yonlenecek; simdilik
+                        // kaynagin sitesi mevcut tarayici WebView'inde acilir.
+                        val baseUrl = (source as? HttpSource)?.baseUrl
+                        if (baseUrl != null) {
+                            context.startActivity(
+                                android.content.Intent(context, HostWebViewActivity::class.java).apply {
+                                    putExtra(HostWebViewActivity.EXTRA_URL, baseUrl)
+                                    putExtra(
+                                        HostWebViewActivity.EXTRA_USER_AGENT,
+                                        HostEnvironment.networkHelper.defaultUserAgentProvider(),
+                                    )
+                                },
+                            )
+                        }
                     },
                 )
             }

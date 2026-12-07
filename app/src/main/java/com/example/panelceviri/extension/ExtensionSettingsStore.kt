@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.map
 
 private const val DATA_STORE_NAME = "extension_settings"
 private val NETWORK_LOG_ENABLED = booleanPreferencesKey("network_log_enabled")
+private val SHOW_NSFW_SOURCES = booleanPreferencesKey("show_nsfw_sources")
+private val FAVORITE_SOURCES = stringSetPreferencesKey("favorite_sources")
 private const val LANGUAGES_KEY_PREFIX = "selected_languages:"
 
 val Context.extensionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = DATA_STORE_NAME)
@@ -58,6 +60,30 @@ class ExtensionSettingsStore @Inject constructor(
     suspend fun setSelectedLanguages(pkgName: String, languages: Set<String>) {
         context.extensionSettingsDataStore.edit { preferences ->
             preferences[languagesKey(pkgName)] = languages
+        }
+    }
+
+    /** NSFW uzantilarinin kaynaklari varsayilan olarak gizlidir. */
+    val showNsfwSources: Flow<Boolean> = context.extensionSettingsDataStore.data.map { preferences ->
+        preferences[SHOW_NSFW_SOURCES] ?: false
+    }
+
+    suspend fun setShowNsfwSources(show: Boolean) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[SHOW_NSFW_SOURCES] = show
+        }
+    }
+
+    /** Favori kaynak kimlikleri: `<uzanti paketi>#<kaynak id>`. */
+    val favoriteSources: Flow<Set<String>> = context.extensionSettingsDataStore.data.map { preferences ->
+        preferences[FAVORITE_SOURCES] ?: emptySet()
+    }
+
+    suspend fun toggleFavoriteSource(key: String) {
+        if (key.isBlank()) return
+        context.extensionSettingsDataStore.edit { preferences ->
+            val current = preferences[FAVORITE_SOURCES] ?: emptySet()
+            preferences[FAVORITE_SOURCES] = if (key in current) current - key else current + key
         }
     }
 
