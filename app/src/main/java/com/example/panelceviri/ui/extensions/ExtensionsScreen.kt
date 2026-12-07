@@ -241,6 +241,17 @@ private fun ExtensionCard(
                                     maxLines = 12,
                                 )
                             }
+                            if (result.cloudflare) {
+                                Text(
+                                    text = "Site Cloudflare dogrulamasi istiyor. Sayfayi acip " +
+                                        "dogrulamayi elle tamamlayin, sonra testi yeniden calistirin.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { onOpenBrowser(source) }) {
+                                    Text("Tarayicida dogrula")
+                                }
+                            }
                             TextButton(
                                 onClick = { clipboard.setText(AnnotatedString(result.text)) },
                             ) { Text("Stacktrace kopyala") }
@@ -255,6 +266,10 @@ private fun ExtensionCard(
                                     appendLine("Kod: ${diagnostic.code ?: "-"}")
                                     appendLine("Server: ${diagnostic.server ?: "-"}")
                                     appendLine("cf-mitigated: ${diagnostic.cfMitigated ?: "-"}")
+                                    appendLine("UA eslesiyor: ${if (diagnostic.userAgentsMatch) "evet" else "hayir"}")
+                                    appendLine("OkHttp UA: ${diagnostic.okhttpUserAgent}")
+                                    appendLine("WebView UA: ${diagnostic.webViewUserAgent}")
+                                    appendLine("cf_clearance: ${if (diagnostic.clearancePresent) "var" else "yok"}")
                                     if (diagnostic.error != null) {
                                         appendLine("Hata: ${diagnostic.error}")
                                     } else {

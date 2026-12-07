@@ -25,6 +25,10 @@ object HostEnvironment {
     lateinit var networkHelper: NetworkHelper
         private set
 
+    /** OkHttp ve WebView ayni degeri kullanir; tanilamada karsilastirilir. */
+    lateinit var webViewUserAgent: String
+        private set
+
     val json: Json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -47,6 +51,7 @@ object HostEnvironment {
             Injekt = scope
 
             networkHelper = helper
+            webViewUserAgent = userAgent
             CloudflareVerifierHolder.verifier = CloudflareLauncher(application)
             initialized = true
         }

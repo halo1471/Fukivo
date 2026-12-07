@@ -84,6 +84,39 @@ D:\Appdata\Opencode Tools\android-sdk\platform-tools\adb.exe uninstall com.examp
 
 Ardindan `app\build\outputs\apk\debug\app-debug.apk` kurulabilir.
 
+## Cloudflare dogrulamasi
+
+Uzanti istekleri Mihon'un `NetworkHelper` istemcisini kullanir. `CloudflareInterceptor`
+yalnizca **`cf-mitigated: challenge`** basligi olan 403/503 yanitlarinda devreye girer
+(`Server` varsa Cloudflare olmalidir). Duz 403/503, 404 veya basarili yanitlara
+karismaz; bu davranis `core-common` birim testiyle dogrulanir
+(`CloudflareInterceptorTest`).
+
+Akis:
+
+1. Challenge yaniti alinir, eski `cf_clearance` silinir.
+2. Gorunur `CloudflareActivity` acilir; **dogrulamayi kullanici elle yapar**
+   (gerekirse "Verify you are human" kutusuna dokunur).
+3. `cf_clearance` **yeni bir degerle** yazildiginda dogrulama basarili sayilir.
+   Cerez `CookieManager` uzerinden OkHttp'nin `AndroidCookieJar`'i ile ortaktir.
+4. Istek bir kez yeniden denenir. Yanit hala challenge ise anlasilir hata verilir.
+
+Sinirlar (bilincli):
+
+* Otomatik cozumleme, Turnstile ile etkilesim, otomatik tiklama ve JS koprusu
+  **yoktur**; koruma atlatilmaya calisilmaz.
+* Cerez degeri hicbir yerde loglanmaz, ekranda gosterilmez ve Intent ile tasinmaz.
+  Tanilama yalnizca "var/yok" ve "degisti mi" bilgisini verir.
+* Geri tusu veya "Iptal", bekleyen istegi aninda sonlandirir.
+* Site WebView'i yine reddederse (ornegin etkilesimli dogrulama tamamlanamazsa)
+  uygulama nedeni belirten bir hata gosterir; bu durum uygulama tarafinda
+  asilamaz.
+
+"HTTP Tanilama" ekrani, `CloudflareInterceptor`'i olmayan `diagnosticClient` ile
+gercek kodu okur; boylece tanilama sirasinda dogrulama ekrani acilmaz. Gosterilen
+alanlar: HTTP kodu, `Server`, `cf-mitigated`, OkHttp ve WebView User-Agent'lari,
+ikisinin esit olup olmadigi ve `cf_clearance` varligi.
+
 ## Bilincli sapmalar ve riskler
 
 * **serialization 1.9.0 siniri (bilinen risk):** Mihon guncel katalogu
@@ -101,6 +134,10 @@ Ardindan `app\build\outputs\apk\debug\app-debug.apk` kurulabilir.
   `CompressionInterceptor(Zstd, Brotli, Gzip)` olarak eklendi (Mihon sirasi).
   `okhttp-brotli`, `okhttp-zstd`, `okhttp-dnsoverhttps` ve `logging-interceptor`
   host'ta saglanir; eksik olduklarinda eklentiler `NoClassDefFoundError` verir.
+* **Cloudflare interceptor (yerellestirilmis):** Mihon dosyasi dogrulamayi
+  `core-common` icinde gorunmez bir WebView ile yapar; bu projede kullaniciya
+  gorunen `CloudflareActivity` kullanilir. Tespit kurali, eski cerezin
+  silinmesi, taze deger sarti ve tek yeniden deneme Mihon ile aynidir.
 * **1.4 destegi:** Mihon'la uyum icin kaldirildi; yalnizca 1.6 kabul edilir.
 * **`index.min.json`:** Resmi Keiyoushi deposu artik `index.pb` yayinliyor;
   `index.min.json` yalnizca "Outdated App" stub'lari donduruyor.

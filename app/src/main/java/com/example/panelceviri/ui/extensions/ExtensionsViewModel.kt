@@ -23,7 +23,11 @@ import kotlinx.coroutines.launch
 sealed interface SourceTestState {
     data object Loading : SourceTestState
     data class Titles(val titles: List<String>) : SourceTestState
-    data class Failure(val text: String, val missingClass: String?) : SourceTestState
+    data class Failure(
+        val text: String,
+        val missingClass: String?,
+        val cloudflare: Boolean = false,
+    ) : SourceTestState
 }
 
 @HiltViewModel
@@ -84,6 +88,7 @@ class ExtensionsViewModel @Inject constructor(
                             SourceTestState.Failure(
                                 text = ExtensionDiagnostics.formatFailure(throwable),
                                 missingClass = ExtensionDiagnostics.formatMissingClass(throwable),
+                                cloudflare = ExtensionDiagnostics.isCloudflareFailure(throwable),
                             )
                         },
                     )

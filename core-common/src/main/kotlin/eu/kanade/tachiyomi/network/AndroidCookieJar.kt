@@ -42,9 +42,9 @@ class AndroidCookieJar : CookieJar {
         }
 
         return cookies.split(";")
-            .map { it.substringBefore("=") }
+            .map { it.trim().substringBefore("=").trim() }
             .filterNames()
-            .onEach { manager.setCookie(urlString, "$it=;Max-Age=$maxAge") }
+            .onEach { manager.setCookie(urlString, "$it=; Path=/; Max-Age=$maxAge") }
             .count()
     }
 

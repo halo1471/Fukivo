@@ -1,17 +1,29 @@
 package com.example.panelceviri.extension.debug
 
+import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.cloudflare.CloudflareCookies
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+/**
+ * HTTP tanilama sonucu.
+ *
+ * Cerez degeri asla tasinmaz; yalnizca `cf_clearance` var mi bilgisi tutulur.
+ */
 data class HttpDiagnosticResult(
     val url: String,
     val code: Int?,
     val server: String?,
     val cfMitigated: String?,
     val bodyHead: String?,
+    val okhttpUserAgent: String,
+    val webViewUserAgent: String,
+    val userAgentsMatch: Boolean,
+    val clearancePresent: Boolean,
     val error: String?,
 )
 
@@ -26,10 +38,23 @@ object ExtensionDiagnostics {
         }
     }
 
+    /**
+     * Dogrulama ekrani acmadan gercek HTTP kodunu ve `cf-mitigated` basligini
+     * okur. Uzanti istekleri bu istemciyi kullanmaz.
+     */
     suspend fun httpDiagnostic(network: NetworkHelper, url: String): HttpDiagnosticResult =
         withContext(Dispatchers.IO) {
+            val okhttpUserAgent = network.defaultUserAgentProvider()
+            val webViewUserAgent = runCatching { HostEnvironment.webViewUserAgent }
+                .getOrDefault("")
+            val clearancePresent = runCatching {
+                val parsed = url.toHttpUrlOrNull() ?: return@runCatching false
+                network.cookieJar.get(parsed)
+                    .any { it.name == CloudflareCookies.CLEARANCE_NAME }
+            }.getOrDefault(false)
+
             try {
-                network.client.newCall(GET(url)).execute().use { response ->
+                network.diagnosticClient.newCall(GET(url)).execute().use { response ->
                     val bodyHead = runCatching {
                         response.peekBody(2048).string().take(500)
                     }.getOrNull()
@@ -40,6 +65,10 @@ object ExtensionDiagnostics {
                         server = response.header("Server"),
                         cfMitigated = response.header("cf-mitigated"),
                         bodyHead = bodyHead,
+                        okhttpUserAgent = okhttpUserAgent,
+                        webViewUserAgent = webViewUserAgent,
+                        userAgentsMatch = okhttpUserAgent == webViewUserAgent,
+                        clearancePresent = clearancePresent,
                         error = null,
                     )
                 }
@@ -50,6 +79,10 @@ object ExtensionDiagnostics {
                     server = null,
                     cfMitigated = null,
                     bodyHead = null,
+                    okhttpUserAgent = okhttpUserAgent,
+                    webViewUserAgent = webViewUserAgent,
+                    userAgentsMatch = okhttpUserAgent == webViewUserAgent,
+                    clearancePresent = clearancePresent,
                     error = throwable.message ?: throwable.javaClass.name,
                 )
             }
@@ -86,4 +119,9 @@ object ExtensionDiagnostics {
         }
         return if (missingClass != null) "$missingClass\n\n$details" else details
     }
+
+    fun isCloudflareFailure(throwable: Throwable): Boolean =
+        generateSequence(throwable) { it.cause }
+            .mapNotNull { it.message }
+            .any { it.contains("Cloudflare", ignoreCase = true) }
 }
