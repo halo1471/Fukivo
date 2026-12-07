@@ -23,3 +23,6 @@ Thumbs.db
 # Logs / crash dumps
 *.log
 *.hprof
+
+# Local backups (may contain conversation content, keys or personal data)
+conversation-backup.txt

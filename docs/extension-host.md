@@ -117,6 +117,29 @@ gercek kodu okur; boylece tanilama sirasinda dogrulama ekrani acilmaz. Gosterile
 alanlar: HTTP kodu, `Server`, `cf-mitigated`, OkHttp ve WebView User-Agent'lari,
 ikisinin esit olup olmadigi ve `cf_clearance` varligi.
 
+## Bilinen sorunlar
+
+* **ManhwaRead** (Keiyoushi `src/en/manhwaread`, `https://manhwaread.com`, ayna
+  `https://manhwaread.org`): **Cloudflare dogrulamasi alinsa da istek HTTP 403 donuyor.**
+  * Kullanici bildirimi: WebView'de dogrulama tamamlanip `cf_clearance` alindigi
+    halde yeniden denenen istek yine `403` donuyor; uygulama "site istegi yine
+    reddetti (HTTP 403)" hatasini gosteriyor.
+  * Bu makineden yapilan HTTP yoklamasi (dogrulama olmadan): her iki adreste de
+    `HTTP 403`, `Server: cloudflare`, `cf-mitigated: challenge`, govde
+    "Just a moment...".
+  * Yorum: Site, host'un WebView dogrulamasini kabul etmiyor. Koruma atlatilmadan
+    uygulama tarafinda cozulemez; otomatik cozumleme ve Turnstile etkilesimi
+    bilincli olarak yoktur (bkz. "Cloudflare dogrulamasi").
+  * Denenebilecekler: "Tarayicida dogrula" ile sayfayi acip dogrulamayi elle
+    tamamlamak ve testi yeniden calistirmak. Yine `403` olursa site bu
+    cihazi/WebView'i reddediyor demektir.
+
+## Dogrulanmis calisan kaynaklar
+
+* **Comix** ve **Asura Scans**: Kullanici bildirdi: "Test: Populer" calistirildiginda
+  populer basliklar geliyor. Bu iki kaynak icin bilinen bir sorun yok.
+* **ManhwaRead** bu listeye dahil degildir; bkz. "Bilinen sorunlar".
+
 ## Bilincli sapmalar ve riskler
 
 * **serialization 1.9.0 siniri (bilinen risk):** Mihon guncel katalogu
