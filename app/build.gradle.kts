@@ -75,6 +75,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // okhttp-jvm ve okhttp-brotli ayni OSGi manifest'ini tasiyor; cakismayi kaldir.
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -121,6 +123,12 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.okhttp)
+    // Mihon eklentileri OkHttp istemcilerini okhttp3.brotli/zstd/dnsOverHttps/logging ile kurar;
+    // host bu siniflari saglamali (Mihon'un "okhttp" bundle'i ile ayni set).
+    implementation(libs.okhttp.brotli)
+    implementation(libs.okhttp.zstd)
+    implementation(libs.okhttp.dnsoverhttps)
+    implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.onnxruntime.android)

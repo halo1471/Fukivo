@@ -26,7 +26,15 @@ dependencies {
     api(platform(libs.kotlinx.coroutines.bom))
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
+    api(libs.kotlinx.serialization.json.okio)
+    // Mihon'un core/common modulu ile ayni ag API'si: eklentiler bu siniflarin
+    // host surecinde cozulebilmesini bekler.
     api(libs.okhttp)
+    api(libs.okhttp.logging)
+    api(libs.okhttp.brotli)
+    api(libs.okhttp.zstd)
+    api(libs.okhttp.dnsoverhttps)
+    api(libs.okio)
     api(libs.injekt)
     api(libs.rxjava)
     api(libs.jsoup)

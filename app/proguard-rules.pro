@@ -8,6 +8,10 @@
 -keep class eu.kanade.tachiyomi.source.model.** { public protected *; }
 
 -keep class okhttp3.** { public protected *; }
+-keep class okhttp3.zstd.** { public protected *; }
+-keep class okhttp3.brotli.** { public protected *; }
+-keep class org.brotli.** { public protected *; }
+-keep class com.squareup.zstd.** { public protected *; }
 -keep class okio.** { public protected *; }
 -keep class okio.okio.** { public protected *; }
 -keep class org.jsoup.** { public protected *; }
@@ -43,3 +47,5 @@
 -dontwarn org.jsoup.**
 -dontwarn javax.annotation.
 -dontwarn androidx.annotation.
+-dontwarn org.brotli.**
+-dontwarn com.squareup.zstd.**

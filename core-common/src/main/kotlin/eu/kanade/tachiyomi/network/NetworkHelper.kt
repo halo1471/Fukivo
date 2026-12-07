@@ -6,7 +6,11 @@ import eu.kanade.tachiyomi.network.interceptor.NetworkLogInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import okhttp3.Cache
+import okhttp3.CompressionInterceptor
+import okhttp3.Gzip
 import okhttp3.OkHttpClient
+import okhttp3.brotli.Brotli
+import okhttp3.zstd.Zstd
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +38,8 @@ class NetworkHelper(
             )
             .addInterceptor(UncaughtExceptionInterceptor())
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
+            // Accept-Encoding: zstd, br, gzip; yanit cozme de ayni sirayi izler.
+            .addInterceptor(CompressionInterceptor(Zstd, Brotli, Gzip))
             .addInterceptor(NetworkLogInterceptor())
             .addInterceptor(CloudflareInterceptor(context, cookieJar, ::defaultUserAgentProvider))
             .build()
