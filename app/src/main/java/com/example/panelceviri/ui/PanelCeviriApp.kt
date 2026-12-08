@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -21,6 +22,7 @@ import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
 import com.example.panelceviri.ui.library.LibraryScreen
+import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderScreen
 import com.example.panelceviri.ui.settings.SettingsScreen
@@ -34,10 +36,11 @@ fun PanelCeviriApp() {
     val currentRoute = backStackEntry?.destination?.route
     val isReader = currentRoute == PanelCeviriDestination.READER.route
     val isSourceBrowse = currentRoute == PanelCeviriDestination.SOURCE_BROWSE.route
+    val isMangaDetail = currentRoute == PanelCeviriDestination.MANGA_DETAIL.route
 
     Scaffold(
         bottomBar = {
-            if (!isReader && !isSourceBrowse) {
+            if (!isReader && !isSourceBrowse && !isMangaDetail) {
                 NavigationBar {
                     PanelCeviriDestination.entries
                         .filter { it.isBottomBarItem }
@@ -93,9 +96,44 @@ fun PanelCeviriApp() {
                 arguments = listOf(
                     navArgument("sourceId") { type = NavType.LongType },
                 ),
-            ) {
+            ) { backStackEntry ->
+                val sourceId = backStackEntry.arguments?.getLong("sourceId") ?: 0L
                 SourceBrowseScreen(
                     onBack = { navController.popBackStack() },
+                    onOpenManga = { card ->
+                        val encodedUrl = Uri.encode(card.url)
+                        val encodedTitle = Uri.encode(card.title)
+                        val encodedThumbnail = Uri.encode(card.thumbnailUrl.orEmpty())
+                        navController.navigate(
+                            "manga_detail/$sourceId" +
+                                "?mangaUrl=$encodedUrl" +
+                                "&title=$encodedTitle" +
+                                "&thumbnailUrl=$encodedThumbnail",
+                        )
+                    },
+                )
+            }
+            composable(
+                route = PanelCeviriDestination.MANGA_DETAIL.route,
+                arguments = listOf(
+                    navArgument("sourceId") { type = NavType.LongType },
+                    navArgument("mangaUrl") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("thumbnailUrl") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) {
+                MangaDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenReader = { chapterId -> navController.navigate("reader/$chapterId") },
                 )
             }
             composable(PanelCeviriDestination.CAPTURE.route) {

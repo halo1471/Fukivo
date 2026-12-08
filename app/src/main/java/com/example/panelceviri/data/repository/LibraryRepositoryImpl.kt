@@ -41,6 +41,9 @@ class LibraryRepositoryImpl(
     override fun observeChapters(folderId: Long): Flow<List<Chapter>> =
         chapterDao.observeByFolder(folderId).map { chapters -> chapters.map { it.toDomain() } }
 
+    override fun observeDownloadedChapters(mangaUrl: String): Flow<List<Chapter>> =
+        chapterDao.observeByMangaUrl(mangaUrl).map { chapters -> chapters.map { it.toDomain() } }
+
     override suspend fun getFolder(folderId: Long): Folder? = withContext(ioDispatcher) {
         folderDao.getById(folderId)?.toDomain()
     }

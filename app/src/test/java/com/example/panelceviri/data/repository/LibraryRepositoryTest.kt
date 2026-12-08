@@ -249,6 +249,11 @@ class LibraryRepositoryTest {
                     .mapNotNull { it.chapterUrl }
             }
 
+        override fun observeByMangaUrl(mangaUrl: String): Flow<List<ChapterEntity>> =
+            revision.map {
+                chapters.values.filter { it.mangaUrl == mangaUrl && it.chapterUrl != null }
+            }
+
         override suspend fun insert(chapter: ChapterEntity): Long {
             val id = nextId++
             chapters[id] = chapter.copy(id = id)

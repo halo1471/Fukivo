@@ -29,6 +29,10 @@ interface ChapterDao {
     @Query("SELECT chapterUrl FROM chapters WHERE mangaUrl = :mangaUrl AND chapterUrl IS NOT NULL")
     fun observeChapterUrlsByManga(mangaUrl: String): Flow<List<String>>
 
+    /** Seri detayinda indirilmis bolumleri (sourceId + chapterUrl) icin izler. */
+    @Query("SELECT * FROM chapters WHERE mangaUrl = :mangaUrl AND chapterUrl IS NOT NULL")
+    fun observeByMangaUrl(mangaUrl: String): Flow<List<ChapterEntity>>
+
     @Insert
     suspend fun insert(chapter: ChapterEntity): Long
 

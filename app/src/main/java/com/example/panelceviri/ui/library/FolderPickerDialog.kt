@@ -45,6 +45,7 @@ fun FolderPickerDialog(
     targetLabel: String = stringResource(R.string.library_move_target),
     confirmLabel: String = stringResource(R.string.library_move),
     onCreateFolder: ((name: String, onCreated: (Long?) -> Unit) -> Unit)? = null,
+    newFolderDefaultName: String = "",
 ) {
     val options = remember(allFolders, excludedIds) {
         LibraryTree.flatten(allFolders).filterNot { (folder, _) -> folder.id in excludedIds }
@@ -94,7 +95,7 @@ fun FolderPickerDialog(
                     Spacer(Modifier.height(4.dp))
                     TextButton(
                         onClick = {
-                            newFolderName = ""
+                            newFolderName = newFolderDefaultName
                             showNewFolderDialog = true
                         },
                     ) {

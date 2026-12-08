@@ -1,0 +1,359 @@
+package com.example.panelceviri.ui.mangadetail
+
+import android.content.Context
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import com.example.panelceviri.data.download.ChapterDownloadManager
+import com.example.panelceviri.data.download.ChapterDownloadService
+import com.example.panelceviri.domain.download.DownloadPhase
+import com.example.panelceviri.domain.download.DownloadState
+import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.repository.LibraryRepository
+import com.example.panelceviri.extension.ExtensionManager
+import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.HostExtension
+import com.example.panelceviri.ui.sourcebrowse.SourceImageLoaderProvider
+import com.example.panelceviri.ui.sourcebrowse.toSourceBrowseError
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.online.HttpSource
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Headers
+
+/**
+ * Seri detay ekrani: `getMangaUpdate` ile bilgi + bolum listesi, Room'dan
+ * reaktif "indirildi" rozetleri ve secili bolumlerin mevcut indirme hattina
+ * eklenmesi.
+ */
+@HiltViewModel
+class MangaDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val manager: ExtensionManager,
+    private val repository: LibraryRepository,
+    private val downloadManager: ChapterDownloadManager,
+    private val imageLoaderProvider: SourceImageLoaderProvider,
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
+
+    private val sourceId: Long = savedStateHandle.get<Long>("sourceId") ?: 0L
+    private val mangaUrlArg: String = savedStateHandle.get<String>("mangaUrl").orEmpty()
+    private val initialTitle: String = savedStateHandle.get<String>("title").orEmpty()
+    private val initialThumbnailUrl: String? =
+        savedStateHandle.get<String>("thumbnailUrl")?.takeIf { it.isNotBlank() }
+
+    private val _state = MutableStateFlow(
+        MangaDetailState(
+            initialTitle = initialTitle,
+            initialThumbnailUrl = initialThumbnailUrl,
+            info = MangaInfoUi(title = initialTitle, thumbnailUrl = initialThumbnailUrl),
+        ),
+    )
+    val state: StateFlow<MangaDetailState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _imageLoader = MutableStateFlow<ImageLoader?>(null)
+    val imageLoader: StateFlow<ImageLoader?> = _imageLoader.asStateFlow()
+
+    private val _coverHeaders = MutableStateFlow(Headers.Builder().build())
+    val coverHeaders: StateFlow<Headers> = _coverHeaders.asStateFlow()
+
+    val folders: StateFlow<List<Folder>> = repository.observeAllFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private var source: Source? = null
+    private var httpSource: HttpSource? = null
+
+    /** `ChapterEntity.sourceId` ile ayni format: uzanti paket adi. */
+    private var sourceKey: String = ""
+    private var loadedManga: SManga? = null
+    private var loadedChapters: List<LoadedChapter> = emptyList()
+
+    private var loadJob: Job? = null
+    private var downloadedJob: Job? = null
+
+    private val trackedRequestIds = mutableSetOf<String>()
+    private val requestChapterUrls = mutableMapOf<String, String>()
+    private val queuedUrls = mutableSetOf<String>()
+
+    init {
+        load()
+        viewModelScope.launch {
+            downloadManager.state.collect { download -> onDownloadState(download) }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Yukleme
+    // ---------------------------------------------------------------------
+
+    fun load() {
+        loadJob?.cancel()
+        downloadedJob?.cancel()
+        _state.update { MangaDetailReducer.loadStarted(it) }
+
+        loadJob = viewModelScope.launch {
+            try {
+                val resolved = resolveSource()
+                if (resolved == null) {
+                    _state.update { MangaDetailReducer.notFound(it) }
+                    return@launch
+                }
+
+                val (found, pkgName) = resolved
+                source = found
+                httpSource = found as? HttpSource
+                sourceKey = pkgName
+                prepareImageAssets(found)
+
+                val loaded = withContext(Dispatchers.IO) {
+                    MangaDetailLoader.load(
+                        source = found,
+                        mangaUrl = mangaUrlArg,
+                        initialTitle = initialTitle,
+                        initialThumbnailUrl = initialThumbnailUrl,
+                    )
+                }
+
+                loadedManga = loaded.manga
+                loadedChapters = loaded.chapters
+                _state.update { current ->
+                    MangaDetailReducer.chaptersLoaded(
+                        state = current,
+                        info = loaded.info,
+                        chapters = loaded.chapters.map { it.ui },
+                        downloadedIndex = DownloadedChapterIndex(emptyList()),
+                        sourceId = pkgName,
+                        canDownload = found is HttpSource,
+                    )
+                }
+                observeDownloaded(loaded.mangaUrl)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _state.update { MangaDetailReducer.loadFailed(it, throwable.toSourceBrowseError()) }
+            }
+        }
+    }
+
+    fun retry() = load()
+
+    fun manualVerificationUrl(): String? =
+        httpSource?.baseUrl?.takeIf { it.isNotBlank() }
+
+    private suspend fun resolveSource(): Pair<Source, String>? {
+        manager.loading.first { !it }
+        var found = findSource(manager.extensions.value)
+        if (found == null) {
+            manager.loadNow()
+            found = findSource(manager.extensions.value)
+        }
+        return found
+    }
+
+    private fun findSource(extensions: List<HostExtension>): Pair<Source, String>? =
+        extensions.asSequence()
+            .mapNotNull { extension ->
+                extension.sources.firstOrNull { it.id == sourceId }
+                    ?.let { source -> source to extension.pkgName }
+            }
+            .firstOrNull()
+
+    private suspend fun prepareImageAssets(found: Source) = withContext(Dispatchers.IO) {
+        _coverHeaders.value = (found as? HttpSource)?.headers ?: Headers.Builder().build()
+        _imageLoader.value = imageLoaderProvider.imageLoader(found)
+    }
+
+    private fun observeDownloaded(mangaUrl: String) {
+        downloadedJob?.cancel()
+        downloadedJob = viewModelScope.launch {
+            repository.observeDownloadedChapters(mangaUrl).collectLatest { chapters ->
+                val index = DownloadedChapterIndex(chapters)
+                _state.update {
+                    MangaDetailReducer.downloadedChanged(it, index, sourceKey)
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Secim / siralama
+    // ---------------------------------------------------------------------
+
+    fun toggleSort() = _state.update { MangaDetailReducer.toggleSort(it) }
+
+    fun toggleSelection(absoluteUrl: String) =
+        _state.update { MangaDetailReducer.toggleSelection(it, absoluteUrl) }
+
+    fun selectAll() = _state.update { MangaDetailReducer.selectAll(it) }
+
+    fun clearSelection() = _state.update { MangaDetailReducer.clearSelection(it) }
+
+    // ---------------------------------------------------------------------
+    // Indirme
+    // ---------------------------------------------------------------------
+
+    fun createFolder(name: String, onCreated: (Long?) -> Unit) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            onCreated(null)
+            return
+        }
+        viewModelScope.launch {
+            val folder = runCatching { repository.createFolder(null, trimmed) }.getOrNull()
+            onCreated(folder?.id)
+        }
+    }
+
+    fun download(folderId: Long?) {
+        val current = _state.value
+        if (current.status != MangaDetailStatus.READY) return
+
+        if (folderId == null) {
+            _messages.tryEmit("Önce bir klasör seçin.")
+            return
+        }
+        if (downloadManager.state.value.isActive) {
+            _messages.tryEmit("Başka bir indirme sürüyor.")
+            return
+        }
+        if (current.selectedUrls.isEmpty()) {
+            _messages.tryEmit("Önce bölüm seçin.")
+            return
+        }
+
+        val http = httpSource
+        val manga = loadedManga
+        if (http == null || manga == null || !current.canDownload) {
+            _messages.tryEmit("Bu kaynak indirmeyi desteklemiyor.")
+            return
+        }
+
+        val downloadedUrls = current.chapters
+            .filter { it.downloadedChapterId != null }
+            .mapTo(mutableSetOf()) { it.absoluteUrl }
+
+        val pending = MangaDownloadPlanner.pending(
+            chapters = loadedChapters,
+            selectedUrls = current.selectedUrls,
+            downloadedUrls = downloadedUrls,
+            queuedUrls = queuedUrls,
+        )
+        if (pending.isEmpty()) {
+            // Bos plan: servisi baslatma ve kuyrugu sifirlama.
+            _messages.tryEmit("Seçili bölümler zaten indirilmiş veya kuyrukta.")
+            return
+        }
+
+        val plan = MangaDownloadPlanner.plan(
+            source = http,
+            manga = manga,
+            chapters = pending,
+            folderId = folderId,
+            sourceId = sourceKey,
+            userAgent = HostEnvironment.webViewUserAgent,
+        )
+        if (plan.isEmpty()) {
+            _messages.tryEmit("Seçili bölümler zaten indirilmiş veya kuyrukta.")
+            return
+        }
+
+        plan.forEach { planned ->
+            trackedRequestIds += planned.request.id
+            val chapterUrl = planned.request.chapterUrl.orEmpty()
+            requestChapterUrls[planned.request.id] = chapterUrl
+            if (chapterUrl.isNotBlank()) queuedUrls += chapterUrl
+        }
+
+        downloadManager.reset()
+        ChapterDownloadService.start(context)
+        plan.forEach { planned ->
+            downloadManager.enqueue(planned.request, planned.pageSource)
+        }
+        _state.update { MangaDetailReducer.selectionCleared(it) }
+        _messages.tryEmit("İndirme kuyruğa eklendi: ${plan.size} bölüm.")
+    }
+
+    fun cancelDownload() {
+        downloadManager.cancel()
+    }
+
+    fun retryFailed() {
+        ChapterDownloadService.start(context)
+        downloadManager.retryFailed()
+    }
+
+    fun saveWithoutFailures() {
+        ChapterDownloadService.start(context)
+        downloadManager.saveWithoutFailures()
+    }
+
+    fun dismissDownload() {
+        trackedRequestIds.clear()
+        requestChapterUrls.clear()
+        queuedUrls.clear()
+        downloadManager.reset()
+        _state.update { MangaDetailReducer.withDownload(it, null) }
+    }
+
+    private fun onDownloadState(download: DownloadState) {
+        val requestId = download.requestId
+
+        when (download.phase) {
+            DownloadPhase.DONE -> {
+                if (requestId != null && trackedRequestIds.remove(requestId)) {
+                    requestChapterUrls.remove(requestId)?.let { queuedUrls.remove(it) }
+                    _messages.tryEmit("Kaydedildi: ${download.chapterName}")
+                }
+            }
+
+            DownloadPhase.FAILED -> {
+                if (requestId != null && requestId in trackedRequestIds) {
+                    clearTrackedDownloads()
+                    _messages.tryEmit(download.message ?: "İndirme başarısız.")
+                }
+            }
+
+            DownloadPhase.CANCELLED -> {
+                if (requestId != null && requestId in trackedRequestIds) {
+                    clearTrackedDownloads()
+                    _messages.tryEmit("İndirme iptal edildi.")
+                }
+            }
+
+            else -> Unit
+        }
+
+        val visible = download.takeIf {
+            it.requestId != null && it.requestId in trackedRequestIds
+        }
+        _state.update { MangaDetailReducer.withDownload(it, visible) }
+    }
+
+    private fun clearTrackedDownloads() {
+        trackedRequestIds.clear()
+        requestChapterUrls.clear()
+        queuedUrls.clear()
+    }
+}

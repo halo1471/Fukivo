@@ -61,6 +61,12 @@ enum class PanelCeviriDestination(
         icon = Icons.Filled.Search,
         showInBottomBar = false,
     ),
+    MANGA_DETAIL(
+        route = "manga_detail/{sourceId}?mangaUrl={mangaUrl}&title={title}&thumbnailUrl={thumbnailUrl}",
+        labelRes = R.string.nav_manga_detail,
+        icon = Icons.Filled.Search,
+        showInBottomBar = false,
+    ),
     ;
 
     /** Bottom bar'da gösterilen hedefler. */

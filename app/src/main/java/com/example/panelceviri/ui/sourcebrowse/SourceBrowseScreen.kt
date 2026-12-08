@@ -91,6 +91,7 @@ import okhttp3.Headers
 @Composable
 fun SourceBrowseScreen(
     onBack: () -> Unit,
+    onOpenManga: (MangaCard) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SourceBrowseViewModel = hiltViewModel(),
 ) {
@@ -185,11 +186,7 @@ fun SourceBrowseScreen(
                 onRetry = viewModel::retry,
                 onVerify = launchManualVerification,
                 onLoadMore = viewModel::loadMore,
-                onOpenManga = {
-                    scope.launch {
-                        snackbarHostState.showSnackbar("Seri detayı yakında eklenecek.")
-                    }
-                },
+                onOpenManga = onOpenManga,
                 modifier = Modifier.padding(innerPadding),
             )
         }

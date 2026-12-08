@@ -1,0 +1,696 @@
+package com.example.panelceviri.ui.mangadetail
+
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.panelceviri.domain.download.DownloadPhase
+import com.example.panelceviri.domain.download.DownloadState
+import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.cloudflare.CloudflareActivity
+import com.example.panelceviri.ui.library.FolderPickerDialog
+import com.example.panelceviri.ui.sourcebrowse.SourceBrowseError
+import kotlinx.coroutines.launch
+import okhttp3.Headers
+
+/**
+ * Seri detay ekrani: kapak/bilgi karti, bolum listesi, siralama/secim,
+ * reaktif "Indirildi" rozetleri ve secili bolumleri mevcut indirme hattina
+ * ekleme.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MangaDetailScreen(
+    onBack: () -> Unit,
+    onOpenReader: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: MangaDetailViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val imageLoader by viewModel.imageLoader.collectAsStateWithLifecycle()
+    val coverHeaders by viewModel.coverHeaders.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showFolderPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
+    }
+
+    val manualVerifyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) viewModel.retry()
+    }
+
+    val launchManualVerification: () -> Unit = {
+        val url = viewModel.manualVerificationUrl()
+        if (url == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Bu kaynakta tarayıcı doğrulaması açılamıyor.")
+            }
+        } else {
+            manualVerifyLauncher.launch(
+                Intent(context, CloudflareActivity::class.java).apply {
+                    putExtra(CloudflareActivity.EXTRA_URL, url)
+                    putExtra(CloudflareActivity.EXTRA_USER_AGENT, HostEnvironment.webViewUserAgent)
+                },
+            )
+        }
+    }
+
+    val suggestedFolderId = remember(folders, state.title) {
+        folders.firstOrNull { folder ->
+            folder.parentId == null &&
+                folder.name.equals(state.title.trim(), ignoreCase = true)
+        }?.id
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = state.title.ifBlank { "Seri" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Geri",
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            if (state.status == MangaDetailStatus.READY) {
+                DownloadBar(
+                    selectedCount = state.selectedUrls.size,
+                    canDownload = state.canDownload,
+                    enabled = state.canDownload && state.selectedUrls.isNotEmpty(),
+                    onDownload = { showFolderPicker = true },
+                )
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        when (state.status) {
+            MangaDetailStatus.LOADING -> DetailLoading(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            )
+
+            MangaDetailStatus.NOT_FOUND -> DetailMessage(
+                message = "Seri bulunamadı.",
+                onBack = onBack,
+                onRetry = viewModel::retry,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            )
+
+            MangaDetailStatus.ERROR -> DetailError(
+                error = state.error,
+                onBack = onBack,
+                onRetry = viewModel::retry,
+                onVerify = launchManualVerification,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            )
+
+            MangaDetailStatus.READY -> DetailContent(
+                state = state,
+                imageLoader = imageLoader,
+                coverHeaders = coverHeaders,
+                onToggleSort = viewModel::toggleSort,
+                onSelectAll = viewModel::selectAll,
+                onClearSelection = viewModel::clearSelection,
+                onToggleSelection = viewModel::toggleSelection,
+                onOpenReader = onOpenReader,
+                onCancelDownload = viewModel::cancelDownload,
+                onRetryFailed = viewModel::retryFailed,
+                onSaveWithoutFailures = viewModel::saveWithoutFailures,
+                onDismissDownload = viewModel::dismissDownload,
+                modifier = Modifier.padding(innerPadding),
+            )
+        }
+    }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            allFolders = folders,
+            excludedIds = emptySet(),
+            initialTargetId = suggestedFolderId,
+            onDismiss = { showFolderPicker = false },
+            onConfirm = { folderId ->
+                showFolderPicker = false
+                viewModel.download(folderId)
+            },
+            title = "İndirme klasörü",
+            targetLabel = "Hedef klasör",
+            confirmLabel = "İndir",
+            onCreateFolder = { name, onCreated -> viewModel.createFolder(name, onCreated) },
+            newFolderDefaultName = state.title,
+        )
+    }
+}
+
+@Composable
+private fun DetailLoading(modifier: Modifier = Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(12.dp))
+            Text("Seri yükleniyor…", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun DetailMessage(
+    message: String,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text(message, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack) { Text("Geri") }
+                Button(onClick = onRetry) { Text("Tekrar dene") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailError(
+    error: SourceBrowseError?,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onVerify: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = error?.message ?: "Seri yüklenemedi.",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (error?.isCloudflare == true) {
+                Text(
+                    text = "Site doğrulama istiyor. Tarayıcıda doğrulayıp tekrar deneyin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack) { Text("Geri") }
+                Button(onClick = onRetry) { Text("Tekrar dene") }
+                if (error?.isCloudflare == true) {
+                    OutlinedButton(onClick = onVerify) { Text("Tarayıcıda doğrula") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailContent(
+    state: MangaDetailState,
+    imageLoader: ImageLoader?,
+    coverHeaders: Headers,
+    onToggleSort: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onToggleSelection: (String) -> Unit,
+    onOpenReader: (Long) -> Unit,
+    onCancelDownload: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onSaveWithoutFailures: () -> Unit,
+    onDismissDownload: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 12.dp),
+    ) {
+        item(key = "detail-header") {
+            HeaderCard(
+                info = state.info,
+                fallbackTitle = state.title,
+                imageLoader = imageLoader,
+                headers = coverHeaders,
+            )
+        }
+
+        state.download?.let { download ->
+            item(key = "detail-download") {
+                DownloadCard(
+                    download = download,
+                    onCancel = onCancelDownload,
+                    onRetryFailed = onRetryFailed,
+                    onSaveWithoutFailures = onSaveWithoutFailures,
+                    onDismiss = onDismissDownload,
+                )
+            }
+        }
+
+        item(key = "detail-toolbar") {
+            ChapterToolbar(
+                selectedCount = state.selectedUrls.size,
+                sortDescending = state.sortDescending,
+                onToggleSort = onToggleSort,
+                onSelectAll = onSelectAll,
+                onClearSelection = onClearSelection,
+            )
+        }
+
+        if (state.chapters.isEmpty()) {
+            item(key = "detail-empty") {
+                Text(
+                    text = "Bölüm bulunamadı.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+        } else {
+            itemsIndexed(
+                items = state.chapters,
+                key = { index, chapter -> "$index-${chapter.absoluteUrl}" },
+            ) { _, chapter ->
+                ChapterRow(
+                    chapter = chapter,
+                    selected = chapter.absoluteUrl in state.selectedUrls,
+                    onClick = {
+                        val downloadedId = chapter.downloadedChapterId
+                        if (downloadedId != null) {
+                            onOpenReader(downloadedId)
+                        } else {
+                            onToggleSelection(chapter.absoluteUrl)
+                        }
+                    },
+                    onToggle = { onToggleSelection(chapter.absoluteUrl) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeaderCard(
+    info: MangaInfoUi,
+    fallbackTitle: String,
+    imageLoader: ImageLoader?,
+    headers: Headers,
+) {
+    val context = LocalContext.current
+    var descriptionExpanded by rememberSaveable { mutableStateOf(false) }
+    val description = info.description
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(12.dp),
+    ) {
+        Row(modifier = Modifier.padding(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .width(110.dp)
+                    .height(156.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val thumbnail = info.thumbnailUrl
+                if (thumbnail != null) {
+                    val request = remember(thumbnail, headers) {
+                        ImageRequest.Builder(context)
+                            .data(thumbnail)
+                            .headers(headers)
+                            .crossfade(true)
+                            .build()
+                    }
+                    if (imageLoader != null) {
+                        AsyncImage(
+                            model = request,
+                            contentDescription = info.title.ifBlank { fallbackTitle },
+                            imageLoader = imageLoader,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        AsyncImage(
+                            model = request,
+                            contentDescription = info.title.ifBlank { fallbackTitle },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = (info.title.ifBlank { fallbackTitle }).take(1).uppercase(),
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = info.title.ifBlank { fallbackTitle },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                info.author?.let { author ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Yazar: $author",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                info.artist?.let { artist ->
+                    Text(
+                        text = "Çizer: $artist",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = info.statusLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        if (!info.genres.isEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                info.genres.forEach { genre ->
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(genre) },
+                    )
+                }
+            }
+        }
+
+        if (!description.isNullOrBlank()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
+                    Text(if (descriptionExpanded) "Daha az göster" else "Devamını oku")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterToolbar(
+    selectedCount: Int,
+    sortDescending: Boolean,
+    onToggleSort: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onToggleSort) {
+                Text(if (sortDescending) "Yeniden eskiye" else "Eskiden yeniye")
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onSelectAll) { Text("Tümünü seç") }
+            TextButton(onClick = onClearSelection) { Text("Seçimi temizle") }
+        }
+        if (selectedCount > 0) {
+            Text(
+                text = "$selectedCount bölüm seçildi",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun ChapterRow(
+    chapter: ChapterUi,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val downloaded = chapter.downloadedChapterId != null
+    val dateText = chapterDateText(chapter.dateUpload)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = selected, onCheckedChange = { onToggle() })
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chapter.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val details = buildList {
+                dateText?.let { add(it) }
+                chapter.scanlator?.let { add(it) }
+            }
+            if (details.isNotEmpty()) {
+                Text(
+                    text = details.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (downloaded) {
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = "İndirildi",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadBar(
+    selectedCount: Int,
+    canDownload: Boolean,
+    enabled: Boolean,
+    onDownload: () -> Unit,
+) {
+    Surface(tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = when {
+                    !canDownload -> "Bu kaynak indirmeyi desteklemiyor."
+                    selectedCount > 0 -> "$selectedCount bölüm seçildi"
+                    else -> "İndirmek için bölüm seçin"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = onDownload, enabled = enabled) {
+                Text("İndir")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadCard(
+    download: DownloadState,
+    onCancel: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onSaveWithoutFailures: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when (download.phase) {
+                DownloadPhase.PREPARING,
+                DownloadPhase.DOWNLOADING,
+                DownloadPhase.SAVING -> {
+                    Text(
+                        text = "${download.chapterName}: ${download.completed + download.failed}/${download.total}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    LinearProgressIndicator(
+                        progress = { download.progressPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Başarılı: ${download.completed} · Hatalı: ${download.failed}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = onCancel) { Text("İptal") }
+                }
+
+                DownloadPhase.PARTIAL -> {
+                    Text(
+                        text = "${download.failed} sayfa indirilemedi. Ne yapmak istersiniz?",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onRetryFailed) { Text("Hatalıları tekrar dene") }
+                        OutlinedButton(onClick = onSaveWithoutFailures) {
+                            Text("Hatalılar olmadan kaydet")
+                        }
+                    }
+                    TextButton(onClick = onCancel) { Text("İptal") }
+                }
+
+                DownloadPhase.DONE -> {
+                    Text(
+                        text = "Kaydedildi: ${download.savedPageCount} sayfa",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = onDismiss) { Text("Kapat") }
+                }
+
+                DownloadPhase.FAILED,
+                DownloadPhase.CANCELLED -> {
+                    Text(
+                        text = download.message ?: "İndirme tamamlanamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = onDismiss) { Text("Kapat") }
+                }
+
+                DownloadPhase.IDLE -> Unit
+            }
+        }
+    }
+}

@@ -15,6 +15,13 @@ interface LibraryRepository {
 
     fun observeChapters(folderId: Long): Flow<List<Chapter>>
 
+    /**
+     * Belirli bir seri adresine ait indirilmis bolumleri izler. Eslesme
+     * `(sourceId + chapterUrl)` ikilisiyle yapilir; ayni URL farkli
+     * kaynaklarda karismaz.
+     */
+    fun observeDownloadedChapters(mangaUrl: String): Flow<List<Chapter>>
+
     suspend fun getFolder(folderId: Long): Folder?
 
     /** Bir klasörün kökten kendisine kadar ad zincirini döndürür. */
