@@ -24,6 +24,9 @@ private val TRUSTED_SIGNATURES = stringSetPreferencesKey("trusted_signature_sha2
 /** Magaza `signingKey` degerleri; eslesen imzalar otomatik guvenilir sayilir. */
 private val STORE_SIGNING_KEYS = stringSetPreferencesKey("store_signing_keys")
 
+/** Kullanici tarafindan acikca iptal edilen imza kayitlari. */
+private val REVOKED_SIGNATURES = stringSetPreferencesKey("revoked_signature_sha256")
+
 val Context.extensionTrustDataStore: DataStore<Preferences> by preferencesDataStore(name = DATA_STORE_NAME)
 
 /** Guvenilen uzanti imzalarini DataStore'da tutar. */
@@ -47,6 +50,9 @@ class ExtensionTrustStore @Inject constructor(
         if (signatures.isEmpty()) return false
         val trusted = trustedSignatures.first()
         val stores = storeSigningKeys.first()
+        val preferences = context.extensionTrustDataStore.data.first()
+        val revoked = preferences[REVOKED_SIGNATURES] ?: emptySet()
+        if (signatures.any { it in revoked }) return false
         return signatures.any { it in trusted || it in stores }
     }
 
@@ -55,23 +61,33 @@ class ExtensionTrustStore @Inject constructor(
         if (normalized.isEmpty()) return
 
         context.extensionTrustDataStore.edit { preferences ->
+            preferences[REVOKED_SIGNATURES] = (preferences[REVOKED_SIGNATURES] ?: emptySet()) - normalized
             preferences[TRUSTED_SIGNATURES] = (preferences[TRUSTED_SIGNATURES] ?: emptySet()) + normalized
         }
     }
 
-    suspend fun untrust(signature: String) {
+    /** Kullanici tarafindan verilmis + magaza kaynakli + manuel imza guvenini iptal eder. */
+    suspend fun revoke(signature: String) {
         val normalized = SignatureHasher.normalizeKey(signature)
+        if (normalized.isEmpty()) return
+
         context.extensionTrustDataStore.edit { preferences ->
             preferences[TRUSTED_SIGNATURES] = (preferences[TRUSTED_SIGNATURES] ?: emptySet()) - normalized
+            preferences[STORE_SIGNING_KEYS] = (preferences[STORE_SIGNING_KEYS] ?: emptySet()) - normalized
+            preferences[REVOKED_SIGNATURES] = (preferences[REVOKED_SIGNATURES] ?: emptySet()) + normalized
         }
     }
 
-    /** Magaza dizininden gelen `signingKey` degerini kaydeder. */
+    /** Geriye uyumlu ad; [revoke] ile ayni tam iptal semantigi. */
+    suspend fun untrust(signature: String) = revoke(signature)
+
+    /** Magaza dizininden gelen `signingKey` degerini kaydeder; kullanici iptalini yeniden acmaz. */
     suspend fun rememberStoreSigningKey(signingKey: String?) {
         val normalized = SignatureHasher.normalizeKey(signingKey)
         if (normalized.isEmpty()) return
 
         context.extensionTrustDataStore.edit { preferences ->
+            if (normalized in (preferences[REVOKED_SIGNATURES] ?: emptySet())) return@edit
             preferences[STORE_SIGNING_KEYS] = (preferences[STORE_SIGNING_KEYS] ?: emptySet()) + normalized
         }
     }

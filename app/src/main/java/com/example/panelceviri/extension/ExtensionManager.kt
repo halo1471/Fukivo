@@ -95,7 +95,26 @@ class ExtensionManager @Inject constructor(
         loadNow()
     }
 
+    /** Kullanici tarafindan kaydedilen ve magaza kaynakli imza guvenini siler. */
+    suspend fun revokeTrustedSignature(signatureHash: String) {
+        trustStore.revoke(signatureHash)
+        loadNow()
+    }
+
     fun installedPackageNames(): Set<String> = _extensions.value.map { it.pkgName }.toSet()
+
+    fun isPackageInstalled(pkgName: String): Boolean {
+        val packageManager = context.packageManager
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(pkgName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(pkgName, 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     suspend fun downloadApk(apkUrl: String): DownloadedApk = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "extension_apks").apply { mkdirs() }

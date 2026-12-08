@@ -1,9 +1,16 @@
 package com.example.panelceviri.ui.extensions
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,13 +21,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,11 +42,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,13 +68,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.extension.ExtensionFailureReason
 import com.example.panelceviri.extension.ExtensionLanguages
+import com.example.panelceviri.extension.ExtensionTrustStatus
 import com.example.panelceviri.extension.HostExtension
 import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.SignatureHasher
+import com.example.panelceviri.extension.UninstallOutcome
+import com.example.panelceviri.extension.UninstallSummary
+import com.example.panelceviri.extension.classifyUninstallResult
 import com.example.panelceviri.extension.debug.HttpDiagnosticResult
+import com.example.panelceviri.extension.extensionContentWarningLabel
+import com.example.panelceviri.extension.extensionSourceDetails
+import com.example.panelceviri.extension.extensionTrustStatus
+import com.example.panelceviri.extension.sharedInstalledExtensions
+import com.example.panelceviri.extension.sharedStoreSigningKey
+import com.example.panelceviri.extension.sharedTrustedSigningKey
 import com.example.panelceviri.extension.web.HostWebViewActivity
 import eu.kanade.tachiyomi.network.NetworkLogEntry
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,10 +105,69 @@ fun ExtensionsScreen(
     val selectedLanguages by viewModel.selectedLanguages.collectAsStateWithLifecycle()
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
     val networkLog by viewModel.networkLog.collectAsStateWithLifecycle()
+    val trustedSignatures by viewModel.trustedSignatures.collectAsStateWithLifecycle()
+    val storeSigningKeys by viewModel.storeSigningKeys.collectAsStateWithLifecycle()
+    val uninstallState by viewModel.uninstallState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var pendingUninstallResult by remember { mutableStateOf<CompletableDeferred<ActivityResult>?>(null) }
+    val uninstallLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingUninstallResult
+        pendingUninstallResult = null
+        pending?.complete(result)
+    }
+
+    val requestSystemUninstall: suspend (String) -> UninstallOutcome = request@{ pkgName ->
+        if (pendingUninstallResult != null) return@request UninstallOutcome.FAILED
+
+        val deferred = CompletableDeferred<ActivityResult>()
+        pendingUninstallResult = deferred
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkgName")).apply {
+            putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        }
+
+        val launched = try {
+            uninstallLauncher.launch(intent)
+            true
+        } catch (cancellation: CancellationException) {
+            if (pendingUninstallResult === deferred) pendingUninstallResult = null
+            throw cancellation
+        } catch (_: Throwable) {
+            false
+        }
+        if (!launched) {
+            if (pendingUninstallResult === deferred) pendingUninstallResult = null
+            return@request UninstallOutcome.FAILED
+        }
+
+        try {
+            val result = deferred.await()
+            classifyUninstallResult(
+                resultCode = result.resultCode,
+                packageInstalledAfter = viewModel.isPackageInstalled(pkgName),
+                cancelledResultCode = Activity.RESULT_CANCELED,
+            )
+        } finally {
+            if (pendingUninstallResult === deferred) pendingUninstallResult = null
+        }
+    }
+
+    var pendingRemovePkgName by remember { mutableStateOf<String?>(null) }
+    var multiRemoveConfirm by remember { mutableStateOf(false) }
+
+    val uninstallSummary = uninstallState.summary
+    LaunchedEffect(uninstallSummary) {
+        val summary = uninstallSummary ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(summary.userMessage())
+        viewModel.clearUninstallSummary()
+    }
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Uzantılar") },
@@ -92,8 +180,27 @@ fun ExtensionsScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = viewModel::refresh) { Text("Yenile") }
-                    TextButton(onClick = onOpenStore) { Text("Mağaza") }
+                    if (uninstallState.selectionMode) {
+                        TextButton(
+                            onClick = viewModel::cancelSelection,
+                            enabled = !uninstallState.running,
+                        ) { Text("İptal") }
+                        TextButton(
+                            onClick = viewModel::selectAllInstalled,
+                            enabled = !uninstallState.running,
+                        ) { Text("Tümünü seç") }
+                        Button(
+                            onClick = { multiRemoveConfirm = true },
+                            enabled = uninstallState.selectedPkgNames.isNotEmpty() && !uninstallState.running,
+                        ) { Text("Seçilenleri kaldır (${uninstallState.selectedPkgNames.size})") }
+                    } else {
+                        TextButton(
+                            onClick = viewModel::startSelection,
+                            enabled = !uninstallState.running && extensions.isNotEmpty(),
+                        ) { Text("Seç") }
+                        TextButton(onClick = viewModel::refresh, enabled = !uninstallState.running) { Text("Yenile") }
+                        TextButton(onClick = onOpenStore, enabled = !uninstallState.running) { Text("Mağaza") }
+                    }
                 },
             )
         },
@@ -127,17 +234,25 @@ fun ExtensionsScreen(
             items(extensions, key = { it.pkgName }) { extension ->
                 ExtensionCard(
                     extension = extension,
+                    installedExtensions = extensions,
                     selectedLanguages = selectedLanguages[extension.pkgName],
                     tests = tests,
                     diagnostics = diagnostics,
+                    trustedSignatures = trustedSignatures,
+                    storeSigningKeys = storeSigningKeys,
+                    selectionMode = uninstallState.selectionMode,
+                    selected = extension.pkgName in uninstallState.selectedPkgNames,
+                    actionsEnabled = !uninstallState.running,
+                    onToggleSelection = { viewModel.toggleSelection(extension.pkgName) },
                     onLanguagesChange = { languages ->
                         viewModel.setSelectedLanguages(extension.pkgName, languages)
                     },
                     onTrust = viewModel::trustAndLoad,
+                    onRevokeTrustedSignature = viewModel::revokeTrustedSignature,
                     onTest = { source -> viewModel.testPopular(extension, source) },
                     onHttpDiagnostic = { source -> viewModel.runHttpDiagnostic(extension, source) },
                     onOpenBrowser = { source -> openInBrowser(context, source) },
-                    onUninstall = { viewModel.uninstall(extension.pkgName) },
+                    onUninstall = { pendingRemovePkgName = extension.pkgName },
                 )
             }
 
@@ -151,6 +266,62 @@ fun ExtensionsScreen(
             }
         }
     }
+
+    pendingRemovePkgName?.let { pkgName ->
+        val extension = extensions.firstOrNull { it.pkgName == pkgName }
+        val displayName = extension?.name ?: pkgName
+        AlertDialog(
+            onDismissRequest = { if (!uninstallState.running) pendingRemovePkgName = null },
+            title = { Text("Eklenti kaldırılsın mı?") },
+            text = {
+                Text(
+                    "$displayName kaldırılacak. İndirilen bölümler, sayfalar, Room kayıtları ve disk dosyaları korunacak.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRemovePkgName = null
+                        viewModel.removeOne(pkgName, requestSystemUninstall)
+                    },
+                    enabled = !uninstallState.running,
+                ) { Text("Kaldır") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemovePkgName = null }, enabled = !uninstallState.running) {
+                    Text("İptal")
+                }
+            },
+        )
+    }
+
+    if (multiRemoveConfirm) {
+        val count = uninstallState.selectedPkgNames.size
+        AlertDialog(
+            onDismissRequest = { if (!uninstallState.running) multiRemoveConfirm = false },
+            title = { Text("Seçilenleri kaldır ($count)") },
+            text = {
+                Text(
+                    "$count eklenti kaldırılacak. Her paket için sistem kaldırma onayı sırayla açılır; " +
+                        "iptal/reddedilen paket atlanıp sıradakine geçilir. İndirilen veriler korunur.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        multiRemoveConfirm = false
+                        viewModel.removeSelected(requestSystemUninstall)
+                    },
+                    enabled = count > 0 && !uninstallState.running,
+                ) { Text("Kaldır") }
+            },
+            dismissButton = {
+                TextButton(onClick = { multiRemoveConfirm = false }, enabled = !uninstallState.running) {
+                    Text("İptal")
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -162,11 +333,19 @@ fun ExtensionsScreen(
 @Composable
 private fun ExtensionCard(
     extension: HostExtension,
+    installedExtensions: List<HostExtension>,
     selectedLanguages: Set<String>?,
     tests: Map<String, SourceTestState>,
     diagnostics: Map<String, HttpDiagnosticResult>,
+    trustedSignatures: Set<String>,
+    storeSigningKeys: Set<String>,
+    selectionMode: Boolean,
+    selected: Boolean,
+    actionsEnabled: Boolean,
+    onToggleSelection: () -> Unit,
     onLanguagesChange: (Set<String>) -> Unit,
     onTrust: (String) -> Unit,
+    onRevokeTrustedSignature: (String) -> Unit,
     onTest: (Source) -> Unit,
     onHttpDiagnostic: (Source) -> Unit,
     onOpenBrowser: (Source) -> Unit,
@@ -174,6 +353,16 @@ private fun ExtensionCard(
 ) {
     var expanded by rememberSaveable(extension.pkgName) { mutableStateOf(false) }
     var languageQuery by rememberSaveable(extension.pkgName) { mutableStateOf("") }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showDetails by remember { mutableStateOf(false) }
+    var showRevokeConfirm by remember { mutableStateOf(false) }
+
+    val trustStatus = extensionTrustStatus(extension, trustedSignatures, storeSigningKeys)
+    val sharedInstalled = sharedInstalledExtensions(extension, installedExtensions)
+    val sharedStore = sharedStoreSigningKey(extension, storeSigningKeys)
+    val sharedTrusted = sharedTrustedSigningKey(extension, trustedSignatures)
+    val sharedNames = sharedInstalled.map { it.name.ifBlank { it.pkgName } }
+    val sharedAnything = sharedNames.isNotEmpty() || sharedStore || sharedTrusted
 
     val languages = remember(extension.sources) {
         ExtensionLanguages.languagesOf(extension.sources)
@@ -197,6 +386,9 @@ private fun ExtensionCard(
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (selectionMode) {
+                    Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = extension.name, style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -205,11 +397,36 @@ private fun ExtensionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = if (expanded) "Kapat" else "Aç",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                if (!selectionMode) {
+                    Text(
+                        text = if (expanded) "Kapat" else "Aç",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, enabled = actionsEnabled) {
+                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Ayrıntılar ve kaldırma")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Ayrıntılar") },
+                                onClick = { menuOpen = false; showDetails = true },
+                            )
+                            if (extension.signatureHash != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Güvenilir imzayı sil") },
+                                    onClick = { menuOpen = false; showRevokeConfirm = true },
+                                    enabled = actionsEnabled,
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Kaldır", color = MaterialTheme.colorScheme.error) },
+                                onClick = { menuOpen = false; onUninstall() },
+                                enabled = actionsEnabled,
+                            )
+                        }
+                    }
+                }
             }
 
             if (extension.failureReason != null) {
@@ -228,7 +445,7 @@ private fun ExtensionCard(
                 ) {
                     Text(
                         text = "${extension.pkgName} - lib ${extension.libVersionText} - " +
-                            extension.contentWarning.name,
+                            extensionContentWarningLabel(extension.contentWarning),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -302,10 +519,144 @@ private fun ExtensionCard(
                     }
 
                     HorizontalDivider()
-                    TextButton(onClick = onUninstall) { Text("Kaldır") }
                 }
             }
         }
+    }
+
+    if (showDetails) {
+        ExtensionDetailsDialog(
+            extension = extension,
+            trustStatus = trustStatus,
+            onDismiss = { showDetails = false },
+        )
+    }
+
+    if (showRevokeConfirm && extension.signatureHash != null) {
+        val signature = extension.signatureHash
+        val sharedMessage = buildList {
+            if (sharedNames.isNotEmpty()) add("Aynı imza başka kurulu eklentilerde de paylaşılıyor: ${sharedNames.joinToString(", ")}")
+            if (sharedStore || sharedTrusted) add("Bu imza paylaşılan mağaza/manuel güven kaydıyla eşleşiyor")
+        }.joinToString(". ")
+        AlertDialog(
+            onDismissRequest = { showRevokeConfirm = false },
+            title = { Text("Güvenilir imza silinsin mi?") },
+            text = {
+                Text(
+                    buildString {
+                        append("Bu imzanın kayıtlı güveni silinecek; eklenti onaysız duruma düşecek. Paket kaldırılmayacak.")
+                        if (sharedAnything) {
+                            append("\n\n")
+                            append(sharedMessage)
+                            append(".")
+                        }
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRevokeConfirm = false
+                        onRevokeTrustedSignature(signature)
+                    },
+                ) { Text("Sil") }
+            },
+            dismissButton = { TextButton(onClick = { showRevokeConfirm = false }) { Text("İptal") } },
+        )
+    }
+}
+
+@Composable
+private fun ExtensionDetailsDialog(
+    extension: HostExtension,
+    trustStatus: ExtensionTrustStatus,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var actionError by remember(extension.pkgName) { mutableStateOf<String?>(null) }
+
+    val trustLabel = when (trustStatus) {
+        ExtensionTrustStatus.TRUSTED -> "Güvenilen imza"
+        ExtensionTrustStatus.UNTRUSTED -> "Güvenilmemiş imza"
+        ExtensionTrustStatus.UNSIGNED -> "İmzasız"
+        ExtensionTrustStatus.UNKNOWN -> "Bilinmiyor"
+        ExtensionTrustStatus.NOT_AVAILABLE -> "Kullanılamıyor"
+    }
+    val signature = extension.signatureHash
+    val sourceDetails = extensionSourceDetails(extension)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Eklenti ayrıntıları") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DetailLine("Eklenti", extension.name.ifBlank { extension.pkgName })
+                DetailLine("Paket adı", extension.pkgName)
+                DetailLine("Sürüm adı", extension.versionName.ifBlank { "Bilinmiyor" })
+                DetailLine("Sürüm kodu", extension.versionCode.toString())
+                DetailLine("Lib sürümü", extension.libVersionText)
+                DetailLine("İçerik uyarısı", extensionContentWarningLabel(extension.contentWarning))
+                DetailLine("Güven durumu", trustLabel)
+                extension.failureReason?.let { reason -> DetailLine("Hata", reason.label) }
+                extension.failureDetails?.takeIf { it.isNotBlank() }?.let { details ->
+                    SelectionContainer { Text(details, style = MaterialTheme.typography.bodySmall) }
+                }
+
+                HorizontalDivider()
+                Text("İmza SHA-256", style = MaterialTheme.typography.labelMedium)
+                if (signature == null) {
+                    Text("İmza bilgisi yok", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    SelectionContainer { Text(signature, style = MaterialTheme.typography.bodySmall) }
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(signature)) }) { Text("Kopyala") }
+                }
+
+                HorizontalDivider()
+                Text("Kaynaklar (${sourceDetails.size})", style = MaterialTheme.typography.labelMedium)
+                if (sourceDetails.isEmpty()) {
+                    Text("Kaynak listesi boş.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    sourceDetails.forEach { source ->
+                        val nsfw = when (source.nsfw) {
+                            true -> "Evet"
+                            false -> "Hayır"
+                            null -> "Bilinmiyor"
+                        }
+                        Text(
+                            "${source.name.ifBlank { "Bilinmiyor" }} · Dil: ${source.lang} · NSFW: $nsfw",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+
+                val appSettingsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", extension.pkgName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                TextButton(
+                    onClick = {
+                        val opened = runCatching { context.startActivity(appSettingsIntent); true }.getOrDefault(false)
+                        actionError = if (opened) null else "Sistem uygulama ayarları açılamadı."
+                    },
+                ) { Text("Sistem uygulama ayarları") }
+                actionError?.let { error ->
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall)
+        SelectionContainer { Text(value, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

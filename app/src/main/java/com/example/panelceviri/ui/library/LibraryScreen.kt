@@ -257,12 +257,14 @@ fun LibraryScreen(
                             key = { chapter -> "chapter-${chapter.id}" },
                         ) { chapter ->
                             ChapterRow(
-    chapter = chapter,
-    onOpenChapter = { onOpenChapter(chapter.id) },
-    onRename = { chapterRenameTarget = chapter },
-    onMove = { chapterMoveTarget = chapter },
-    onDelete = { chapterDeleteTarget = chapter },
-)
+                                chapter = chapter,
+                                installedPackageNames = state.installedPackageNames,
+                                sourceScanReady = state.sourceScanReady,
+                                onOpenChapter = { onOpenChapter(chapter.id) },
+                                onRename = { chapterRenameTarget = chapter },
+                                onMove = { chapterMoveTarget = chapter },
+                                onDelete = { chapterDeleteTarget = chapter },
+                            )
                         }
                     }
                 }
@@ -562,12 +564,16 @@ private fun FolderRow(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
+    installedPackageNames: Set<String>,
+    sourceScanReady: Boolean,
     onOpenChapter: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val availability = chapterAvailability(chapter, installedPackageNames)
+    val sourceMissing = sourceScanReady && chapterExtensionSource(chapter) && !availability.canDownload
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -599,6 +605,13 @@ private fun ChapterRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (sourceMissing) {
+                    Text(
+                        text = "Kaynak eklentisi kurulu değil",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             Box {

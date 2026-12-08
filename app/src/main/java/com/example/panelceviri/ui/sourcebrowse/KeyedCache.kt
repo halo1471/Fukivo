@@ -15,6 +15,10 @@ class KeyedCache<K, V> {
         values[key] ?: create().also { values[key] = it }
     }
 
+    fun remove(keys: Collection<K>) = synchronized(lock) {
+        keys.forEach { key -> values.remove(key) }
+    }
+
     fun size(): Int = synchronized(lock) { values.size }
 
     fun clear() = synchronized(lock) { values.clear() }

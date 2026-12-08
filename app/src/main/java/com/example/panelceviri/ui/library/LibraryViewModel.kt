@@ -3,6 +3,7 @@ package com.example.panelceviri.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.domain.library.InvalidMoveException
+import com.example.panelceviri.extension.ExtensionManager
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.repository.LibraryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
+    private val extensionManager: ExtensionManager,
 ) : ViewModel() {
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
@@ -31,7 +33,7 @@ class LibraryViewModel @Inject constructor(
         if (folderId == null) flowOf(emptyList()) else repository.observeChapters(folderId)
     }
 
-    val uiState = combine(
+    private val baseUiState = combine(
         repository.observeAllFolders(),
         currentFolderId,
         selectedFolderIds,
@@ -53,6 +55,17 @@ class LibraryViewModel @Inject constructor(
             selectedFolderIds = validSelection,
             notice = currentNotice,
             isLoaded = true,
+        )
+    }
+
+    val uiState = combine(
+        baseUiState,
+        extensionManager.extensions,
+        extensionManager.loading,
+    ) { currentState, extensions, loading ->
+        currentState.copy(
+            installedPackageNames = extensions.mapTo(linkedSetOf()) { it.pkgName },
+            sourceScanReady = !loading,
         )
     }.stateIn(
         scope = viewModelScope,

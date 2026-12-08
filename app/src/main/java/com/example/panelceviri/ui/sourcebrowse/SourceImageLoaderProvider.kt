@@ -30,4 +30,7 @@ class SourceImageLoaderProvider @Inject constructor(
             .crossfade(true)
             .build()
     }
+
+    /** Cache referanslarini kaldirir; paylasilan OkHttpClient kapatilmaz veya degistirilmez. */
+    fun remove(sourceIds: Set<Long>) = cache.remove(sourceIds)
 }

@@ -44,4 +44,17 @@ class KeyedCacheTest {
         assertEquals(2, created)
         assertEquals(2, cache.size())
     }
+
+    @Test
+    fun `remove yalnizca verilen anahtar referanslarini kaldirir`() {
+        val cache = KeyedCache<Long, Any>()
+        cache.getOrCreate(1L) { Any() }
+        val kept = cache.getOrCreate(2L) { Any() }
+        cache.getOrCreate(3L) { Any() }
+
+        cache.remove(setOf(1L, 3L))
+
+        assertEquals(1, cache.size())
+        assertSame(kept, cache.getOrCreate(2L) { Any() })
+    }
 }
