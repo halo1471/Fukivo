@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -194,6 +197,8 @@ fun MangaDetailScreen(
                 imageLoader = imageLoader,
                 coverHeaders = coverHeaders,
                 onToggleSort = viewModel::toggleSort,
+                onToggleScanlator = viewModel::toggleScanlator,
+                onClearScanlatorFilter = viewModel::clearScanlatorFilter,
                 onSelectAll = viewModel::selectAll,
                 onClearSelection = viewModel::clearSelection,
                 onToggleSelection = viewModel::toggleSelection,
@@ -302,6 +307,8 @@ private fun DetailContent(
     imageLoader: ImageLoader?,
     coverHeaders: Headers,
     onToggleSort: () -> Unit,
+    onToggleScanlator: (String) -> Unit,
+    onClearScanlatorFilter: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -312,6 +319,9 @@ private fun DetailContent(
     onDismissDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val visible = visibleChapters(state)
+    val scanlatorFilterOptions = scanlatorOptions(state.chapters)
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 12.dp),
@@ -340,40 +350,61 @@ private fun DetailContent(
         item(key = "detail-toolbar") {
             ChapterToolbar(
                 selectedCount = state.selectedUrls.size,
+                totalCount = state.chapters.size,
+                visibleCount = visible.size,
                 sortDescending = state.sortDescending,
+                scanlatorFilterOptions = scanlatorFilterOptions,
+                selectedScanlators = state.selectedScanlators,
                 onToggleSort = onToggleSort,
+                onToggleScanlator = onToggleScanlator,
+                onClearScanlatorFilter = onClearScanlatorFilter,
                 onSelectAll = onSelectAll,
                 onClearSelection = onClearSelection,
             )
         }
 
-        if (state.chapters.isEmpty()) {
-            item(key = "detail-empty") {
-                Text(
-                    text = "Bölüm bulunamadı.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp),
-                )
+        when {
+            state.chapters.isEmpty() -> {
+                item(key = "detail-empty") {
+                    Text(
+                        text = "Bölüm bulunamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
             }
-        } else {
-            itemsIndexed(
-                items = state.chapters,
-                key = { index, chapter -> "$index-${chapter.absoluteUrl}" },
-            ) { _, chapter ->
-                ChapterRow(
-                    chapter = chapter,
-                    selected = chapter.absoluteUrl in state.selectedUrls,
-                    onClick = {
-                        val downloadedId = chapter.downloadedChapterId
-                        if (downloadedId != null) {
-                            onOpenReader(downloadedId)
-                        } else {
-                            onToggleSelection(chapter.absoluteUrl)
-                        }
-                    },
-                    onToggle = { onToggleSelection(chapter.absoluteUrl) },
-                )
+
+            visible.isEmpty() -> {
+                item(key = "detail-filter-empty") {
+                    Text(
+                        text = "Bu filtrede bölüm yok.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp),
+                    )
+                }
+            }
+
+            else -> {
+                itemsIndexed(
+                    items = visible,
+                    key = { index, chapter -> "$index-${chapter.absoluteUrl}" },
+                ) { _, chapter ->
+                    ChapterRow(
+                        chapter = chapter,
+                        selected = chapter.absoluteUrl in state.selectedUrls,
+                        onClick = {
+                            val downloadedId = chapter.downloadedChapterId
+                            if (downloadedId != null) {
+                                onOpenReader(downloadedId)
+                            } else {
+                                onToggleSelection(chapter.absoluteUrl)
+                            }
+                        },
+                        onToggle = { onToggleSelection(chapter.absoluteUrl) },
+                    )
+                }
             }
         }
     }
@@ -504,12 +535,30 @@ private fun HeaderCard(
 @Composable
 private fun ChapterToolbar(
     selectedCount: Int,
+    totalCount: Int,
+    visibleCount: Int,
     sortDescending: Boolean,
+    scanlatorFilterOptions: List<ScanlatorOption>,
+    selectedScanlators: Set<String>,
     onToggleSort: () -> Unit,
+    onToggleScanlator: (String) -> Unit,
+    onClearScanlatorFilter: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
 ) {
+    val countText = if (visibleCount == totalCount) {
+        "$totalCount bölüm"
+    } else {
+        "$visibleCount / $totalCount bölüm"
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = countText,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -517,12 +566,42 @@ private fun ChapterToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onToggleSort) {
-                Text(if (sortDescending) "Yeniden eskiye" else "Eskiden yeniye")
+                Text(if (sortDescending) "Bölüm: büyükten küçüğe" else "Bölüm: küçükten büyüğe")
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onSelectAll) { Text("Tümünü seç") }
             TextButton(onClick = onClearSelection) { Text("Seçimi temizle") }
         }
+
+        if (scanlatorFilterOptions.size >= 2) {
+            Text(
+                text = "Fansub / Çeviri grubu",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "scanlator-all") {
+                    FilterChip(
+                        selected = selectedScanlators.isEmpty(),
+                        onClick = onClearScanlatorFilter,
+                        label = { Text("Tümü") },
+                    )
+                }
+                items(scanlatorFilterOptions, key = { it.key }) { option ->
+                    FilterChip(
+                        selected = option.key in selectedScanlators,
+                        onClick = { onToggleScanlator(option.key) },
+                        label = { Text("${option.label} (${option.count})") },
+                    )
+                }
+            }
+        }
+
         if (selectedCount > 0) {
             Text(
                 text = "$selectedCount bölüm seçildi",

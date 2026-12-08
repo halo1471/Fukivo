@@ -39,6 +39,8 @@ data class ChapterUi(
     val scanlator: String?,
     val chapterNumber: Float,
     val downloadedChapterId: Long? = null,
+    /** Eklentinin dondurdugu orijinal sira; siralama esitliginde korunur. */
+    val originalIndex: Int = -1,
 )
 
 data class MangaDetailState(
@@ -49,6 +51,7 @@ data class MangaDetailState(
     val info: MangaInfoUi = MangaInfoUi(),
     val chapters: List<ChapterUi> = emptyList(),
     val selectedUrls: Set<String> = emptySet(),
+    val selectedScanlators: Set<String> = emptySet(),
     val sortDescending: Boolean = true,
     val canDownload: Boolean = false,
     val error: SourceBrowseError? = null,
@@ -59,9 +62,8 @@ data class MangaDetailState(
 }
 
 /**
- * Seri detay durumunun saf gecisleri. Siralamada eklentinin dondurdugu
- * orijinal sira korunur; tarih/numarasi olmayan bolumler alfabetik olarak
- * yeniden dizilmez.
+ * Seri detay durumunun saf gecisleri. Bolumler kaynaktan dusurulmez;
+ * siralama, gorunum filtresi ve secim ayri tutulur.
  */
 object MangaDetailReducer {
 
@@ -82,13 +84,17 @@ object MangaDetailReducer {
         sourceId: String,
         canDownload: Boolean,
     ): MangaDetailState {
-        val withBadges = chapters.map { chapter -> chapter.withDownloaded(downloadedIndex, sourceId) }
+        val sourceChapters = chapters.mapIndexed { index, chapter ->
+            chapter.copy(originalIndex = index)
+        }
+        val withBadges = sourceChapters.map { chapter -> chapter.withDownloaded(downloadedIndex, sourceId) }
         return state.copy(
             status = MangaDetailStatus.READY,
             sourceId = sourceId,
             info = info,
             chapters = sortChapters(withBadges, state.sortDescending),
             selectedUrls = emptySet(),
+            selectedScanlators = emptySet(),
             canDownload = canDownload,
             error = null,
         )
@@ -123,11 +129,28 @@ object MangaDetailReducer {
     }
 
     fun selectAll(state: MangaDetailState): MangaDetailState = state.copy(
-        selectedUrls = state.chapters.mapTo(linkedSetOf()) { it.absoluteUrl },
+        selectedUrls = visibleChapters(state).mapTo(linkedSetOf()) { it.absoluteUrl },
     )
 
     fun clearSelection(state: MangaDetailState): MangaDetailState =
         state.copy(selectedUrls = emptySet())
+
+    fun toggleScanlator(state: MangaDetailState, key: String): MangaDetailState {
+        val selected = state.selectedScanlators
+        val next = if (key in selected) selected - key else selected + key
+        return scanlatorFilterChanged(state, next)
+    }
+
+    fun clearScanlatorFilter(state: MangaDetailState): MangaDetailState =
+        scanlatorFilterChanged(state, emptySet())
+
+    fun scanlatorFilterChanged(state: MangaDetailState, selectedScanlators: Set<String>): MangaDetailState {
+        val next = state.copy(selectedScanlators = selectedScanlators)
+        val visibleUrls = visibleChapters(next).mapTo(linkedSetOf()) { it.absoluteUrl }
+        return next.copy(
+            selectedUrls = next.selectedUrls.filterTo(linkedSetOf()) { it in visibleUrls },
+        )
+    }
 
     fun withDownload(state: MangaDetailState, download: DownloadState?): MangaDetailState =
         state.copy(download = download)
@@ -136,32 +159,95 @@ object MangaDetailReducer {
         state.copy(selectedUrls = emptySet())
 }
 
+const val UNSPECIFIED_SCANLATOR = "Belirtilmemiş"
+val UNSPECIFIED_SCANLATOR_KEY = UNSPECIFIED_SCANLATOR.lowercase(Locale.ROOT)
+
+data class ScanlatorOption(
+    val key: String,
+    val label: String,
+    val count: Int,
+)
+
+fun scanlatorKey(scanlator: String?): String {
+    val trimmed = scanlator?.trim()?.takeIf { it.isNotBlank() }
+    return (trimmed ?: UNSPECIFIED_SCANLATOR).lowercase(Locale.ROOT)
+}
+
+fun scanlatorOptions(chapters: List<ChapterUi>): List<ScanlatorOption> {
+    val counts = linkedMapOf<String, Int>()
+    val labels = linkedMapOf<String, String>()
+
+    chapters.forEach { chapter ->
+        val key = scanlatorKey(chapter.scanlator)
+        val originalLabel = chapter.scanlator?.trim()?.takeIf { it.isNotBlank() }
+        counts[key] = (counts[key] ?: 0) + 1
+        if (key !in labels) labels[key] = originalLabel ?: UNSPECIFIED_SCANLATOR
+    }
+
+    return counts.map { (key, count) ->
+        ScanlatorOption(key = key, label = labels.getValue(key), count = count)
+    }.sortedWith(
+        compareBy<ScanlatorOption> { it.key == UNSPECIFIED_SCANLATOR_KEY }
+            .thenBy { it.label.lowercase(Locale.ROOT) }
+            .thenBy { it.label },
+    )
+}
+
+fun visibleChapters(state: MangaDetailState): List<ChapterUi> {
+    if (state.selectedScanlators.isEmpty()) return state.chapters
+    return state.chapters.filter { scanlatorKey(it.scanlator) in state.selectedScanlators }
+}
+
 /**
- * Bölumleri siralar. `date_upload` gecerliyse (> 0) birincil, gecerli
- * `chapter_number` (>= 0) ikincil anahtardir. Iki deger de yoksa veya
- * esitse 0 dondurulur; stabil siralama sayesinde eklentinin orijinal
- * listesi korunur ("Chapter 10 / Chapter 2" bozulmaz).
+ * Bolumleri kesin toplam sira (total order) ile siralar; hicbir bolum atilmaz.
+ *
+ * Numarali grup (gecerli `chapterNumber >= 0`, NaN disi) once gelir.
+ * Numarali: `chapterNumber`, gecerli `dateUpload`, `originalIndex`.
+ * Numarasiz: gecerli `dateUpload` (olanlar once), `originalIndex`.
+ * `sortDescending` yalnizca sayi/tarih yonunu tersler; numara ayrimi,
+ * gecerli-tarih ayrimi ve eklenti sirasi tie-break korunur.
  */
-fun sortChapters(chapters: List<ChapterUi>, descending: Boolean): List<ChapterUi> =
-    chapters.sortedWith { first, second ->
-        if (descending) compareChapters(second, first) else compareChapters(first, second)
-    }
+fun sortChapters(chapters: List<ChapterUi>, descending: Boolean): List<ChapterUi> {
+    val direction = if (descending) -1 else 1
+    return chapters
+        .mapIndexed { callIndex, chapter ->
+            chapter.copy(originalIndex = chapter.originalIndex.takeIf { it >= 0 } ?: callIndex)
+        }
+        .sortedWith { first, second -> compareChapters(first, second, direction) }
+}
 
-private fun compareChapters(first: ChapterUi, second: ChapterUi): Int {
-    val firstDate = first.dateUpload.takeIf { it > 0L }
-    val secondDate = second.dateUpload.takeIf { it > 0L }
-    if (firstDate != null && secondDate != null) {
-        val byDate = firstDate.compareTo(secondDate)
-        if (byDate != 0) return byDate
-    }
+private fun compareChapters(first: ChapterUi, second: ChapterUi, direction: Int): Int {
+    val firstNumber = validChapterNumber(first)
+    val secondNumber = validChapterNumber(second)
 
-    val firstNumber = first.chapterNumber.takeIf { it >= 0f }
-    val secondNumber = second.chapterNumber.takeIf { it >= 0f }
+    if (firstNumber != null && secondNumber == null) return -1
+    if (firstNumber == null && secondNumber != null) return 1
+
+    val firstDate = validDateUpload(first)
+    val secondDate = validDateUpload(second)
+
     if (firstNumber != null && secondNumber != null) {
-        return firstNumber.compareTo(secondNumber)
+        val byNumber = firstNumber.compareTo(secondNumber) * direction
+        if (byNumber != 0) return byNumber
     }
 
-    return 0
+    val byDate = compareDate(firstDate, secondDate, direction)
+    if (byDate != 0) return byDate
+
+    return first.originalIndex.compareTo(second.originalIndex)
+}
+
+private fun validChapterNumber(chapter: ChapterUi): Float? =
+    chapter.chapterNumber.takeIf { it >= 0f && !it.isNaN() }
+
+private fun validDateUpload(chapter: ChapterUi): Long? =
+    chapter.dateUpload.takeIf { it > 0L }
+
+private fun compareDate(firstDate: Long?, secondDate: Long?, direction: Int): Int {
+    if (firstDate == null && secondDate == null) return 0
+    if (firstDate == null) return 1
+    if (secondDate == null) return -1
+    return firstDate.compareTo(secondDate) * direction
 }
 
 private fun ChapterUi.withDownloaded(

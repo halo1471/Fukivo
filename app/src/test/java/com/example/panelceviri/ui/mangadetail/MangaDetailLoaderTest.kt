@@ -94,6 +94,34 @@ class MangaDetailLoaderTest {
         assertEquals("/seri/1", loaded.info.title)
     }
 
+    @Test
+    fun `122 bolum hicbiri atilmadan loaderdan gecer`() = runBlocking {
+        val details = SManga.create().apply {
+            url = "/seri/1"
+            title = "Seri"
+        }
+        val chapters = (1..122).map { number ->
+            SChapter.create().apply {
+                url = "/bolum/$number"
+                name = "Chapter $number"
+                chapter_number = number.toFloat()
+                scanlator = if (number % 2 == 0) "FansubA" else "FansubB"
+                date_upload = number.toLong()
+            }
+        }
+        val source = FakeDetailHttpSource(SMangaUpdate(details, chapters))
+
+        val loaded = MangaDetailLoader.load(
+            source = source,
+            mangaUrl = "/seri/1",
+            initialTitle = "Başlangıç",
+            initialThumbnailUrl = null,
+        )
+
+        assertEquals(122, loaded.chapters.size)
+        assertEquals(chapters.size, loaded.chapters.map { it.ui.absoluteUrl }.toSet().size)
+    }
+
     private class FakeDetailHttpSource(
         private val update: SMangaUpdate,
     ) : HttpSource() {

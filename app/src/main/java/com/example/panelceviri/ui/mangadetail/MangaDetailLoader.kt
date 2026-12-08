@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.mangadetail
 
+import android.util.Log
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -29,6 +30,8 @@ data class LoadedDetail(
  */
 object MangaDetailLoader {
 
+    private const val DIAG_TAG = "MangaDetailDiag"
+
     suspend fun load(
         source: Source,
         mangaUrl: String,
@@ -47,6 +50,8 @@ object MangaDetailLoader {
             fetchDetails = true,
             fetchChapters = true,
         )
+        logChapterDiagnostics(update.chapters)
+
         val details = update.manga
 
         // Bazi eklentiler alanlari bos birakabilir; `url`/`title` lateinit
@@ -94,6 +99,28 @@ object MangaDetailLoader {
             info = info,
             chapters = chapters,
         )
+    }
+
+    /** Yalnizca sayisal bolum listesi ozeti; URL/baslik/seri verisi loglanmaz. */
+    private fun logChapterDiagnostics(chapters: List<SChapter>) {
+        val rawCount = chapters.size
+        val uniqueUrlCount = chapters.mapNotNull { chapter ->
+            runCatching { chapter.url }.getOrNull()
+        }.toSet().size
+        val validNumbers = chapters.mapNotNull { chapter ->
+            runCatching { chapter.chapter_number }.getOrNull()
+                ?.takeIf { number -> number >= 0f && !number.isNaN() }
+        }
+        val minNumber = validNumbers.minOrNull()?.toString() ?: "-"
+        val maxNumber = validNumbers.maxOrNull()?.toString() ?: "-"
+
+        runCatching {
+            Log.d(
+                DIAG_TAG,
+                "rawCount=$rawCount uniqueUrlCount=$uniqueUrlCount " +
+                    "minNumber=$minNumber maxNumber=$maxNumber",
+            )
+        }
     }
 }
 

@@ -203,6 +203,11 @@ class MangaDetailViewModel @Inject constructor(
 
     fun toggleSort() = _state.update { MangaDetailReducer.toggleSort(it) }
 
+    fun toggleScanlator(key: String) =
+        _state.update { MangaDetailReducer.toggleScanlator(it, key) }
+
+    fun clearScanlatorFilter() = _state.update { MangaDetailReducer.clearScanlatorFilter(it) }
+
     fun toggleSelection(absoluteUrl: String) =
         _state.update { MangaDetailReducer.toggleSelection(it, absoluteUrl) }
 
