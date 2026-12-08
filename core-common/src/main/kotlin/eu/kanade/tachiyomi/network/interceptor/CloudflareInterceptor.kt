@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.network.interceptor
 
 import eu.kanade.tachiyomi.network.AndroidCookieJar
+import eu.kanade.tachiyomi.network.CloudflareChallengeException
 import eu.kanade.tachiyomi.network.CloudflareVerification
 import eu.kanade.tachiyomi.network.CloudflareVerificationReason
 import eu.kanade.tachiyomi.network.CloudflareVerificationRequest
@@ -9,7 +10,6 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -62,7 +62,7 @@ class CloudflareInterceptor(
         val retried = chain.proceed(request)
         if (retried.isCloudflareChallenge()) {
             retried.close()
-            throw IOException(
+            throw CloudflareChallengeException(
                 "Cloudflare doğrulaması alındı ancak site isteği yine reddetti " +
                     "(HTTP ${retried.code}). Site bu WebView'i kabul etmiyor olabilir.",
             )
@@ -77,7 +77,7 @@ class CloudflareInterceptor(
         cookieJar.remove(request.url, COOKIE_NAMES, 0)
 
         val verifier = CloudflareVerifierHolder.verifier
-            ?: throw IOException(
+            ?: throw CloudflareChallengeException(
                 "Cloudflare doğrulama ekranı kullanılamıyor: uygulama arayüzü kayıtlı değil.",
             )
 
@@ -100,7 +100,7 @@ class CloudflareInterceptor(
         if (!verification.success) {
             // Basarisiz dogrulamadan kalan cerez gelecekteki istekleri de bozar.
             cookieJar.remove(request.url, COOKIE_NAMES, 0)
-            throw IOException(failureMessage(verification.reason))
+            throw CloudflareChallengeException(failureMessage(verification.reason))
         }
     }
 

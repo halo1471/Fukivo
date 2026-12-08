@@ -55,6 +55,12 @@ enum class PanelCeviriDestination(
         icon = Icons.Filled.ShoppingCart,
         showInBottomBar = false,
     ),
+    SOURCE_BROWSE(
+        route = "source_browse/{sourceId}",
+        labelRes = R.string.nav_source_browse,
+        icon = Icons.Filled.Search,
+        showInBottomBar = false,
+    ),
     ;
 
     /** Bottom bar'da gösterilen hedefler. */

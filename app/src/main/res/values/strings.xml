@@ -129,4 +129,5 @@
 
     <string name="nav_extensions">Uzantılar</string>
     <string name="nav_extension_store">Uzantı Mağazası</string>
+    <string name="nav_source_browse">Kaynak Tarama</string>
 </resources>

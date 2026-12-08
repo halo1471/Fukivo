@@ -237,6 +237,9 @@ class CloudflareActivity : Activity() {
             CookieManager.getInstance().flush()
         }
         CloudflareLauncher.complete(requestId, result)
+        // Manuel "Tarayıcıda doğrula" akışında sonuç, çağıran ekrana döner.
+        // Interceptor akışında sonucu kimse dinlemez; zararsızdır.
+        setResult(if (result.success) RESULT_OK else RESULT_CANCELED)
         finish()
     }
 
