@@ -1,9 +1,12 @@
 package com.example.panelceviri.data.download
 
+import eu.kanade.tachiyomi.network.CloudflareChallengeException
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,6 +53,15 @@ class ExtensionPageSourceTest {
         ExtensionPageSource(source, chapter).getPageList()
 
         assertEquals(1, source.imageUrlCalls)
+    }
+
+    @Test
+    fun `Cloudflare challenge ve wrapped kontrol duz HTTP 403 503 degil`() {
+        assertTrue(hasCloudflareCause(CloudflareChallengeException("cf")))
+        assertTrue(hasCloudflareCause(IOException("sarmal", CloudflareChallengeException("cf"))))
+        assertFalse(hasCloudflareCause(IOException("HTTP 403")))
+        assertFalse(hasCloudflareCause(IOException("HTTP 503")))
+        assertFalse(hasCloudflareCause(IOException("Cloudflare 403")))
     }
 
     @Test

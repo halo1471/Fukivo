@@ -3,7 +3,10 @@ package com.example.panelceviri.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -34,7 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -45,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
@@ -69,15 +76,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.panelceviri.R
+import com.example.panelceviri.data.download.ChapterDownloadService
+import com.example.panelceviri.data.download.ForegroundTracker
+import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.cloudflare.CloudflareActivity
+import com.example.panelceviri.ui.library.FolderPickerDialog
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** Yakınlaştırma üst sınırı. */
 private const val MAX_SCALE = 5f
 
 /** Tek bir sayfa için çözülecek en büyük yükseklik (piksel). */
 private const val MAX_DECODE_HEIGHT_PX = 4096
+private val PENDING_PAGE_HEIGHT = 400.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,22 +104,102 @@ fun ReaderScreen(
     modifier: Modifier = Modifier,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
+    ReaderScreen(
+        target = ReaderTarget.Local(chapterId),
+        onBack = onBack,
+        onOpenChapter = onOpenChapter,
+        modifier = modifier,
+        viewModel = viewModel,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderScreen(
+    target: ReaderTarget,
+    onBack: () -> Unit,
+    onOpenChapter: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: ReaderViewModel = hiltViewModel(),
+) {
+    if (target == ReaderTarget.SessionExpired) {
+        SessionExpiredScreen(onBack = onBack, modifier = modifier)
+        return
+    }
+
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val readerDark = state.themeMode.isDark(systemDark)
     val readerBackground = if (readerDark) Color.Black else Color.White
 
-    LaunchedEffect(chapterId) {
-        viewModel.load(chapterId)
+    LaunchedEffect(target) {
+        when (target) {
+            ReaderTarget.SessionExpired -> Unit
+            is ReaderTarget.Local -> viewModel.loadLocal(target.chapterId)
+            is ReaderTarget.Stream -> viewModel.loadStream(target.request)
+        }
+    }
+    DisposableEffect(target) {
+        onDispose { viewModel.cancelPrefetch() }
     }
 
     BackHandler(onBack = onBack)
 
+    val readerContext = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var cloudflareRetryPosition by remember(target) { mutableStateOf<Int?>(null) }
+    var cloudflareRetryReload by remember(target) { mutableStateOf(false) }
+    var showFolderPicker by remember(target) { mutableStateOf(false) }
+
+    val cloudflareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val retryPosition = cloudflareRetryPosition
+        val retryReload = cloudflareRetryReload
+        cloudflareRetryPosition = null
+        cloudflareRetryReload = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            if (retryReload) {
+                when (val currentTarget = target) {
+                    is ReaderTarget.Local -> viewModel.loadLocal(currentTarget.chapterId)
+                    is ReaderTarget.Stream -> viewModel.loadStream(currentTarget.request)
+                    ReaderTarget.SessionExpired -> Unit
+                }
+            } else if (retryPosition != null) {
+                viewModel.retryPage(retryPosition)
+            }
+        }
+    }
+
+    fun verifyCloudflare(position: Int, retryReload: Boolean = false) {
+        val url = viewModel.cloudflareUrl()
+        if (url == null) {
+            scope.launch { snackbarHostState.showSnackbar("Bu kaynakta tarayıcı doğrulaması açılamıyor.") }
+            return
+        }
+        cloudflareRetryPosition = position
+        cloudflareRetryReload = retryReload
+        val intent = Intent(readerContext, CloudflareActivity::class.java).apply {
+            putExtra(CloudflareActivity.EXTRA_REQUEST_ID, UUID.randomUUID().toString())
+            putExtra(CloudflareActivity.EXTRA_URL, url)
+            putExtra(CloudflareActivity.EXTRA_METHOD, "GET")
+            putExtra(CloudflareActivity.EXTRA_USER_AGENT, HostEnvironment.webViewUserAgent)
+        }
+        val launched = runCatching { cloudflareLauncher.launch(intent); true }.getOrDefault(false)
+        if (!launched) {
+            cloudflareRetryPosition = null
+            cloudflareRetryReload = false
+            scope.launch { snackbarHostState.showSnackbar("Tarayıcı doğrulaması açılamadı.") }
+        }
+    }
+
     val listState = rememberLazyListState()
     // Kaydedilen konuma kaydırma bitmeden ilerlemeyi yazma; aksi hâlde
     // ilk karedeki 0. index kayıtlı ilerlemenin üzerine yazılabilir.
-    var restoreCompleted by remember(state.chapterId) { mutableStateOf(false) }
+    val readerKey = state.readerKey.ifBlank { "local-${state.chapterId}" }
+    var restoreCompleted by remember(readerKey) { mutableStateOf(false) }
     LaunchedEffect(state.pages, state.restoredPosition) {
         if (state.pages.isNotEmpty()) {
             listState.scrollToItem(state.restorePosition)
@@ -146,6 +242,7 @@ fun ReaderScreen(
         Scaffold(
             modifier = modifier.fillMaxSize(),
             containerColor = readerBackground,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 if (state.toolbarVisible && !state.fullscreen) {
                     TopAppBar(
@@ -172,6 +269,11 @@ fun ReaderScreen(
                             }
                         },
                         actions = {
+                            if (state.sourceKind == ReaderSourceKind.STREAM) {
+                                TextButton(onClick = { showFolderPicker = true }) {
+                                    Text("Bu bölümü indir")
+                                }
+                            }
                             IconButton(
                                 onClick = { viewModel.toggleTheme(currentlyDark = readerDark) },
                             ) {
@@ -220,7 +322,23 @@ fun ReaderScreen(
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
-                        ) { Text(state.error ?: "", color = MaterialTheme.colorScheme.error) }
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(state.error ?: "", color = MaterialTheme.colorScheme.error)
+                                Button(onClick = {
+                                    when (val currentTarget = target) {
+                                        is ReaderTarget.Local -> viewModel.loadLocal(currentTarget.chapterId)
+                                        is ReaderTarget.Stream -> viewModel.loadStream(currentTarget.request)
+                                        ReaderTarget.SessionExpired -> Unit
+                                    }
+                                }) { Text("Tekrar dene") }
+                                if (state.cloudflare) {
+                                    Button(onClick = { verifyCloudflare(state.currentIndex, retryReload = true) }) {
+                                        Text("Tarayıcıda doğrula")
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     else -> {
@@ -237,6 +355,8 @@ fun ReaderScreen(
                                 ZoomablePage(
                                     page = page,
                                     onSingleTap = { viewModel.toggleChrome() },
+                                    onRetry = { viewModel.retryPage(page.position) },
+                                    onVerify = { verifyCloudflare(page.position) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -254,6 +374,53 @@ fun ReaderScreen(
                 }
             }
         }
+
+        if (showFolderPicker) {
+            val folders by viewModel.folders.collectAsStateWithLifecycle()
+            val downloadMangaTitle = viewModel.downloadTitle()
+            val suggestedFolderId = remember(folders, downloadMangaTitle) {
+                folders.firstOrNull { folder ->
+                    folder.parentId == null &&
+                        folder.name.equals(downloadMangaTitle.trim(), ignoreCase = true)
+                }?.id
+            }
+            FolderPickerDialog(
+                allFolders = folders,
+                excludedIds = emptySet(),
+                initialTargetId = suggestedFolderId,
+                title = "İndirme klasörü",
+                targetLabel = "Hedef klasör",
+                confirmLabel = "İndir",
+                newFolderDefaultName = downloadMangaTitle,
+                onCreateFolder = { name, onCreated -> viewModel.createFolder(name, onCreated) },
+                onDismiss = { showFolderPicker = false },
+                onConfirm = { folderId ->
+                    showFolderPicker = false
+                    if (folderId == null) {
+                        scope.launch { snackbarHostState.showSnackbar("Önce bir klasör seçin.") }
+                    } else {
+                        scope.launch {
+                            try {
+                                if (!ForegroundTracker.isInForeground) {
+                                    snackbarHostState.showSnackbar(viewModel.foregroundGateMessage())
+                                    return@launch
+                                }
+                                viewModel.downloadToFolder(
+                                    folderId = folderId,
+                                    userAgent = HostEnvironment.webViewUserAgent,
+                                )
+                                ChapterDownloadService.start(readerContext)
+                                snackbarHostState.showSnackbar("İndirme kuyruğa eklendi.")
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (error: Throwable) {
+                                snackbarHostState.showSnackbar(error.message ?: "İndirme başlatılamadı.")
+                            }
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -261,11 +428,36 @@ fun ReaderScreen(
 private fun ZoomablePage(
     page: ReaderPage,
     onSingleTap: () -> Unit,
+    onRetry: () -> Unit,
+    onVerify: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val currentOnSingleTap by rememberUpdatedState(onSingleTap)
+
+    when (page.pageState) {
+        ReaderPageState.PENDING -> {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
+            return
+        }
+
+        ReaderPageState.FAILED -> {
+            BrokenPagePlaceholder(
+                onRetry = onRetry,
+                onVerify = onVerify,
+                cloudflare = page.cloudflare,
+                message = page.message,
+                modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
+            )
+            return
+        }
+
+        ReaderPageState.READY -> Unit
+    }
 
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
@@ -301,9 +493,7 @@ private fun ZoomablePage(
                 .pointerInput(page.path) {
                     detectTapGestures(
                         onTap = { currentOnSingleTap() },
-                        onDoubleTap = {
-                            scale = if (scale > 1f) 1f else 2f
-                        },
+                        onDoubleTap = { scale = if (scale > 1f) 1f else 2f },
                     )
                 }
                 .pointerInput(page.path) {
@@ -331,23 +521,22 @@ private fun ZoomablePage(
                 contentScale = ContentScale.FillWidth,
                 loading = {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp),
+                        modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
                         contentAlignment = Alignment.Center,
                     ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
                 },
                 error = {
                     BrokenPagePlaceholder(
-                        onRetry = { retryKey += 1 },
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
+                        onRetry = { retryKey += 1; onRetry() },
+                        onVerify = onVerify,
+                        cloudflare = page.cloudflare,
+                        modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
                     )
                 },
             )
         }
     }
 }
-
 /** Context sarmalayıcılarını aşarak Activity'yi bulur. */
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -356,21 +545,60 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
+private fun SessionExpiredScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(STREAM_SESSION_EXPIRED_MESSAGE, style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onBack) { Text("Geri") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BrokenPagePlaceholder(
     onRetry: () -> Unit,
+    onVerify: () -> Unit = {},
+    cloudflare: Boolean = false,
+    message: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onRetry),
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = androidx.compose.ui.res.stringResource(R.string.reader_page_failed),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.reader_page_failed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            message?.takeIf { it.isNotBlank() }?.let { detail ->
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRetry) { Text("Tekrar dene") }
+                if (cloudflare) {
+                    Button(onClick = onVerify) { Text("Tarayıcıda doğrula") }
+                }
+            }
+        }
     }
 }
 

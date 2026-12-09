@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.settings
 
+import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,19 +10,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.data.files.StreamPageCache
 
 @Composable
 fun SettingsScreen(
@@ -31,6 +41,11 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
+    val streamCacheBytes by viewModel.streamCacheBytes.collectAsStateWithLifecycle()
+    var confirmClearStreamCache by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
 
     Column(
         modifier = modifier
@@ -59,6 +74,22 @@ fun SettingsScreen(
         )
         HorizontalDivider()
 
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Stream önbelleği", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = Formatter.formatFileSize(context, streamCacheBytes) +
+                    " · ${StreamPageCache.MAX_STREAM_CACHE_BYTES / 1024 / 1024} MB LRU",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { confirmClearStreamCache = true }) { Text("Önbelleği temizle") }
+        }
+
+        HorizontalDivider()
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -81,6 +112,23 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setNetworkLogEnabled,
             )
         }
+    }
+
+    if (confirmClearStreamCache) {
+        AlertDialog(
+            onDismissRequest = { confirmClearStreamCache = false },
+            title = { Text("Önbelleği temizle") },
+            text = { Text("Yalnızca stream önbelleği silinir; indirilen kütüphane bölümleri etkilenmez.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearStreamCache = false
+                        viewModel.clearStreamCache()
+                    },
+                ) { Text("Önbelleği temizle") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearStreamCache = false }) { Text("İptal") } },
+        )
     }
 }
 

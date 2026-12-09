@@ -13,7 +13,10 @@ import okhttp3.Request
 
 sealed interface FetchResult {
     data class Success(val bytes: ByteArray, val format: ImageFormat) : FetchResult
-    data class Failure(val reason: String) : FetchResult
+    data class Failure(
+        val reason: String,
+        val cloudflare: Boolean = false,
+    ) : FetchResult
 }
 
 /**

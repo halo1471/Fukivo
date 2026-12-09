@@ -43,6 +43,12 @@ enum class PanelCeviriDestination(
         icon = Icons.AutoMirrored.Filled.List,
         showInBottomBar = false,
     ),
+    STREAM_READER(
+        route = "streamReader/{token}",
+        labelRes = R.string.nav_reader,
+        icon = Icons.AutoMirrored.Filled.List,
+        showInBottomBar = false,
+    ),
     EXTENSIONS(
         route = "extensions",
         labelRes = R.string.nav_extensions,

@@ -3,19 +3,28 @@ package com.example.panelceviri.ui.reader
 import com.example.panelceviri.domain.reader.ReaderThemeMode
 
 /** Tek bir sayfa. [index] Page tablosundaki 1 tabanlı sıra. */
+enum class ReaderPageState { READY, PENDING, FAILED }
+
 data class ReaderPage(
     val id: Long,
     val index: Int,
     val path: String,
     val width: Int,
     val height: Int,
+    val pageState: ReaderPageState = ReaderPageState.READY,
+    val cloudflare: Boolean = false,
+    val message: String? = null,
 ) {
     /** 0 tabanlı LazyColumn konumu. */
     val position: Int get() = index - 1
 }
 
+enum class ReaderSourceKind { LOCAL, STREAM }
+
 data class ReaderUiState(
     val chapterId: Long = 0L,
+    val readerKey: String = "",
+    val sourceKind: ReaderSourceKind = ReaderSourceKind.LOCAL,
     val chapterTitle: String = "",
     val pages: List<ReaderPage> = emptyList(),
     val currentIndex: Int = 0,
@@ -29,6 +38,7 @@ data class ReaderUiState(
     val nextChapterId: Long? = null,
     val previousChapterId: Long? = null,
     val error: String? = null,
+    val cloudflare: Boolean = false,
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String

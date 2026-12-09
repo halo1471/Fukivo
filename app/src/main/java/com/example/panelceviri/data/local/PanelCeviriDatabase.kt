@@ -8,6 +8,7 @@ import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.data.local.entity.ReadingProgressEntity
+import com.example.panelceviri.data.local.entity.StreamProgressEntity
 
 @Database(
     entities = [
@@ -15,8 +16,9 @@ import com.example.panelceviri.data.local.entity.ReadingProgressEntity
         ChapterEntity::class,
         PageEntity::class,
         ReadingProgressEntity::class,
+        StreamProgressEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -28,6 +30,8 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun pageDao(): PageDao
 
     abstract fun readingProgressDao(): ReadingProgressDao
+
+    abstract fun streamProgressDao(): StreamProgressDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -78,6 +82,26 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE `chapters` ADD COLUMN `sourceId` TEXT")
                 database.execSQL("ALTER TABLE `chapters` ADD COLUMN `mangaUrl` TEXT")
                 database.execSQL("ALTER TABLE `chapters` ADD COLUMN `chapterUrl` TEXT")
+            }
+        }
+
+        /** Stream okuma ilerlemesi; mevcut v4 verileri korunur. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stream_progress` (
+                        `sourceId` TEXT NOT NULL,
+                        `chapterUrl` TEXT NOT NULL,
+                        `mangaUrl` TEXT NOT NULL,
+                        `lastPageIndex` INTEGER NOT NULL,
+                        `pageCount` INTEGER NOT NULL,
+                        `completed` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`sourceId`, `chapterUrl`)
+                    )
+                    """.trimIndent(),
+                )
             }
         }
     }

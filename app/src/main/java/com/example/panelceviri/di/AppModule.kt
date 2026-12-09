@@ -8,18 +8,22 @@ import com.example.panelceviri.data.download.ImageFetcher
 import com.example.panelceviri.data.files.ChapterSaver
 import com.example.panelceviri.data.files.ChapterStaging
 import com.example.panelceviri.data.files.LibraryFileStore
+import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.FolderDao
 import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.ReadingProgressDao
+import com.example.panelceviri.data.local.StreamProgressDao
 import com.example.panelceviri.data.reader.RoomReadingProgressStore
+import com.example.panelceviri.data.reader.RoomStreamProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
 import com.example.panelceviri.data.repository.ReaderRepositoryImpl
 import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
 import com.example.panelceviri.data.settings.readerSettingsDataStore
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReadingProgressStore
+import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
 import dagger.Module
@@ -47,6 +51,7 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_1_2,
             PanelCeviriDatabase.MIGRATION_2_3,
             PanelCeviriDatabase.MIGRATION_3_4,
+            PanelCeviriDatabase.MIGRATION_4_5,
         ).build()
 
     @Provides
@@ -66,6 +71,20 @@ object AppModule {
     @Singleton
     fun provideReadingProgressStore(dao: ReadingProgressDao): ReadingProgressStore =
         RoomReadingProgressStore(dao)
+
+    @Provides
+    fun provideStreamProgressDao(database: PanelCeviriDatabase): StreamProgressDao =
+        database.streamProgressDao()
+
+    @Provides
+    @Singleton
+    fun provideStreamProgressStore(dao: StreamProgressDao): StreamProgressStore =
+        RoomStreamProgressStore(dao)
+
+    @Provides
+    @Singleton
+    fun provideStreamPageCache(@ApplicationContext context: Context): StreamPageCache =
+        StreamPageCache(File(context.cacheDir, StreamPageCache.ROOT_DIRECTORY_NAME))
 
     @Provides
     @Singleton

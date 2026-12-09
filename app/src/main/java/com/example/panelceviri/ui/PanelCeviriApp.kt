@@ -25,6 +25,8 @@ import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderScreen
+import com.example.panelceviri.ui.reader.ReaderTarget
+import com.example.panelceviri.ui.reader.StreamChapterHandoff
 import com.example.panelceviri.ui.settings.SettingsScreen
 import com.example.panelceviri.ui.sourcebrowse.SourceBrowseScreen
 import com.example.panelceviri.ui.sources.SourcesScreen
@@ -134,6 +136,12 @@ fun PanelCeviriApp() {
                 MangaDetailScreen(
                     onBack = { navController.popBackStack() },
                     onOpenReader = { chapterId -> navController.navigate("reader/$chapterId") },
+                    onOpenStream = { request ->
+                        val token = StreamChapterHandoff.put(request)
+                        navController.navigate(
+                            PanelCeviriDestination.STREAM_READER.route.replace("{token}", token),
+                        )
+                    },
                 )
             }
             composable(PanelCeviriDestination.CAPTURE.route) {
@@ -181,6 +189,24 @@ fun PanelCeviriApp() {
                 val chapterId = backStackEntry.arguments?.getLong("chapterId") ?: 0L
                 ReaderScreen(
                     chapterId = chapterId,
+                    onBack = { navController.popBackStack() },
+                    onOpenChapter = { id -> navController.navigate("reader/$id") },
+                )
+            }
+            composable(
+                route = PanelCeviriDestination.STREAM_READER.route,
+                arguments = listOf(
+                    navArgument("token") { type = NavType.StringType },
+                ),
+            ) { backStackEntry ->
+                val token = backStackEntry.arguments?.getString("token").orEmpty()
+                val request = StreamChapterHandoff.get(token)
+                ReaderScreen(
+                    target = if (request == null) {
+                        ReaderTarget.SessionExpired
+                    } else {
+                        ReaderTarget.Stream(request)
+                    },
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { id -> navController.navigate("reader/$id") },
                 )

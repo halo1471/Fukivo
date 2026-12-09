@@ -1,8 +1,10 @@
 package com.example.panelceviri.data.download
 
 import com.example.panelceviri.data.files.ImageTypeDetector
+import eu.kanade.tachiyomi.network.CloudflareChallengeException
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlin.coroutines.cancellation.CancellationException
 import okhttp3.OkHttpClient
 
 /**
@@ -44,8 +46,25 @@ class ExtensionPageSource(
                     ?: return FetchResult.Failure("Görsel olmayan içerik")
                 FetchResult.Success(bytes, format)
             }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (error: Throwable) {
-            FetchResult.Failure(error.message ?: "Bilinmeyen hata")
+            FetchResult.Failure(
+                reason = error.message ?: "Bilinmeyen hata",
+                cloudflare = hasCloudflareCause(error),
+            )
         }
     }
+}
+
+/** Yalnizca gercek Cloudflare challenge; duz HTTP 403/503 cloudflare sayilmaz. */
+fun hasCloudflareCause(error: Throwable): Boolean {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 10) {
+        if (current is CloudflareChallengeException) return true
+        current = current.cause
+        depth += 1
+    }
+    return false
 }

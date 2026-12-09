@@ -10,10 +10,12 @@ import com.example.panelceviri.data.download.ChapterDownloadService
 import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.domain.download.DownloadState
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.extension.ExtensionManager
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.HostExtension
+import com.example.panelceviri.ui.reader.StreamChapterRequest
 import com.example.panelceviri.ui.sourcebrowse.SourceImageLoaderProvider
 import com.example.panelceviri.ui.sourcebrowse.toSourceBrowseError
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -51,6 +53,7 @@ class MangaDetailViewModel @Inject constructor(
     private val manager: ExtensionManager,
     private val repository: LibraryRepository,
     private val downloadManager: ChapterDownloadManager,
+    private val streamProgressStore: StreamProgressStore,
     private val imageLoaderProvider: SourceImageLoaderProvider,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
@@ -88,10 +91,13 @@ class MangaDetailViewModel @Inject constructor(
     /** `ChapterEntity.sourceId` ile ayni format: uzanti paket adi. */
     private var sourceKey: String = ""
     private var loadedManga: SManga? = null
+    private var loadedMangaUrl: String = ""
     private var loadedChapters: List<LoadedChapter> = emptyList()
+    private var sourceRuntimeId: Long = 0L
 
     private var loadJob: Job? = null
     private var downloadedJob: Job? = null
+    private var streamProgressJob: Job? = null
 
     private val trackedRequestIds = mutableSetOf<String>()
     private val requestChapterUrls = mutableMapOf<String, String>()
@@ -101,6 +107,18 @@ class MangaDetailViewModel @Inject constructor(
         load()
         viewModelScope.launch {
             downloadManager.state.collect { download -> onDownloadState(download) }
+        }
+        viewModelScope.launch {
+            manager.extensions.collect { extensions ->
+                _state.update { current ->
+                    current.copy(installedPackageNames = extensions.mapTo(linkedSetOf()) { it.pkgName })
+                }
+            }
+        }
+        viewModelScope.launch {
+            manager.loading.collect { loading ->
+                _state.update { it.copy(sourceScanReady = !loading) }
+            }
         }
     }
 
@@ -125,6 +143,7 @@ class MangaDetailViewModel @Inject constructor(
                 source = found
                 httpSource = found as? HttpSource
                 sourceKey = pkgName
+                sourceRuntimeId = sourceId
                 prepareImageAssets(found)
 
                 val loaded = withContext(Dispatchers.IO) {
@@ -137,6 +156,7 @@ class MangaDetailViewModel @Inject constructor(
                 }
 
                 loadedManga = loaded.manga
+                loadedMangaUrl = loaded.mangaUrl
                 loadedChapters = loaded.chapters
                 _state.update { current ->
                     MangaDetailReducer.chaptersLoaded(
@@ -195,6 +215,16 @@ class MangaDetailViewModel @Inject constructor(
                 }
             }
         }
+
+        streamProgressJob?.cancel()
+        streamProgressJob = viewModelScope.launch {
+            streamProgressStore.observeAll().collectLatest { progress ->
+                val byChapter = progress.associateBy { item ->
+                    DownloadedKey(sourceId = item.sourceId, chapterUrl = item.chapterUrl)
+                }
+                _state.update { it.copy(streamProgress = byChapter) }
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -214,6 +244,39 @@ class MangaDetailViewModel @Inject constructor(
     fun selectAll() = _state.update { MangaDetailReducer.selectAll(it) }
 
     fun clearSelection() = _state.update { MangaDetailReducer.clearSelection(it) }
+
+    /** Indirilmemis bolum icin original SChapter + memo korunarak stream ac. */
+    fun openStream(absoluteUrl: String): StreamChapterRequest? {
+        if (manager.loading.value || sourceKey.isBlank()) return null
+        val sourceStillInstalled = manager.extensions.value.any { extension ->
+            extension.pkgName == sourceKey && extension.sources.any { it.id == sourceRuntimeId }
+        }
+        if (!sourceStillInstalled) return null
+
+        val http = httpSource ?: return null
+        val manga = loadedManga ?: return null
+        val loadedChapter = loadedChapters.firstOrNull { it.ui.absoluteUrl == absoluteUrl } ?: return null
+        val originalChapter = loadedChapter.chapter
+        val chapterName = runCatching { originalChapter.name }.getOrDefault("").ifBlank { loadedChapter.ui.name }
+        val mangaTitle = runCatching { manga.title }.getOrDefault("").ifBlank { initialTitle }.ifBlank { "Bölüm" }
+        val mangaUrl = loadedMangaUrl.ifBlank { runCatching { http.getMangaUrl(manga) }.getOrDefault("") }
+        val chapterUrl = loadedChapter.ui.absoluteUrl.ifBlank {
+            runCatching { http.getChapterUrl(originalChapter) }.getOrDefault("")
+        }
+        if (sourceKey.isBlank() || chapterUrl.isBlank()) return null
+
+        return StreamChapterRequest(
+            sourceId = sourceKey,
+            sourceRuntimeId = sourceRuntimeId,
+            source = http,
+            manga = manga,
+            originalChapter = originalChapter,
+            chapterUrl = chapterUrl,
+            mangaUrl = mangaUrl,
+            mangaTitle = mangaTitle,
+            chapterName = chapterName.ifBlank { loadedChapter.ui.name }.ifBlank { "Bölüm" },
+        )
+    }
 
     // ---------------------------------------------------------------------
     // Indirme

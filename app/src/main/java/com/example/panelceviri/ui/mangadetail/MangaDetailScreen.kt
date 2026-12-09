@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +75,7 @@ import com.example.panelceviri.domain.download.DownloadState
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.cloudflare.CloudflareActivity
 import com.example.panelceviri.ui.library.FolderPickerDialog
+import com.example.panelceviri.ui.reader.StreamChapterRequest
 import com.example.panelceviri.ui.sourcebrowse.SourceBrowseError
 import kotlinx.coroutines.launch
 import okhttp3.Headers
@@ -82,11 +85,12 @@ import okhttp3.Headers
  * reaktif "Indirildi" rozetleri ve secili bolumleri mevcut indirme hattina
  * ekleme.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MangaDetailScreen(
     onBack: () -> Unit,
     onOpenReader: (Long) -> Unit,
+    onOpenStream: (StreamChapterRequest) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: MangaDetailViewModel = hiltViewModel(),
 ) {
@@ -202,6 +206,9 @@ fun MangaDetailScreen(
                 onSelectAll = viewModel::selectAll,
                 onClearSelection = viewModel::clearSelection,
                 onToggleSelection = viewModel::toggleSelection,
+                onOpenStream = { absoluteUrl ->
+                    viewModel.openStream(absoluteUrl)?.let(onOpenStream)
+                },
                 onOpenReader = onOpenReader,
                 onCancelDownload = viewModel::cancelDownload,
                 onRetryFailed = viewModel::retryFailed,
@@ -312,6 +319,7 @@ private fun DetailContent(
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
+    onOpenStream: (String) -> Unit,
     onOpenReader: (Long) -> Unit,
     onCancelDownload: () -> Unit,
     onRetryFailed: () -> Unit,
@@ -391,15 +399,24 @@ private fun DetailContent(
                     items = visible,
                     key = { index, chapter -> "$index-${chapter.absoluteUrl}" },
                 ) { _, chapter ->
+                    val downloadedId = chapter.downloadedChapterId
+                    val sourceInstalled = state.sourceId.isNotBlank() && state.sourceId in state.installedPackageNames
+                    val canOpenStream = downloadedId == null &&
+                        state.sourceScanReady &&
+                        sourceInstalled &&
+                        state.canDownload
                     ChapterRow(
                         chapter = chapter,
                         selected = chapter.absoluteUrl in state.selectedUrls,
+                        progress = state.streamProgress[
+                            DownloadedKey(sourceId = state.sourceId, chapterUrl = chapter.absoluteUrl),
+                        ],
                         onClick = {
-                            val downloadedId = chapter.downloadedChapterId
                             if (downloadedId != null) {
+                                // Indirilen bölüm kaynak kurulu olmasa da local Reader acilir.
                                 onOpenReader(downloadedId)
-                            } else {
-                                onToggleSelection(chapter.absoluteUrl)
+                            } else if (canOpenStream) {
+                                onOpenStream(chapter.absoluteUrl)
                             }
                         },
                         onToggle = { onToggleSelection(chapter.absoluteUrl) },
@@ -614,20 +631,29 @@ private fun ChapterToolbar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChapterRow(
     chapter: ChapterUi,
     selected: Boolean,
+    progress: com.example.panelceviri.domain.reader.StreamProgress?,
     onClick: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val downloaded = chapter.downloadedChapterId != null
     val dateText = chapterDateText(chapter.dateUpload)
+    val progressText = buildList {
+        if (progress != null && progress.pageCount > 0) {
+            val current = (progress.lastPageIndex + 1).coerceIn(1, progress.pageCount)
+            add("$current / ${progress.pageCount}")
+        }
+        if (progress?.completed == true) add("Okundu")
+    }.joinToString(" · ")
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onToggle)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -642,6 +668,7 @@ private fun ChapterRow(
             val details = buildList {
                 dateText?.let { add(it) }
                 chapter.scanlator?.let { add(it) }
+                if (progressText.isNotBlank()) add(progressText)
             }
             if (details.isNotEmpty()) {
                 Text(

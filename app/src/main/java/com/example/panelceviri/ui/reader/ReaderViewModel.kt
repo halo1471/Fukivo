@@ -2,49 +2,117 @@ package com.example.panelceviri.ui.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.panelceviri.data.download.CachedStreamPageSource
+import com.example.panelceviri.data.download.ChapterDownloadManager
+import com.example.panelceviri.data.download.DownloadPage
+import com.example.panelceviri.data.download.ExtensionPageSource
+import com.example.panelceviri.data.download.FetchResult
+import com.example.panelceviri.data.download.hasCloudflareCause
+import com.example.panelceviri.data.download.syntheticCachedPageList
+import com.example.panelceviri.data.files.ChapterCacheKey
+import com.example.panelceviri.data.files.ImageDimensions
+import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.domain.download.ChapterDownloadRequest
+import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.reader.ChapterNavigator
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReaderThemeMode
 import com.example.panelceviri.domain.reader.ReadingProgressStore
+import com.example.panelceviri.domain.reader.StreamProgress
+import com.example.panelceviri.domain.reader.StreamProgressStore
+import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
+import com.example.panelceviri.ui.mangadetail.DownloadedChapterIndex
+import com.example.panelceviri.ui.mangadetail.DownloadedKey
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
+import java.util.UUID
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
     private val readingProgressStore: ReadingProgressStore,
+    private val streamProgressStore: StreamProgressStore,
     private val readerSettingsStore: ReaderSettingsStore,
+    private val streamPageCache: StreamPageCache,
+    private val downloadManager: ChapterDownloadManager,
+    private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 
-    /** Kullanıcı temayı değiştirdiyse ilk okuma sonucu onun üzerine yazmasın. */
+    val folders: StateFlow<List<Folder>> = libraryRepository.observeAllFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Kullanici temasi yukleme sirasinda kaydedilmis progress'i ezemez. */
     private var themeLoaded = false
+
+    private var loadJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var retryJob: Job? = null
+    private var progressSaveJob: Job? = null
+    private var generation: Long = 0L
+    private var renderGeneration: Long = 0L
+
+    private val inFlight = mutableSetOf<Int>()
+    private val prefetchSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    private var streamPageList = listOf<DownloadPage>()
+    private var streamRequest: StreamChapterRequest? = null
+    private var cacheKey: ChapterCacheKey? = null
 
     init {
         viewModelScope.launch {
             val savedMode = readerSettingsStore.themeMode()
-            if (!themeLoaded) {
-                _state.update { it.copy(themeMode = savedMode) }
-            }
+            if (!themeLoaded) _state.update { it.copy(themeMode = savedMode) }
         }
     }
 
-    fun load(chapterId: Long) {
-        viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null, chapterId = chapterId) }
+    /** Mevcut local Reader API korunur. */
+    fun load(chapterId: Long) = loadLocal(chapterId)
+
+    fun loadLocal(chapterId: Long) {
+        cancelPrefetch()
+        cancelRetry()
+        val token = ++generation
+        val loadRenderGeneration = ++renderGeneration
+        loadJob?.cancel()
+        resetStream()
+        _state.update {
+            it.copy(
+                isLoading = true,
+                error = null,
+                chapterId = chapterId,
+                readerKey = "local-$chapterId",
+                sourceKind = ReaderSourceKind.LOCAL,
+                pages = emptyList(),
+                currentIndex = 0,
+                restoredPosition = 0,
+            )
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
             val chapter = readerRepository.getChapter(chapterId)
             if (chapter == null) {
-                _state.update {
-                    it.copy(isLoading = false, error = "Bölüm bulunamadı")
-                }
+                if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+                _state.update { it.copy(isLoading = false, error = "Bölüm bulunamadı") }
                 return@launch
             }
 
@@ -52,9 +120,9 @@ class ReaderViewModel @Inject constructor(
             val siblings = readerRepository.getSiblingChapters(chapterId)
             val saved = readingProgressStore.lastIndex(chapterId)
             val restored = saved?.coerceIn(0, (pages.size - 1).coerceAtLeast(0)) ?: 0
-
             val next = ChapterNavigator.findNext(siblings, chapterId)
             val previous = ChapterNavigator.findPrevious(siblings, chapterId)
+            if (token != generation || loadRenderGeneration != renderGeneration) return@launch
 
             _state.update {
                 it.copy(
@@ -82,13 +150,404 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun loadStream(request: StreamChapterRequest) {
+        cancelPrefetch()
+        cancelRetry()
+        val token = ++generation
+        val loadRenderGeneration = ++renderGeneration
+        loadJob?.cancel()
+
+        val key = ChapterCacheKey(sourceId = request.sourceId, chapterUrl = request.chapterUrl)
+        resetStream(request, key)
+        _state.update {
+            it.copy(
+                isLoading = true,
+                error = null,
+                chapterId = 0L,
+                readerKey = "stream-${request.sourceId}-${request.chapterUrl}",
+                sourceKind = ReaderSourceKind.STREAM,
+                chapterTitle = request.chapterName.ifBlank { request.mangaTitle }.ifBlank { "Bölüm" },
+                pages = emptyList(),
+                currentIndex = 0,
+                restoredPosition = 0,
+                hasNext = false,
+                hasPrevious = false,
+                nextChapterId = null,
+                previousChapterId = null,
+            )
+        }
+
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            val progress = runCatching { streamProgressStore.get(request.sourceId, request.chapterUrl) }.getOrNull()
+            val keySource = key
+            val savedPosition = progress?.lastPageIndex?.coerceAtLeast(0) ?: 0
+            val fullCachePageCount = progress?.pageCount?.takeIf { it > 0 }
+            if (fullCachePageCount != null && streamPageCache.hasCompleteCache(keySource, fullCachePageCount)) {
+                val cachedPages = readCachedPages(keySource, fullCachePageCount)
+                if (cachedPages != null) {
+                    val restored = savedPosition.coerceIn(0, (cachedPages.size - 1).coerceAtLeast(0))
+                    if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+                    _state.update {
+                        it.copy(
+                            pages = cachedPages,
+                            currentIndex = restored,
+                            restoredPosition = restored,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val extensionDelegate = ExtensionPageSource(request.source, request.originalChapter)
+            val rawPages = try {
+                extensionDelegate.getPageList()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        error = error.message ?: "Sayfa listesi alınamadı",
+                        cloudflare = hasCloudflareCause(error),
+                    )
+                }
+                return@launch
+            }
+
+            if (rawPages.isEmpty()) {
+                if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+                _state.update { it.copy(isLoading = false, error = "Bölümde indirilecek sayfa bulunamadı") }
+                return@launch
+            }
+
+            streamPageList = rawPages
+            val pageCount = rawPages.size
+            val restored = savedPosition.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+            _state.update {
+                it.copy(
+                    pages = List(pageCount) { index -> pendingPage(index) },
+                    currentIndex = restored,
+                    restoredPosition = restored,
+                    isLoading = false,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    /** LazyColumn rendering konumu; aktif once 3. Pending sayfalar sabit yukseklikte. */
     fun onPageVisible(position: Int) {
         val pageCount = _state.value.pageCount
         if (pageCount <= 0) return
         val clamped = position.coerceIn(0, pageCount - 1)
-        if (clamped == _state.value.currentIndex) return
-        _state.update { it.copy(currentIndex = clamped) }
-        persist(clamped)
+        val changed = _state.value.currentIndex != clamped
+        if (changed) _state.update { it.copy(currentIndex = clamped) }
+
+        when (_state.value.sourceKind) {
+            ReaderSourceKind.LOCAL -> if (changed) persistLocal(clamped)
+            ReaderSourceKind.STREAM -> {
+                persistStream(clamped)
+                scheduleStreamPageLoads(clamped)
+            }
+        }
+    }
+
+    /** Hatali sayfa tekrar; tap retry + Cloudflare sonrasi retry. */
+    fun retryPage(renderPosition: Int) {
+        if (_state.value.sourceKind != ReaderSourceKind.STREAM) return
+        val pageCount = _state.value.pageCount
+        if (renderPosition !in 0 until pageCount) return
+
+        cancelRetry()
+        prefetchJob?.cancel()
+        prefetchJob = null
+        setRenderPage(renderPosition) { page ->
+            page.copy(pageState = ReaderPageState.PENDING, cloudflare = false, message = null, path = "")
+        }
+        val token = generation
+        retryJob = viewModelScope.launch(Dispatchers.IO) {
+            ensureStreamPage(renderPosition, token, forceRetry = true)
+        }
+    }
+
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        inFlight.clear()
+    }
+
+    private fun cancelRetry() {
+        retryJob?.cancel()
+        retryJob = null
+    }
+
+    fun cloudflareUrl(): String? =
+        streamRequest?.source?.baseUrl?.takeIf { it.isNotBlank() }
+
+    fun isStreamSourceAvailable(): Boolean = streamRequest?.source != null
+
+    fun downloadTitle(): String =
+        streamRequest?.mangaTitle?.takeIf { it.isNotBlank() }
+            ?: _state.value.chapterTitle.ifBlank { "Bölüm" }
+
+    fun createFolder(name: String, onCreated: (Long?) -> Unit) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            onCreated(null)
+            return
+        }
+        viewModelScope.launch {
+            val folder = runCatching { libraryRepository.createFolder(null, trimmed) }.getOrNull()
+            onCreated(folder?.id)
+        }
+    }
+
+    suspend fun downloadToFolder(folderId: Long, userAgent: String): Boolean {
+        val request = streamRequest ?: error("Bu bölümü indir yalnızca stream bölümlerde kullanilir")
+        if (_state.value.sourceKind != ReaderSourceKind.STREAM) error("Yerel bölüm zaten indirilmiş")
+        if (downloadManager.state.value.isActive) error("Başka bir indirme sürüyor.")
+
+        val pageCount = _state.value.pageCount
+        if (pageCount <= 0) error("Bölümde indirilecek sayfa bulunamadı")
+        val key = cacheKey ?: error("Stream cache key olusmadi")
+        val extensionDelegate = ExtensionPageSource(request.source, request.originalChapter)
+        val fullCached = streamPageCache.hasCompleteCache(key, pageCount)
+        val pageList = when {
+            fullCached -> syntheticCachedPageList(pageCount)
+            streamPageList.isNotEmpty() -> streamPageList
+            else -> extensionDelegate.getPageList()
+        }
+        if (pageList.isEmpty()) error("Bölümde indirilecek sayfa bulunamadı")
+
+        // Daha once indirilmis ayni kaynak + chapter kaydi varsa sessizce kopyalama.
+        val alreadyDownloaded = repositoryHasDownloadedChapter(request)
+        if (alreadyDownloaded) error("Bu bölüm zaten indirilmiş.")
+
+        val cachedPageSource = CachedStreamPageSource(
+            delegate = extensionDelegate,
+            cache = streamPageCache,
+            cacheKey = key,
+            cachedPageList = pageList,
+        )
+        val chapterName = request.chapterName.ifBlank { "Bölüm" }
+        val downloadRequest = ChapterDownloadRequest(
+            id = UUID.randomUUID().toString(),
+            chapterName = chapterName,
+            folderId = folderId,
+            pageUrl = request.chapterUrl,
+            pageTitle = request.mangaTitle.ifBlank { chapterName },
+            userAgent = userAgent,
+            images = emptyList(),
+            sourceId = request.sourceId,
+            mangaUrl = request.mangaUrl,
+            chapterUrl = request.chapterUrl,
+        )
+
+        downloadManager.reset()
+        downloadManager.enqueue(downloadRequest, cachedPageSource)
+        return true
+    }
+
+    /** Foreground service kapisi ekran tarafindan kontrol edilir; burada sessiz drop yok. */
+    fun foregroundGateMessage(): String = "Foreground service kapısı nedeniyle indirme başlatılamadı."
+
+    private suspend fun repositoryHasDownloadedChapter(request: StreamChapterRequest): Boolean {
+        val mangaUrl = request.mangaUrl
+        val downloaded = libraryRepository.observeDownloadedChapters(mangaUrl).first()
+        val matcher = DownloadedChapterIndex(downloaded)
+        return matcher.contains(request.sourceId, request.chapterUrl) ||
+            downloaded.any { chapter ->
+                chapter.sourceId == request.sourceId && chapter.chapterUrl == request.chapterUrl
+            }
+    }
+
+    private fun scheduleStreamPageLoads(renderPosition: Int) {
+        if (_state.value.sourceKind != ReaderSourceKind.STREAM) return
+        cancelPrefetch()
+        val token = generation
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            // Constraint: aktif sayfa once, ardindan ileriye 3 sayfa; max3 concurrent.
+            val orderedTargets = streamPrefetchRenderPositions(
+                renderPosition = renderPosition,
+                pageCount = _state.value.pageCount,
+                prefetchAhead = PREFETCH_AHEAD,
+            )
+            if (orderedTargets.isEmpty()) return@launch
+            ensureStreamPage(orderedTargets.first(), token)
+            coroutineScope {
+                orderedTargets.drop(1).map { targetRenderPosition ->
+                    async {
+                        prefetchSemaphore.withPermit {
+                            ensureStreamPage(targetRenderPosition, token)
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun ensureStreamPage(
+        renderPosition: Int,
+        token: Long,
+        forceRetry: Boolean = false,
+    ): Boolean {
+        if (token != generation || _state.value.sourceKind != ReaderSourceKind.STREAM) return false
+        val currentPages = _state.value.pages
+        if (renderPosition !in currentPages.indices) return false
+
+        val currentPage = currentPages[renderPosition]
+        if (currentPage.pageState == ReaderPageState.READY && File(currentPage.path).isFile) return true
+        if (currentPage.pageState == ReaderPageState.FAILED && !forceRetry) return false
+
+        val key = cacheKey ?: return false
+        val sourceIndex = sourceIndexForRender(renderPosition)
+        val cached = streamPageCache.findCachedPage(key, sourceIndex)
+        if (cached != null) {
+            markCached(renderPosition, cached)
+            return true
+        }
+
+        if (!inFlight.add(renderPosition)) return false
+        setRenderPage(renderPosition) { it.copy(pageState = ReaderPageState.PENDING, cloudflare = false, message = null) }
+
+        return try {
+            val request = streamRequest ?: return false
+            val extensionDelegate = ExtensionPageSource(request.source, request.originalChapter)
+            val cachedPageSource = CachedStreamPageSource(extensionDelegate, streamPageCache, key)
+            val sourcePage = streamPageList.getOrNull(renderPosition)
+                ?: return markFailed(renderPosition, "Sayfa kaynağı bulunamadı", false)
+            val result = cachedPageSource.fetch(sourcePage)
+            if (token != generation) return false
+
+            when (result) {
+                is FetchResult.Success -> {
+                    val renderFile = streamPageCache.findCachedPage(key, sourceIndex)
+                    if (renderFile == null) return markFailed(renderPosition, "Önbellek sayfası bulunamadı", false)
+                    markCached(renderPosition, renderFile)
+                    true
+                }
+
+                is FetchResult.Failure -> markFailed(renderPosition, result.reason, result.cloudflare)
+            }
+        } catch (cancellation: CancellationException) {
+            if (token == generation && _state.value.sourceKind == ReaderSourceKind.STREAM) {
+                setRenderPage(renderPosition) { page ->
+                    page.copy(pageState = ReaderPageState.PENDING, cloudflare = false, message = null)
+                }
+            }
+            throw cancellation
+        } catch (error: Throwable) {
+            if (token != generation) return false
+            markFailed(renderPosition, error.message ?: "Bilinmeyen hata", hasCloudflareCause(error))
+        } finally {
+            inFlight.remove(renderPosition)
+        }
+    }
+
+    private suspend fun readCachedPages(key: ChapterCacheKey, pageCount: Int): List<ReaderPage>? {
+        val pages = mutableListOf<ReaderPage>()
+        repeat(pageCount) { renderIndex ->
+            val file = streamPageCache.findCachedPage(key, renderIndex) ?: return null
+            val widthHeight = runCatching { ImageDimensions.read(file) }.getOrDefault(0 to 0)
+            pages += ReaderPage(
+                id = -(renderIndex + 1L),
+                index = renderIndex + 1,
+                path = file.absolutePath,
+                width = widthHeight.first,
+                height = widthHeight.second,
+                pageState = ReaderPageState.READY,
+            )
+        }
+        return pages
+    }
+
+    private fun markCached(renderPosition: Int, file: File) {
+        val (width, height) = runCatching { ImageDimensions.read(file) }.getOrDefault(0 to 0)
+        setRenderPage(renderPosition) { page ->
+            page.copy(
+                pageState = ReaderPageState.READY,
+                path = file.absolutePath,
+                width = width,
+                height = height,
+                cloudflare = false,
+                message = null,
+            )
+        }
+    }
+
+    private fun markFailed(renderPosition: Int, message: String, cloudflare: Boolean): Boolean {
+        setRenderPage(renderPosition) { page ->
+            page.copy(
+                pageState = ReaderPageState.FAILED,
+                path = "",
+                cloudflare = cloudflare,
+                message = message.ifBlank { "Yüklenemedi" },
+            )
+        }
+        return false
+    }
+
+    private fun setRenderPage(renderPosition: Int, transform: (ReaderPage) -> ReaderPage) {
+        _state.update { current ->
+            if (renderPosition !in current.pages.indices) return@update current
+            val pages = current.pages.toMutableList()
+            pages[renderPosition] = transform(pages[renderPosition])
+            current.copy(pages = pages.toList())
+        }
+    }
+
+    private fun pendingPage(renderIndex: Int) = ReaderPage(
+        id = -(renderIndex + 1L),
+        index = renderIndex + 1,
+        path = "",
+        width = 0,
+        height = 0,
+        pageState = ReaderPageState.PENDING,
+    )
+
+    private fun sourceIndexForRender(renderPosition: Int): Int {
+        val sourcePage = streamPageList.getOrNull(renderPosition) as? DownloadPage.Extension
+        return sourcePage?.page?.index?.takeIf { it >= 0 } ?: renderPosition
+    }
+
+    private fun persistLocal(position: Int) {
+        val chapterId = _state.value.chapterId
+        if (chapterId == 0L) return
+        viewModelScope.launch { readingProgressStore.saveLastIndex(chapterId, position) }
+    }
+
+    private fun persistStream(renderPosition: Int) {
+        val request = streamRequest ?: return
+        val pageCount = _state.value.pageCount
+        if (pageCount <= 0) return
+        val lastPageIndex = renderPosition.coerceIn(0, pageCount - 1)
+        val progress = StreamProgress(
+            sourceId = request.sourceId,
+            chapterUrl = request.chapterUrl,
+            mangaUrl = request.mangaUrl,
+            lastPageIndex = lastPageIndex,
+            pageCount = pageCount,
+            completed = lastPageIndex == pageCount - 1,
+            updatedAt = System.currentTimeMillis(),
+        )
+        progressSaveJob?.cancel()
+        progressSaveJob = viewModelScope.launch { streamProgressStore.save(progress) }
+    }
+
+    private fun resetStream() {
+        streamPageList = emptyList()
+        streamRequest = null
+        cacheKey = null
+    }
+
+    private fun resetStream(request: StreamChapterRequest, key: ChapterCacheKey) {
+        streamPageList = emptyList()
+        streamRequest = request
+        cacheKey = key
     }
 
     /** Okuyucuyu aydınlık/karanlık mod arasında değiştirir ve tercihi saklar. */
@@ -100,8 +559,8 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Tek dokunuş: araç çubuğunu ve tam ekranı birlikte değiştirir.
-     * Tam ekrana geçerken araç çubuğu gizlenir, çıkarken geri gelir.
+     * Tek dokunus: arac cubugunu ve tam ekrani birlikte degistirir.
+     * Tam ekrana gecerken arac cubugu gizlenir, cikarken geri gelir.
      */
     fun toggleChrome() {
         val newFullscreen = !_state.value.fullscreen
@@ -113,11 +572,17 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    private fun persist(position: Int) {
-        val chapterId = _state.value.chapterId
-        if (chapterId == 0L) return
-        viewModelScope.launch {
-            readingProgressStore.saveLastIndex(chapterId, position)
-        }
+    override fun onCleared() {
+        cancelPrefetch()
+        cancelRetry()
+        loadJob?.cancel()
+        progressSaveJob?.cancel()
+        renderGeneration += 1
+        super.onCleared()
+    }
+
+    private companion object {
+        const val PREFETCH_AHEAD = 3
+        const val MAX_CONCURRENT_DOWNLOADS = 3
     }
 }
