@@ -5,23 +5,33 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private const val DATA_STORE_NAME = "extension_settings"
 private val NETWORK_LOG_ENABLED = booleanPreferencesKey("network_log_enabled")
 private val SHOW_NSFW_SOURCES = booleanPreferencesKey("show_nsfw_sources")
 private val FAVORITE_SOURCES = stringSetPreferencesKey("favorite_sources")
+private val EXTENSION_UPDATE_LAST_CHECKED_AT = longPreferencesKey("extension_update_last_checked_at")
+private val EXTENSION_UPDATE_INTERVAL = stringPreferencesKey("extension_update_interval")
+private val EXTENSION_UPDATE_WIFI_ONLY = booleanPreferencesKey("extension_update_wifi_only")
 private const val LANGUAGES_KEY_PREFIX = "selected_languages:"
+private const val STORE_ETAG_PREFIX = "extension_store_etag:"
+private const val STORE_LAST_MODIFIED_PREFIX = "extension_store_last_modified:"
 
 val Context.extensionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = DATA_STORE_NAME)
 
 private fun languagesKey(pkgName: String) = stringSetPreferencesKey(LANGUAGES_KEY_PREFIX + pkgName)
+private fun storeEtagKey(url: String) = stringPreferencesKey(STORE_ETAG_PREFIX + url.trim())
+private fun storeLastModifiedKey(url: String) = stringPreferencesKey(STORE_LAST_MODIFIED_PREFIX + url.trim())
 
 /** Uzanti hata ayiklama ve dil tercihleri. */
 @Singleton
@@ -92,4 +102,70 @@ class ExtensionSettingsStore @Inject constructor(
             preferences[NETWORK_LOG_ENABLED] = enabled
         }
     }
+
+    /** Conditional repo request metadata; no repo content is stored here. */
+    fun storeHttpEtag(url: String): Flow<String?> =
+        context.extensionSettingsDataStore.data.map { preferences -> preferences[storeEtagKey(url)] }
+
+    fun storeHttpLastModified(url: String): Flow<String?> =
+        context.extensionSettingsDataStore.data.map { preferences -> preferences[storeLastModifiedKey(url)] }
+
+    suspend fun storeHttpValidator(url: String): StoreHttpValidator {
+        val preferences = context.extensionSettingsDataStore.data.first()
+        return StoreHttpValidator(
+            etag = preferences[storeEtagKey(url)],
+            lastModified = preferences[storeLastModifiedKey(url)],
+        )
+    }
+
+    suspend fun setStoreHttpValidator(url: String, etag: String?, lastModified: String?) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            val etagKey = storeEtagKey(url)
+            val lastModifiedKey = storeLastModifiedKey(url)
+            val cleanEtag = etag?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanLastModified = lastModified?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanEtag == null) preferences.remove(etagKey) else preferences[etagKey] = cleanEtag
+            if (cleanLastModified == null) {
+                preferences.remove(lastModifiedKey)
+            } else {
+                preferences[lastModifiedKey] = cleanLastModified
+            }
+        }
+    }
+
+    val extensionUpdateLastCheckedAt: Flow<Long?> =
+        context.extensionSettingsDataStore.data.map { preferences -> preferences[EXTENSION_UPDATE_LAST_CHECKED_AT] }
+
+    suspend fun setExtensionUpdateLastCheckedAt(timestamp: Long) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[EXTENSION_UPDATE_LAST_CHECKED_AT] = timestamp
+        }
+    }
+
+    val extensionUpdateInterval: Flow<String> =
+        context.extensionSettingsDataStore.data.map { preferences ->
+            preferences[EXTENSION_UPDATE_INTERVAL] ?: "off"
+        }
+
+    suspend fun setExtensionUpdateInterval(value: String) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[EXTENSION_UPDATE_INTERVAL] = value
+        }
+    }
+
+    val extensionUpdateWifiOnly: Flow<Boolean> =
+        context.extensionSettingsDataStore.data.map { preferences ->
+            preferences[EXTENSION_UPDATE_WIFI_ONLY] ?: false
+        }
+
+    suspend fun setExtensionUpdateWifiOnly(enabled: Boolean) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[EXTENSION_UPDATE_WIFI_ONLY] = enabled
+        }
+    }
 }
+
+data class StoreHttpValidator(
+    val etag: String?,
+    val lastModified: String?,
+)

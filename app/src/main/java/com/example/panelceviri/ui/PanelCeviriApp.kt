@@ -2,14 +2,18 @@ package com.example.panelceviri.ui
 
 import android.net.Uri
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -18,8 +22,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
+import com.example.panelceviri.ui.extensions.ExtensionUpdateViewModel
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
 import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
@@ -32,13 +39,27 @@ import com.example.panelceviri.ui.sourcebrowse.SourceBrowseScreen
 import com.example.panelceviri.ui.sources.SourcesScreen
 
 @Composable
-fun PanelCeviriApp() {
+fun PanelCeviriApp(
+    requestedRoute: String? = null,
+    onRequestedRouteConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
+    val extensionUpdateViewModel = hiltViewModel<ExtensionUpdateViewModel>()
+    val pendingExtensionUpdates by extensionUpdateViewModel.pendingUpdates.collectAsStateWithLifecycle()
+    val pendingExtensionUpdateCount = pendingExtensionUpdates.size
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isReader = currentRoute == PanelCeviriDestination.READER.route
     val isSourceBrowse = currentRoute == PanelCeviriDestination.SOURCE_BROWSE.route
     val isMangaDetail = currentRoute == PanelCeviriDestination.MANGA_DETAIL.route
+
+    LaunchedEffect(requestedRoute) {
+        val route = requestedRoute ?: return@LaunchedEffect
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+        onRequestedRouteConsumed()
+    }
 
     Scaffold(
         bottomBar = {
@@ -59,9 +80,15 @@ fun PanelCeviriApp() {
                                     }
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = destination.icon,
-                                        contentDescription = null,
+                                    NavigationIconWithUpdateBadge(
+                                        icon = destination.icon,
+                                        badgeCount = if (destination == PanelCeviriDestination.SETTINGS ||
+                                            destination == PanelCeviriDestination.EXTENSIONS
+                                        ) {
+                                            pendingExtensionUpdateCount
+                                        } else {
+                                            0
+                                        },
                                     )
                                 },
                                 label = {
@@ -212,5 +239,16 @@ fun PanelCeviriApp() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun NavigationIconWithUpdateBadge(icon: ImageVector, badgeCount: Int) {
+    if (badgeCount > 0) {
+        BadgedBox(badge = { Badge { Text(badgeCount.toString()) } }) {
+            Icon(imageVector = icon, contentDescription = null)
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = null)
     }
 }

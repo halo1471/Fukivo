@@ -3,9 +3,12 @@ package com.example.panelceviri
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import androidx.work.Configuration
 import com.example.panelceviri.data.download.ForegroundTracker
 import com.example.panelceviri.extension.ExtensionSettingsStore
 import com.example.panelceviri.extension.HostEnvironment
+import com.example.panelceviri.extension.store.ExtensionUpdateScheduler
+import com.example.panelceviri.extension.store.ExtensionUpdateWorkerFactory
 import dagger.hilt.android.HiltAndroidApp
 import eu.kanade.tachiyomi.network.NetworkLogStore
 import javax.inject.Inject
@@ -15,17 +18,30 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
-class PanelCeviriApplication : Application() {
+class PanelCeviriApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var extensionSettingsStore: ExtensionSettingsStore
+
+    @Inject
+    lateinit var extensionUpdateWorkerFactory: ExtensionUpdateWorkerFactory
+
+    @Inject
+    lateinit var extensionUpdateScheduler: ExtensionUpdateScheduler
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(extensionUpdateWorkerFactory)
+            .build()
 
     /** Uygulama omru boyunca yasayan arka plan kapsami. */
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
-        super.onCreate()
+        // Hilt injection happens in super.onCreate; extension/network injectables
+        // require HostEnvironment before that. WorkManager doesn't need an Activity.
         HostEnvironment.initialize(this)
+        super.onCreate()
         registerActivityLifecycleCallbacks(foregroundCallbacks)
 
         // Ag gunlugu tercihi uygulama acilisinda uygulanir; Ayarlar ekraninin
@@ -35,6 +51,7 @@ class PanelCeviriApplication : Application() {
                 NetworkLogStore.setEnabled(enabled)
             }
         }
+        applicationScope.launch { extensionUpdateScheduler.restore() }
     }
 
     /** Foreground service kapisi icin uygulamanin on plan durumunu izler. */

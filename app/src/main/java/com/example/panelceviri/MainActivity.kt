@@ -1,28 +1,46 @@
 package com.example.panelceviri
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.panelceviri.ui.PanelCeviriApp
+import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    private var requestedRoute by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        requestedRoute = routeFromIntent(intent)
         requestNotificationPermission()
         setContent {
             PanelCeviriTheme {
-                PanelCeviriApp()
+                PanelCeviriApp(
+                    requestedRoute = requestedRoute,
+                    onRequestedRouteConsumed = { requestedRoute = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val route = routeFromIntent(intent)
+        if (route != null) requestedRoute = route
     }
 
     private fun requestNotificationPermission() {
@@ -34,7 +52,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
-        const val NOTIFICATION_REQUEST = 1001
+    private fun routeFromIntent(intent: Intent?): String? =
+        if (intent?.getBooleanExtra(EXTRA_OPEN_EXTENSION_UPDATES, false) == true) {
+            PanelCeviriDestination.EXTENSIONS.route
+        } else {
+            null
+        }
+
+    companion object {
+        const val EXTRA_OPEN_EXTENSION_UPDATES = "open_extension_updates"
+        private const val NOTIFICATION_REQUEST = 1001
     }
 }

@@ -121,17 +121,24 @@ class ExtensionManager @Inject constructor(
         val fileName = apkUrl.substringAfterLast('/').takeIf { it.endsWith(".apk") }
             ?: "extension-${System.currentTimeMillis()}.apk"
         val target = File(directory, fileName)
+        var completed = false
 
-        network.client.newCall(GET(apkUrl)).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("APK indirilemedi: HTTP ${response.code}")
+        try {
+            network.client.newCall(GET(apkUrl)).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("APK indirilemedi: HTTP ${response.code}")
+                }
+                response.body.byteStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
             }
-            response.body.byteStream().use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            }
+
+            val downloadedApk = DownloadedApk(target, ApkHasher.sha256(target))
+            completed = true
+            downloadedApk
+        } finally {
+            if (!completed) runCatching { if (target.exists()) target.delete() }
         }
-
-        DownloadedApk(target, ApkHasher.sha256(target))
     }
 
     /**

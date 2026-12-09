@@ -15,6 +15,15 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.protobuf.ProtoBuf
+import okhttp3.CacheControl
+import okhttp3.Headers
+
+data class ConditionalStoreFetch(
+    val index: StoreIndex?,
+    val notModified: Boolean,
+    val etag: String?,
+    val lastModified: String?,
+)
 
 @Singleton
 class ExtensionStoreClient @Inject constructor(
@@ -26,6 +35,109 @@ class ExtensionStoreClient @Inject constructor(
 
     suspend fun fetch(indexUrl: String): StoreIndex = withContext(Dispatchers.IO) {
         fetchLoop(indexUrl)
+    }
+
+    /** Conditional GET for repo index; `304` returns no index and no body parsing. */
+    suspend fun fetchConditional(
+        indexUrl: String,
+        etag: String? = null,
+        lastModified: String? = null,
+    ): ConditionalStoreFetch = withContext(Dispatchers.IO) {
+        fetchLoopConditional(indexUrl, etag, lastModified)
+    }
+
+    private suspend fun fetchLoopConditional(
+        startUrl: String,
+        initialEtag: String?,
+        initialLastModified: String?,
+    ): ConditionalStoreFetch {
+        var currentUrl = startUrl
+        var responseEtag: String? = null
+        var responseLastModified: String? = null
+        val visited = mutableSetOf<String>()
+        var firstRequest = true
+
+        while (true) {
+            if (!visited.add(currentUrl)) throw IllegalStateException("Magaza indeksi dongusu: $currentUrl")
+
+            val conditionalHeaders = if (firstRequest) {
+                Headers.Builder().apply {
+                    if (!initialEtag.isNullOrBlank()) add("If-None-Match", initialEtag.trim())
+                    if (!initialLastModified.isNullOrBlank()) add("If-Modified-Since", initialLastModified.trim())
+                }.build()
+            } else {
+                Headers.Builder().build()
+            }
+
+            val rawBytes = network.client.newCall(
+                GET(currentUrl, conditionalHeaders, cache = CacheControl.FORCE_NETWORK),
+            ).execute().use { response ->
+                if (response.code == HTTP_NOT_MODIFIED && firstRequest) {
+                    return ConditionalStoreFetch(index = null, notModified = true, etag = initialEtag, lastModified = initialLastModified)
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Magaza istegi basarisiz: HTTP ${response.code}")
+                }
+                responseEtag = response.header("ETag")
+                responseLastModified = response.header("Last-Modified")
+                response.body.bytes()
+            }
+            firstRequest = false
+
+            when (val payload = decodePayload(rawBytes)) {
+                is StorePayload.NetworkStore -> return ConditionalStoreFetch(
+                    index = buildIndex(payload.store, currentUrl),
+                    notModified = false,
+                    etag = responseEtag,
+                    lastModified = responseLastModified,
+                )
+
+                is StorePayload.LegacyRepo -> {
+                    val next = payload.repo.indexV2
+                    if (!next.isNullOrBlank()) {
+                        currentUrl = next
+                        continue
+                    }
+                    val base = currentUrl.substringBeforeLast('/')
+                    val listBytes = gunzipIfNeeded(fetchBytes("$base/index.min.json"))
+                    val list = json.decodeFromString<List<NetworkLegacyExtension>>(listBytes.decodeToString())
+                    return ConditionalStoreFetch(
+                        index = StoreIndex(
+                            storeName = payload.repo.meta.name,
+                            signingKey = payload.repo.meta.signingKeyFingerprint,
+                            indexUrl = currentUrl,
+                            extensions = list.map {
+                                it.toAvailable(
+                                    baseUrl = base,
+                                    storeName = payload.repo.meta.name,
+                                    signingKey = payload.repo.meta.signingKeyFingerprint,
+                                )
+                            },
+                        ),
+                        notModified = false,
+                        etag = responseEtag,
+                        lastModified = responseLastModified,
+                    )
+                }
+
+                is StorePayload.LegacyList -> {
+                    val base = currentUrl.substringBeforeLast('/')
+                    return ConditionalStoreFetch(
+                        index = StoreIndex(
+                            storeName = "Ozel magaza",
+                            signingKey = "",
+                            indexUrl = currentUrl,
+                            extensions = payload.extensions.map {
+                                it.toAvailable(baseUrl = base, storeName = "Ozel magaza", signingKey = "")
+                            },
+                        ),
+                        notModified = false,
+                        etag = responseEtag,
+                        lastModified = responseLastModified,
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun fetchLoop(startUrl: String): StoreIndex {
@@ -153,6 +265,10 @@ class ExtensionStoreClient @Inject constructor(
         if (first != 0x1f || second != 0x8b) return bytes
 
         return GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+    }
+
+    private companion object {
+        const val HTTP_NOT_MODIFIED = 304
     }
 
     private fun firstNonWhitespace(bytes: ByteArray): Int = bytes.indexOfFirst { byte ->

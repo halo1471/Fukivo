@@ -4,6 +4,8 @@ import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -32,7 +35,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     onOpenExtensions: () -> Unit,
@@ -42,6 +47,8 @@ fun SettingsScreen(
 ) {
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
     val streamCacheBytes by viewModel.streamCacheBytes.collectAsStateWithLifecycle()
+    val extensionUpdateInterval by viewModel.extensionUpdateInterval.collectAsStateWithLifecycle()
+    val extensionUpdateWifiOnly by viewModel.extensionUpdateWifiOnly.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -72,6 +79,39 @@ fun SettingsScreen(
             subtitle = stringResource(R.string.settings_extension_store_summary),
             onClick = onOpenExtensionStore,
         )
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Eklenti güncelleme kontrolü", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    ExtensionUpdateInterval.OFF to "Kapalı",
+                    ExtensionUpdateInterval.SIX to "6",
+                    ExtensionUpdateInterval.TWELVE to "12",
+                    ExtensionUpdateInterval.TWENTY_FOUR to "24",
+                ).forEach { (interval, label) ->
+                    FilterChip(
+                        selected = extensionUpdateInterval == interval,
+                        onClick = { viewModel.setExtensionUpdateInterval(interval) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Yalnızca Wi-Fi", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = extensionUpdateWifiOnly,
+                    onCheckedChange = viewModel::setExtensionUpdateWifiOnly,
+                )
+            }
+        }
+
         HorizontalDivider()
 
         Column(

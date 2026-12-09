@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -82,6 +83,8 @@ import com.example.panelceviri.extension.extensionTrustStatus
 import com.example.panelceviri.extension.sharedInstalledExtensions
 import com.example.panelceviri.extension.sharedStoreSigningKey
 import com.example.panelceviri.extension.sharedTrustedSigningKey
+import com.example.panelceviri.extension.store.EXTENSION_SIGNATURE_MISMATCH_MESSAGE
+import com.example.panelceviri.extension.store.ExtensionUpdate
 import com.example.panelceviri.extension.web.HostWebViewActivity
 import eu.kanade.tachiyomi.network.NetworkLogEntry
 import eu.kanade.tachiyomi.source.Source
@@ -96,6 +99,7 @@ fun ExtensionsScreen(
     onOpenStore: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ExtensionsViewModel = hiltViewModel(),
+    updateViewModel: ExtensionUpdateViewModel = hiltViewModel(),
 ) {
     val extensions by viewModel.extensions.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -108,6 +112,13 @@ fun ExtensionsScreen(
     val trustedSignatures by viewModel.trustedSignatures.collectAsStateWithLifecycle()
     val storeSigningKeys by viewModel.storeSigningKeys.collectAsStateWithLifecycle()
     val uninstallState by viewModel.uninstallState.collectAsStateWithLifecycle()
+    val pendingUpdates by updateViewModel.pendingUpdates.collectAsStateWithLifecycle()
+    val updateChecking by updateViewModel.checking.collectAsStateWithLifecycle()
+    val updateRunning by updateViewModel.updateRunning.collectAsStateWithLifecycle()
+    val updateProgress by updateViewModel.updateProgress.collectAsStateWithLifecycle()
+    val updateSummary by updateViewModel.updateSummary.collectAsStateWithLifecycle()
+    val lastCheckedAt by updateViewModel.lastCheckedAt.collectAsStateWithLifecycle()
+    val updateError by updateViewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -231,10 +242,74 @@ fun ExtensionsScreen(
                 }
             }
 
+            item(key = "extension-update-check") {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = updateViewModel::checkForUpdates, enabled = !updateChecking && !updateRunning) {
+                        Text("Güncellemeleri denetle")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = lastCheckedAt?.let {
+                            java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+                        } ?: "Henüz denenmedi",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            if (pendingUpdates.isNotEmpty()) {
+                item(key = "extension-updates-group") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Güncellemeler (${pendingUpdates.size})", style = MaterialTheme.typography.titleMedium)
+                            Button(
+                                onClick = updateViewModel::updateAll,
+                                enabled = !updateRunning && !updateChecking,
+                            ) { Text("Tümünü güncelle") }
+                        }
+                    }
+                }
+            }
+
+            if (updateRunning || updateProgress.total > 0 || updateSummary != null || updateError != null) {
+                item(key = "extension-update-status") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (updateRunning || updateProgress.total > 0) {
+                                val progressFraction = if (updateProgress.total > 0) {
+                                    updateProgress.current.toFloat() / updateProgress.total.toFloat()
+                                } else {
+                                    0f
+                                }
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(updateProgress.label.ifBlank { "0/${updateProgress.total}" })
+                            }
+                            updateSummary?.let { summary ->
+                                Text(summary.userMessage())
+                                if (summary.signatureMismatch > 0) Text(EXTENSION_SIGNATURE_MISMATCH_MESSAGE)
+                            }
+                            updateError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+
+            val updateByPkg = pendingUpdates.associateBy { it.pkgName }
+
             items(extensions, key = { it.pkgName }) { extension ->
                 ExtensionCard(
                     extension = extension,
                     installedExtensions = extensions,
+                    update = updateByPkg[extension.pkgName],
                     selectedLanguages = selectedLanguages[extension.pkgName],
                     tests = tests,
                     diagnostics = diagnostics,
@@ -249,6 +324,7 @@ fun ExtensionsScreen(
                     },
                     onTrust = viewModel::trustAndLoad,
                     onRevokeTrustedSignature = viewModel::revokeTrustedSignature,
+                    onUpdate = updateViewModel::update,
                     onTest = { source -> viewModel.testPopular(extension, source) },
                     onHttpDiagnostic = { source -> viewModel.runHttpDiagnostic(extension, source) },
                     onOpenBrowser = { source -> openInBrowser(context, source) },
@@ -334,6 +410,7 @@ fun ExtensionsScreen(
 private fun ExtensionCard(
     extension: HostExtension,
     installedExtensions: List<HostExtension>,
+    update: ExtensionUpdate?,
     selectedLanguages: Set<String>?,
     tests: Map<String, SourceTestState>,
     diagnostics: Map<String, HttpDiagnosticResult>,
@@ -346,6 +423,7 @@ private fun ExtensionCard(
     onLanguagesChange: (Set<String>) -> Unit,
     onTrust: (String) -> Unit,
     onRevokeTrustedSignature: (String) -> Unit,
+    onUpdate: (ExtensionUpdate) -> Unit,
     onTest: (Source) -> Unit,
     onHttpDiagnostic: (Source) -> Unit,
     onOpenBrowser: (Source) -> Unit,
@@ -449,6 +527,15 @@ private fun ExtensionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    if (update != null) {
+                        Text(
+                            text = "v${update.currentVersionName} (${update.currentVersionCode}) -> " +
+                                "v${update.newVersionName} (${update.newVersionCode})",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(onClick = { onUpdate(update) }, enabled = actionsEnabled) { Text("Güncelle") }
+                    }
 
                     if (extension.failureReason == ExtensionFailureReason.UNTRUSTED &&
                         extension.signatureHash != null
