@@ -18,23 +18,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.panelceviri.R
 import com.example.panelceviri.domain.model.LibraryMangaCard
 import com.example.panelceviri.ui.downloads.DownloadsViewModel
 
 /** Kütüphane üst alanındaki rozetli İndirmeler ikonu. */
 @Composable
 internal fun DownloadsBadgeIcon(count: Int, onClick: () -> Unit) {
+    val downloadPainter = painterResource(R.drawable.ic_download)
     IconButton(onClick = onClick) {
         if (count > 0) {
             BadgedBox(badge = { Badge { Text(count.toString()) } }) {
                 Icon(
-                    painter = painterResource(android.R.drawable.stat_sys_download),
+                    painter = downloadPainter,
                     contentDescription = "İndirmeler",
                 )
             }
         } else {
             Icon(
-                painter = painterResource(android.R.drawable.stat_sys_download),
+                painter = downloadPainter,
                 contentDescription = "İndirmeler",
             )
         }
