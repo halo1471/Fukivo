@@ -21,6 +21,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import com.example.panelceviri.MainActivity
+import com.example.panelceviri.data.updates.LibraryUpdateRunner
+import com.example.panelceviri.data.updates.LibraryUpdateWorker
 import com.example.panelceviri.extension.ExtensionSettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -118,18 +120,22 @@ class ExtensionUpdateWorker(
 
 class ExtensionUpdateWorkerFactory @Inject constructor(
     private val checker: ExtensionUpdateChecker,
+    private val libraryUpdateRunner: LibraryUpdateRunner,
 ) : WorkerFactory() {
 
     override fun createWorker(
         appContext: Context,
         workerClassName: String,
         workerParameters: WorkerParameters,
-    ): ListenableWorker? =
-        if (workerClassName == ExtensionUpdateWorker::class.java.name) {
+    ): ListenableWorker? = when (workerClassName) {
+        ExtensionUpdateWorker::class.java.name ->
             ExtensionUpdateWorker(appContext, workerParameters, checker)
-        } else {
-            null
-        }
+
+        LibraryUpdateWorker::class.java.name ->
+            LibraryUpdateWorker(appContext, workerParameters, libraryUpdateRunner)
+
+        else -> null
+    }
 }
 
 object ExtensionUpdateNotification {

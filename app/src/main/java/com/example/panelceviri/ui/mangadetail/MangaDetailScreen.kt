@@ -74,6 +74,7 @@ import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.domain.download.DownloadState
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.cloudflare.CloudflareActivity
+import com.example.panelceviri.ui.library.CategoryPickerDialog
 import com.example.panelceviri.ui.library.FolderPickerDialog
 import com.example.panelceviri.ui.reader.StreamChapterRequest
 import com.example.panelceviri.ui.sourcebrowse.SourceBrowseError
@@ -98,11 +99,13 @@ fun MangaDetailScreen(
     val imageLoader by viewModel.imageLoader.collectAsStateWithLifecycle()
     val coverHeaders by viewModel.coverHeaders.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val libraryCategories by viewModel.libraryCategories.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showFolderPicker by remember { mutableStateOf(false) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
@@ -200,6 +203,14 @@ fun MangaDetailScreen(
                 state = state,
                 imageLoader = imageLoader,
                 coverHeaders = coverHeaders,
+                isTracked = state.isTracked,
+                onAddToLibrary = { showCategoryPicker = true },
+                onRemoveFromLibrary = viewModel::removeFromLibrary,
+                onMarkRead = { viewModel.markSelectedRead(true) },
+                onMarkUnread = { viewModel.markSelectedRead(false) },
+                onMarkAboveRead = viewModel::markAboveSelectionRead,
+                onMarkAllRead = viewModel::markAllRead,
+                onMarkChapterRead = viewModel::markChapterRead,
                 onToggleSort = viewModel::toggleSort,
                 onToggleScanlator = viewModel::toggleScanlator,
                 onClearScanlatorFilter = viewModel::clearScanlatorFilter,
@@ -217,6 +228,18 @@ fun MangaDetailScreen(
                 modifier = Modifier.padding(innerPadding),
             )
         }
+    }
+
+    if (showCategoryPicker) {
+        CategoryPickerDialog(
+            categories = libraryCategories,
+            initialSelection = emptySet(),
+            onDismiss = { showCategoryPicker = false },
+            onConfirm = { ids ->
+                showCategoryPicker = false
+                viewModel.addToLibrary(ids)
+            },
+        )
     }
 
     if (showFolderPicker) {
@@ -313,6 +336,14 @@ private fun DetailContent(
     state: MangaDetailState,
     imageLoader: ImageLoader?,
     coverHeaders: Headers,
+    isTracked: Boolean,
+    onAddToLibrary: () -> Unit,
+    onRemoveFromLibrary: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMarkUnread: () -> Unit,
+    onMarkAboveRead: () -> Unit,
+    onMarkAllRead: (Boolean) -> Unit,
+    onMarkChapterRead: (String) -> Unit,
     onToggleSort: () -> Unit,
     onToggleScanlator: (String) -> Unit,
     onClearScanlatorFilter: () -> Unit,
@@ -340,6 +371,9 @@ private fun DetailContent(
                 fallbackTitle = state.title,
                 imageLoader = imageLoader,
                 headers = coverHeaders,
+                isTracked = isTracked,
+                onAddToLibrary = onAddToLibrary,
+                onRemoveFromLibrary = onRemoveFromLibrary,
             )
         }
 
@@ -361,6 +395,7 @@ private fun DetailContent(
                 totalCount = state.chapters.size,
                 visibleCount = visible.size,
                 sortDescending = state.sortDescending,
+                isTracked = isTracked,
                 scanlatorFilterOptions = scanlatorFilterOptions,
                 selectedScanlators = state.selectedScanlators,
                 onToggleSort = onToggleSort,
@@ -368,6 +403,10 @@ private fun DetailContent(
                 onClearScanlatorFilter = onClearScanlatorFilter,
                 onSelectAll = onSelectAll,
                 onClearSelection = onClearSelection,
+                onMarkRead = onMarkRead,
+                onMarkUnread = onMarkUnread,
+                onMarkAboveRead = onMarkAboveRead,
+                onMarkAllRead = onMarkAllRead,
             )
         }
 
@@ -414,6 +453,7 @@ private fun DetailContent(
                         onClick = {
                             if (downloadedId != null) {
                                 // Indirilen bölüm kaynak kurulu olmasa da local Reader acilir.
+                                onMarkChapterRead(chapter.absoluteUrl)
                                 onOpenReader(downloadedId)
                             } else if (canOpenStream) {
                                 onOpenStream(chapter.absoluteUrl)
@@ -434,6 +474,9 @@ private fun HeaderCard(
     fallbackTitle: String,
     imageLoader: ImageLoader?,
     headers: Headers,
+    isTracked: Boolean,
+    onAddToLibrary: () -> Unit,
+    onRemoveFromLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
     var descriptionExpanded by rememberSaveable { mutableStateOf(false) }
@@ -514,6 +557,12 @@ private fun HeaderCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = if (isTracked) onRemoveFromLibrary else onAddToLibrary,
+                ) {
+                    Text(if (isTracked) "Takibi bırak" else "Kütüphaneye ekle")
+                }
             }
         }
 
@@ -555,6 +604,7 @@ private fun ChapterToolbar(
     totalCount: Int,
     visibleCount: Int,
     sortDescending: Boolean,
+    isTracked: Boolean,
     scanlatorFilterOptions: List<ScanlatorOption>,
     selectedScanlators: Set<String>,
     onToggleSort: () -> Unit,
@@ -562,6 +612,10 @@ private fun ChapterToolbar(
     onClearScanlatorFilter: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMarkUnread: () -> Unit,
+    onMarkAboveRead: () -> Unit,
+    onMarkAllRead: (Boolean) -> Unit,
 ) {
     val countText = if (visibleCount == totalCount) {
         "$totalCount bölüm"
@@ -588,6 +642,24 @@ private fun ChapterToolbar(
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onSelectAll) { Text("Tümünü seç") }
             TextButton(onClick = onClearSelection) { Text("Seçimi temizle") }
+        }
+
+        if (isTracked) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selectedCount > 0) {
+                    TextButton(onClick = onMarkRead) { Text("Seçilenleri okundu say") }
+                    TextButton(onClick = onMarkUnread) { Text("Okunmadı say") }
+                    TextButton(onClick = onMarkAboveRead) { Text("Yukarıdakileri okundu say") }
+                } else {
+                    TextButton(onClick = { onMarkAllRead(true) }) { Text("Tümünü okundu say") }
+                    TextButton(onClick = { onMarkAllRead(false) }) { Text("Tümünü okunmadı say") }
+                }
+            }
         }
 
         if (scanlatorFilterOptions.size >= 2) {

@@ -76,7 +76,7 @@ import com.example.panelceviri.domain.model.Folder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(
+fun DownloadsLibraryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
     onOpenChapter: (Long) -> Unit = {},

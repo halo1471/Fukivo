@@ -52,15 +52,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun routeFromIntent(intent: Intent?): String? =
-        if (intent?.getBooleanExtra(EXTRA_OPEN_EXTENSION_UPDATES, false) == true) {
+    private fun routeFromIntent(intent: Intent?): String? = when {
+        intent?.getBooleanExtra(EXTRA_OPEN_EXTENSION_UPDATES, false) == true ->
             PanelCeviriDestination.EXTENSIONS.route
-        } else {
-            null
-        }
+
+        intent?.getBooleanExtra(EXTRA_OPEN_LIBRARY_UPDATES, false) == true ->
+            "history?tab=updates"
+
+        else -> null
+    }
 
     companion object {
         const val EXTRA_OPEN_EXTENSION_UPDATES = "open_extension_updates"
+        const val EXTRA_OPEN_LIBRARY_UPDATES = "open_library_updates"
         private const val NOTIFICATION_REQUEST = 1001
     }
 }

@@ -35,6 +35,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -49,6 +50,9 @@ fun SettingsScreen(
     val streamCacheBytes by viewModel.streamCacheBytes.collectAsStateWithLifecycle()
     val extensionUpdateInterval by viewModel.extensionUpdateInterval.collectAsStateWithLifecycle()
     val extensionUpdateWifiOnly by viewModel.extensionUpdateWifiOnly.collectAsStateWithLifecycle()
+    val libraryUpdateInterval by viewModel.libraryUpdateInterval.collectAsStateWithLifecycle()
+    val libraryUpdateWifiOnly by viewModel.libraryUpdateWifiOnly.collectAsStateWithLifecycle()
+    val libraryAutoDownload by viewModel.libraryAutoDownload.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -108,6 +112,56 @@ fun SettingsScreen(
                 Switch(
                     checked = extensionUpdateWifiOnly,
                     onCheckedChange = viewModel::setExtensionUpdateWifiOnly,
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Takip edilenler güncellemesi", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    LibraryUpdateInterval.OFF to "Kapalı",
+                    LibraryUpdateInterval.SIX to "6",
+                    LibraryUpdateInterval.TWELVE to "12",
+                    LibraryUpdateInterval.TWENTY_FOUR to "24",
+                ).forEach { (interval, label) ->
+                    FilterChip(
+                        selected = libraryUpdateInterval == interval,
+                        onClick = { viewModel.setLibraryUpdateInterval(interval) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Yalnızca Wi-Fi", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = libraryUpdateWifiOnly,
+                    onCheckedChange = viewModel::setLibraryUpdateWifiOnly,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Yeni bölümleri otomatik indir")
+                    Text(
+                        text = "Yalnızca uygulama açıkken çalışır. Varsayılan kapalı.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = libraryAutoDownload,
+                    onCheckedChange = viewModel::setLibraryAutoDownload,
                 )
             }
         }

@@ -9,9 +9,15 @@ import com.example.panelceviri.data.download.ChapterDownloadManager
 import com.example.panelceviri.data.download.ChapterDownloadService
 import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.domain.download.DownloadState
+import com.example.panelceviri.domain.library.chapterUrlsAboveSelection
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.model.LibraryCategory
+import com.example.panelceviri.domain.model.SourceChapterDraft
+import com.example.panelceviri.domain.model.TrackedManga
+import com.example.panelceviri.domain.model.TrackedMangaDraft
 import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
+import com.example.panelceviri.domain.repository.TrackedLibraryRepository
 import com.example.panelceviri.extension.ExtensionManager
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.HostExtension
@@ -52,6 +58,7 @@ class MangaDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val manager: ExtensionManager,
     private val repository: LibraryRepository,
+    private val trackedLibraryRepository: TrackedLibraryRepository,
     private val downloadManager: ChapterDownloadManager,
     private val streamProgressStore: StreamProgressStore,
     private val imageLoaderProvider: SourceImageLoaderProvider,
@@ -85,6 +92,10 @@ class MangaDetailViewModel @Inject constructor(
     val folders: StateFlow<List<Folder>> = repository.observeAllFolders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val libraryCategories: StateFlow<List<LibraryCategory>> =
+        trackedLibraryRepository.observeCategories()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private var source: Source? = null
     private var httpSource: HttpSource? = null
 
@@ -98,6 +109,7 @@ class MangaDetailViewModel @Inject constructor(
     private var loadJob: Job? = null
     private var downloadedJob: Job? = null
     private var streamProgressJob: Job? = null
+    private var trackedJob: Job? = null
 
     private val trackedRequestIds = mutableSetOf<String>()
     private val requestChapterUrls = mutableMapOf<String, String>()
@@ -135,7 +147,21 @@ class MangaDetailViewModel @Inject constructor(
             try {
                 val resolved = resolveSource()
                 if (resolved == null) {
-                    _state.update { MangaDetailReducer.notFound(it) }
+                    val cached = trackedLibraryRepository.findCached(sourceId, mangaUrlArg)
+                    _state.update { current ->
+                        val fallbackTitle = cached?.title.orEmpty().ifBlank { current.initialTitle }
+                        val fallbackCover = cached?.coverUrl ?: current.initialThumbnailUrl
+                        MangaDetailReducer.notFound(
+                            current.copy(
+                                initialTitle = fallbackTitle,
+                                initialThumbnailUrl = fallbackCover,
+                                info = current.info.copy(
+                                    title = fallbackTitle,
+                                    thumbnailUrl = fallbackCover,
+                                ),
+                            ),
+                        )
+                    }
                     return@launch
                 }
 
@@ -169,6 +195,7 @@ class MangaDetailViewModel @Inject constructor(
                     )
                 }
                 observeDownloaded(loaded.mangaUrl)
+                observeTracked(loaded.mangaUrl)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
@@ -227,6 +254,139 @@ class MangaDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Takip durumunu izler. Seri zaten takipteyse mevcut bolumler `discoveredAt = 0`
+     * ile taban cizgisi olarak eklenir; boylece ilk acilista sahte "yeni bolum"
+     * olusmaz. Arka plan guncellemesi gercek yeni bolumleri `discoveredAt = simdi`
+     * ile ekler.
+     */
+    private fun observeTracked(mangaUrl: String) {
+        trackedJob?.cancel()
+        trackedJob = viewModelScope.launch {
+            trackedLibraryRepository.observeByKey(sourceKey, mangaUrl).collectLatest { manga ->
+                if (manga != null && loadedChapters.isNotEmpty()) {
+                    runCatching {
+                        trackedLibraryRepository.syncChapters(
+                            mangaId = manga.id,
+                            chapters = loadedChapters.map { it.toDraft() },
+                            discoveredAt = 0L,
+                        )
+                    }
+                }
+                _state.update { current ->
+                    current.copy(
+                        libraryMangaId = manga?.id,
+                        isTracked = manga != null,
+                    )
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Takip / okundu
+    // ---------------------------------------------------------------------
+
+    fun addToLibrary(categoryIds: Set<Long>) {
+        val manga = loadedManga ?: return
+        if (sourceKey.isBlank() || loadedMangaUrl.isBlank()) return
+        viewModelScope.launch {
+            val draft = TrackedMangaDraft(
+                sourceId = sourceKey,
+                sourceRuntimeId = sourceRuntimeId,
+                mangaUrl = loadedMangaUrl,
+                relativeUrl = runCatching { manga.url }.getOrDefault(mangaUrlArg),
+                title = _state.value.title.ifBlank { initialTitle }.ifBlank { "Seri" },
+                coverUrl = _state.value.info.thumbnailUrl,
+                author = _state.value.info.author,
+                description = _state.value.info.description,
+                status = runCatching { manga.status }.getOrDefault(0),
+                genres = _state.value.info.genres,
+            )
+            runCatching {
+                val mangaId = trackedLibraryRepository.addManga(draft, categoryIds)
+                if (loadedChapters.isNotEmpty()) {
+                    trackedLibraryRepository.syncChapters(
+                        mangaId = mangaId,
+                        chapters = loadedChapters.map { it.toDraft() },
+                        discoveredAt = 0L,
+                    )
+                }
+                _state.update { it.copy(libraryMangaId = mangaId, isTracked = true) }
+            }.onFailure {
+                _messages.tryEmit("Kütüphaneye eklenemedi.")
+            }
+        }
+    }
+
+    fun removeFromLibrary() {
+        val mangaId = _state.value.libraryMangaId ?: return
+        viewModelScope.launch {
+            runCatching {
+                trackedLibraryRepository.removeManga(mangaId)
+                _state.update { it.copy(libraryMangaId = null, isTracked = false) }
+            }.onFailure { _messages.tryEmit("Kütüphaneden çıkarılamadı.") }
+        }
+    }
+
+    fun markSelectedRead(read: Boolean) {
+        val mangaId = _state.value.libraryMangaId ?: return
+        val urls = _state.value.selectedUrls
+        if (urls.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                trackedLibraryRepository.setReadByUrls(mangaId, urls, read)
+                _messages.tryEmit(if (read) "Seçilenler okundu sayıldı." else "Seçilenler okunmadı sayıldı.")
+            }
+        }
+    }
+
+    /** Gorunen listede en ustteki secili bolum dahil ondan oncekileri okundu sayar. */
+    fun markAboveSelectionRead() {
+        val mangaId = _state.value.libraryMangaId ?: return
+        val current = _state.value
+        if (current.selectedUrls.isEmpty()) return
+        val visibleUrls = visibleChapters(current).map { it.absoluteUrl }
+        val targets = chapterUrlsAboveSelection(visibleUrls, current.selectedUrls)
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                trackedLibraryRepository.setReadByUrls(mangaId, targets, true)
+                _messages.tryEmit("${targets.size} bölüm okundu sayıldı.")
+            }
+        }
+    }
+
+    fun markAllRead(read: Boolean) {
+        val mangaId = _state.value.libraryMangaId ?: return
+        viewModelScope.launch {
+            runCatching {
+                trackedLibraryRepository.setReadForManga(mangaId, read)
+                _messages.tryEmit(if (read) "Tüm bölümler okundu." else "Tüm bölümler okunmadı.")
+            }
+        }
+    }
+
+    fun markChapterRead(absoluteUrl: String) {
+        val mangaId = _state.value.libraryMangaId ?: return
+        if (absoluteUrl.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                trackedLibraryRepository.setReadByUrls(mangaId, setOf(absoluteUrl), true)
+            }
+        }
+    }
+
+    private fun LoadedChapter.toDraft(): SourceChapterDraft = SourceChapterDraft(
+        chapterUrl = ui.absoluteUrl,
+        relativeUrl = ui.relativeUrl,
+        name = ui.name,
+        chapterNumber = ui.chapterNumber,
+        dateUpload = ui.dateUpload,
+        scanlator = ui.scanlator,
+        chapterMemo = runCatching { chapter.memo.toString() }.getOrNull(),
+    )
+
     // ---------------------------------------------------------------------
     // Secim / siralama
     // ---------------------------------------------------------------------
@@ -264,6 +424,7 @@ class MangaDetailViewModel @Inject constructor(
             runCatching { http.getChapterUrl(originalChapter) }.getOrDefault("")
         }
         if (sourceKey.isBlank() || chapterUrl.isBlank()) return null
+        markChapterRead(chapterUrl)
 
         return StreamChapterRequest(
             sourceId = sourceKey,

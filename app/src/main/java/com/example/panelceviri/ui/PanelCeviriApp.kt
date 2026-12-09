@@ -28,6 +28,7 @@ import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
 import com.example.panelceviri.ui.extensions.ExtensionUpdateViewModel
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
+import com.example.panelceviri.ui.history.HistoryScreen
 import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
@@ -71,7 +72,9 @@ fun PanelCeviriApp(
                             NavigationBarItem(
                                 selected = currentRoute == destination.route,
                                 onClick = {
-                                    navController.navigate(destination.route) {
+                                    navController.navigate(
+                                        destination.bottomBarRoute ?: destination.route,
+                                    ) {
                                         popUpTo(navController.graph.findStartDestination().id) {
                                             saveState = true
                                         }
@@ -110,6 +113,49 @@ fun PanelCeviriApp(
                 LibraryScreen(
                     onOpenChapter = { chapterId ->
                         navController.navigate("reader/$chapterId")
+                    },
+                    onOpenTrackedManga = { card ->
+                        val encodedUrl = Uri.encode(card.manga.mangaUrl)
+                        val encodedTitle = Uri.encode(card.manga.title)
+                        val encodedThumbnail = Uri.encode(card.manga.coverUrl.orEmpty())
+                        navController.navigate(
+                            "manga_detail/${card.manga.sourceRuntimeId}" +
+                                "?mangaUrl=$encodedUrl" +
+                                "&title=$encodedTitle" +
+                                "&thumbnailUrl=$encodedThumbnail",
+                        )
+                    },
+                )
+            }
+            composable(
+                route = PanelCeviriDestination.HISTORY.route,
+                arguments = listOf(
+                    navArgument("tab") {
+                        type = NavType.StringType
+                        defaultValue = "history"
+                    },
+                ),
+            ) { backStackEntry ->
+                val tab = backStackEntry.arguments?.getString("tab") ?: "history"
+                HistoryScreen(
+                    initialTab = tab,
+                    onOpenLocal = { chapterId -> navController.navigate("reader/$chapterId") },
+                    onOpenStream = { request ->
+                        val token = StreamChapterHandoff.put(request)
+                        navController.navigate(
+                            PanelCeviriDestination.STREAM_READER.route.replace("{token}", token),
+                        )
+                    },
+                    onOpenManga = { update ->
+                        val encodedUrl = Uri.encode(update.manga.mangaUrl)
+                        val encodedTitle = Uri.encode(update.manga.title)
+                        val encodedThumbnail = Uri.encode(update.manga.coverUrl.orEmpty())
+                        navController.navigate(
+                            "manga_detail/${update.manga.sourceRuntimeId}" +
+                                "?mangaUrl=$encodedUrl" +
+                                "&title=$encodedTitle" +
+                                "&thumbnailUrl=$encodedThumbnail",
+                        )
                     },
                 )
             }

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -16,11 +17,19 @@ enum class PanelCeviriDestination(
     @StringRes val labelRes: Int,
     val icon: ImageVector,
     val showInBottomBar: Boolean = true,
+    /** Alt cubukta farkli bir sorgu ile acilacaksa bu rota kullanilir. */
+    val bottomBarRoute: String? = null,
 ) {
     LIBRARY(
         route = "library",
         labelRes = R.string.nav_library,
         icon = Icons.AutoMirrored.Filled.List,
+    ),
+    HISTORY(
+        route = "history?tab={tab}",
+        labelRes = R.string.nav_history,
+        icon = Icons.Filled.DateRange,
+        bottomBarRoute = "history?tab=history",
     ),
     SOURCES(
         route = "sources",

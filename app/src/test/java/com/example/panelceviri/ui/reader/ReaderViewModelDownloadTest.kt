@@ -15,6 +15,7 @@ import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.InMemoryReadingProgressStore
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReaderThemeMode
@@ -22,6 +23,7 @@ import com.example.panelceviri.domain.reader.StreamProgress
 import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
+import com.example.panelceviri.domain.repository.ReadingHistoryRepository
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -127,6 +129,13 @@ class ReaderViewModelDownloadTest {
             }
         }
         val readerRepository = proxy<ReaderRepository> { _, _ -> defaultValue }
+        val historyRepository = object : ReadingHistoryRepository {
+            override fun observeAll(): Flow<List<ReadingHistory>> = flowOf(emptyList())
+            override suspend fun getAllOnce(): List<ReadingHistory> = emptyList()
+            override suspend fun record(entry: ReadingHistory) = Unit
+            override suspend fun delete(id: Long) = Unit
+            override suspend fun clear() = Unit
+        }
         val libraryRoot = temporaryFolder.newFolder("library")
         val staging = ChapterStaging(temporaryFolder.newFolder("staging"))
         val saver = ChapterSaver(
@@ -149,6 +158,7 @@ class ReaderViewModelDownloadTest {
             streamPageCache = cache,
             downloadManager = downloadManager,
             libraryRepository = repository,
+            historyRepository = historyRepository,
         )
 
         viewModel.loadStream(request)

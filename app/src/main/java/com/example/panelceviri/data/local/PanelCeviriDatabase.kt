@@ -6,8 +6,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
+import com.example.panelceviri.data.local.entity.LibraryCategoryEntity
+import com.example.panelceviri.data.local.entity.LibraryMangaCategoryEntity
+import com.example.panelceviri.data.local.entity.LibraryMangaEntity
 import com.example.panelceviri.data.local.entity.PageEntity
+import com.example.panelceviri.data.local.entity.ReadingHistoryEntity
 import com.example.panelceviri.data.local.entity.ReadingProgressEntity
+import com.example.panelceviri.data.local.entity.SourceChapterEntity
 import com.example.panelceviri.data.local.entity.StreamProgressEntity
 
 @Database(
@@ -17,8 +22,13 @@ import com.example.panelceviri.data.local.entity.StreamProgressEntity
         PageEntity::class,
         ReadingProgressEntity::class,
         StreamProgressEntity::class,
+        LibraryMangaEntity::class,
+        LibraryCategoryEntity::class,
+        LibraryMangaCategoryEntity::class,
+        SourceChapterEntity::class,
+        ReadingHistoryEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -33,8 +43,17 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
 
     abstract fun streamProgressDao(): StreamProgressDao
 
+    abstract fun libraryMangaDao(): LibraryMangaDao
+
+    abstract fun libraryCategoryDao(): LibraryCategoryDao
+
+    abstract fun sourceChapterDao(): SourceChapterDao
+
+    abstract fun readingHistoryDao(): ReadingHistoryDao
+
     companion object {
         const val NAME = "panelceviri.db"
+        const val DEFAULT_CATEGORY_NAME = "Varsayılan"
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {
@@ -101,6 +120,175 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                         PRIMARY KEY(`sourceId`, `chapterUrl`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * Takip edilen kutuphane, kaynak bolumleri ve okuma gecmisi. Mevcut v5
+         * tablolarina dokunulmaz. `"Varsayılan"` kategorisi migration icinde
+         * olusturulur; temiz kurulumda ayni isi `AppModule` callback'i yapar.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `library_manga` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sourceId` TEXT NOT NULL,
+                        `sourceRuntimeId` INTEGER NOT NULL,
+                        `mangaUrl` TEXT NOT NULL,
+                        `relativeUrl` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `coverUrl` TEXT,
+                        `author` TEXT,
+                        `description` TEXT,
+                        `status` INTEGER NOT NULL,
+                        `genresJson` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        `lastUpdatedAt` INTEGER NOT NULL,
+                        `lastCheckedAt` INTEGER,
+                        `updateFailCount` INTEGER NOT NULL,
+                        `sourceMissing` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_library_manga_sourceId_mangaUrl` " +
+                        "ON `library_manga` (`sourceId`, `mangaUrl`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_library_manga_sourceRuntimeId` " +
+                        "ON `library_manga` (`sourceRuntimeId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_library_manga_lastCheckedAt` " +
+                        "ON `library_manga` (`lastCheckedAt`)",
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `library_categories` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_library_categories_name` " +
+                        "ON `library_categories` (`name`)",
+                )
+                database.execSQL(
+                    "INSERT OR IGNORE INTO `library_categories` (`name`, `sortOrder`, `isDefault`) " +
+                        "VALUES ('$DEFAULT_CATEGORY_NAME', 0, 1)",
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `library_manga_categories` (
+                        `mangaId` INTEGER NOT NULL,
+                        `categoryId` INTEGER NOT NULL,
+                        PRIMARY KEY(`mangaId`, `categoryId`),
+                        FOREIGN KEY(`mangaId`) REFERENCES `library_manga`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`categoryId`) REFERENCES `library_categories`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_library_manga_categories_mangaId` " +
+                        "ON `library_manga_categories` (`mangaId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_library_manga_categories_categoryId` " +
+                        "ON `library_manga_categories` (`categoryId`)",
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `source_chapters` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mangaId` INTEGER NOT NULL,
+                        `chapterUrl` TEXT NOT NULL,
+                        `relativeUrl` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `chapterNumber` REAL NOT NULL,
+                        `dateUpload` INTEGER NOT NULL,
+                        `scanlator` TEXT,
+                        `read` INTEGER NOT NULL,
+                        `lastPageRead` INTEGER NOT NULL,
+                        `discoveredAt` INTEGER NOT NULL,
+                        `downloadedChapterId` INTEGER,
+                        `chapterMemo` TEXT,
+                        FOREIGN KEY(`mangaId`) REFERENCES `library_manga`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`downloadedChapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_source_chapters_mangaId_chapterUrl` " +
+                        "ON `source_chapters` (`mangaId`, `chapterUrl`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_chapters_mangaId` " +
+                        "ON `source_chapters` (`mangaId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_chapters_downloadedChapterId` " +
+                        "ON `source_chapters` (`downloadedChapterId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_chapters_discoveredAt` " +
+                        "ON `source_chapters` (`discoveredAt`)",
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `entryKey` TEXT NOT NULL,
+                        `isLocal` INTEGER NOT NULL,
+                        `chapterId` INTEGER,
+                        `sourceId` TEXT,
+                        `sourceRuntimeId` INTEGER,
+                        `mangaUrl` TEXT,
+                        `chapterUrl` TEXT,
+                        `relativeUrl` TEXT,
+                        `mangaTitle` TEXT NOT NULL,
+                        `chapterName` TEXT NOT NULL,
+                        `coverUrl` TEXT,
+                        `chapterNumber` REAL NOT NULL,
+                        `dateUpload` INTEGER NOT NULL,
+                        `scanlator` TEXT,
+                        `chapterMemo` TEXT,
+                        `lastPageIndex` INTEGER NOT NULL,
+                        `pageCount` INTEGER NOT NULL,
+                        `readAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_reading_history_entryKey` " +
+                        "ON `reading_history` (`entryKey`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reading_history_chapterId` " +
+                        "ON `reading_history` (`chapterId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reading_history_sourceId` " +
+                        "ON `reading_history` (`sourceId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reading_history_readAt` " +
+                        "ON `reading_history` (`readAt`)",
                 )
             }
         }

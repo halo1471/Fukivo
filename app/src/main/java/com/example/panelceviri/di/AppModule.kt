@@ -3,6 +3,8 @@ package com.example.panelceviri.di
 import android.content.Context
 import android.webkit.CookieManager
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.panelceviri.data.download.ChapterDownloadManager
 import com.example.panelceviri.data.download.ImageFetcher
 import com.example.panelceviri.data.files.ChapterSaver
@@ -11,21 +13,30 @@ import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.FolderDao
+import com.example.panelceviri.data.local.LibraryCategoryDao
+import com.example.panelceviri.data.local.LibraryMangaDao
 import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
+import com.example.panelceviri.data.local.ReadingHistoryDao
 import com.example.panelceviri.data.local.ReadingProgressDao
+import com.example.panelceviri.data.local.SourceChapterDao
 import com.example.panelceviri.data.local.StreamProgressDao
 import com.example.panelceviri.data.reader.RoomReadingProgressStore
 import com.example.panelceviri.data.reader.RoomStreamProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
 import com.example.panelceviri.data.repository.ReaderRepositoryImpl
+import com.example.panelceviri.data.repository.ReadingHistoryRepositoryImpl
+import com.example.panelceviri.data.repository.TrackedLibraryRepositoryImpl
 import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
 import com.example.panelceviri.data.settings.readerSettingsDataStore
+import com.example.panelceviri.data.updates.RoomLibraryUpdateStore
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
+import com.example.panelceviri.domain.repository.ReadingHistoryRepository
+import com.example.panelceviri.domain.repository.TrackedLibraryRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -52,7 +63,22 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_2_3,
             PanelCeviriDatabase.MIGRATION_3_4,
             PanelCeviriDatabase.MIGRATION_4_5,
-        ).build()
+            PanelCeviriDatabase.MIGRATION_5_6,
+        ).addCallback(defaultCategoryCallback).build()
+
+    /**
+     * Temiz kurulumda `"Varsayılan"` kategorisi. Migration yolu ayni kaydi
+     * `MIGRATION_5_6` icinde `INSERT OR IGNORE` ile olusturur.
+     */
+    private val defaultCategoryCallback = object : RoomDatabase.Callback() {
+        override fun onCreate(db: SupportSQLiteDatabase) {
+            super.onCreate(db)
+            db.execSQL(
+                "INSERT OR IGNORE INTO `library_categories` (`name`, `sortOrder`, `isDefault`) " +
+                    "VALUES ('${PanelCeviriDatabase.DEFAULT_CATEGORY_NAME}', 0, 1)",
+            )
+        }
+    }
 
     @Provides
     fun provideFolderDao(database: PanelCeviriDatabase): FolderDao = database.folderDao()
@@ -80,6 +106,51 @@ object AppModule {
     @Singleton
     fun provideStreamProgressStore(dao: StreamProgressDao): StreamProgressStore =
         RoomStreamProgressStore(dao)
+
+    @Provides
+    fun provideLibraryMangaDao(database: PanelCeviriDatabase): LibraryMangaDao =
+        database.libraryMangaDao()
+
+    @Provides
+    fun provideLibraryCategoryDao(database: PanelCeviriDatabase): LibraryCategoryDao =
+        database.libraryCategoryDao()
+
+    @Provides
+    fun provideSourceChapterDao(database: PanelCeviriDatabase): SourceChapterDao =
+        database.sourceChapterDao()
+
+    @Provides
+    fun provideReadingHistoryDao(database: PanelCeviriDatabase): ReadingHistoryDao =
+        database.readingHistoryDao()
+
+    @Provides
+    @Singleton
+    fun provideTrackedLibraryRepository(
+        database: PanelCeviriDatabase,
+        mangaDao: LibraryMangaDao,
+        categoryDao: LibraryCategoryDao,
+        sourceChapterDao: SourceChapterDao,
+        readingHistoryDao: ReadingHistoryDao,
+    ): TrackedLibraryRepository = TrackedLibraryRepositoryImpl(
+        database = database,
+        mangaDao = mangaDao,
+        categoryDao = categoryDao,
+        chapterDao = sourceChapterDao,
+        historyDao = readingHistoryDao,
+    )
+
+    @Provides
+    @Singleton
+    fun provideReadingHistoryRepository(
+        dao: ReadingHistoryDao,
+    ): ReadingHistoryRepository = ReadingHistoryRepositoryImpl(dao)
+
+    @Provides
+    @Singleton
+    fun provideRoomLibraryUpdateStore(
+        mangaDao: LibraryMangaDao,
+        chapterDao: SourceChapterDao,
+    ): RoomLibraryUpdateStore = RoomLibraryUpdateStore(mangaDao, chapterDao)
 
     @Provides
     @Singleton

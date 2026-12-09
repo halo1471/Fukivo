@@ -13,7 +13,10 @@ import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
+import com.example.panelceviri.domain.history.DebouncedHistoryRecorder
+import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.ChapterNavigator
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReaderThemeMode
@@ -22,6 +25,8 @@ import com.example.panelceviri.domain.reader.StreamProgress
 import com.example.panelceviri.domain.reader.StreamProgressStore
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
+import com.example.panelceviri.domain.repository.ReadingHistoryKey
+import com.example.panelceviri.domain.repository.ReadingHistoryRepository
 import com.example.panelceviri.ui.mangadetail.DownloadedChapterIndex
 import com.example.panelceviri.ui.mangadetail.DownloadedKey
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,8 +34,10 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -54,6 +61,7 @@ class ReaderViewModel @Inject constructor(
     private val streamPageCache: StreamPageCache,
     private val downloadManager: ChapterDownloadManager,
     private val libraryRepository: LibraryRepository,
+    private val historyRepository: ReadingHistoryRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -77,6 +85,12 @@ class ReaderViewModel @Inject constructor(
     private var streamPageList = listOf<DownloadPage>()
     private var streamRequest: StreamChapterRequest? = null
     private var cacheKey: ChapterCacheKey? = null
+    private var localChapter: Chapter? = null
+
+    private val historyRecorder = DebouncedHistoryRecorder<ReadingHistory>(
+        scope = viewModelScope,
+        writer = { entry -> historyRepository.record(entry) },
+    )
 
     init {
         viewModelScope.launch {
@@ -115,6 +129,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update { it.copy(isLoading = false, error = "Bölüm bulunamadı") }
                 return@launch
             }
+            localChapter = chapter
 
             val pages = readerRepository.getPages(chapterId)
             val siblings = readerRepository.getSiblingChapters(chapterId)
@@ -248,7 +263,7 @@ class ReaderViewModel @Inject constructor(
         if (changed) _state.update { it.copy(currentIndex = clamped) }
 
         when (_state.value.sourceKind) {
-            ReaderSourceKind.LOCAL -> if (changed) persistLocal(clamped)
+            ReaderSourceKind.LOCAL -> persistLocal(clamped)
             ReaderSourceKind.STREAM -> {
                 persistStream(clamped)
                 scheduleStreamPageLoads(clamped)
@@ -517,7 +532,24 @@ class ReaderViewModel @Inject constructor(
     private fun persistLocal(position: Int) {
         val chapterId = _state.value.chapterId
         if (chapterId == 0L) return
-        viewModelScope.launch { readingProgressStore.saveLastIndex(chapterId, position) }
+        val clamped = position.coerceAtLeast(0)
+        val pageCount = _state.value.pageCount
+        val chapter = localChapter
+        viewModelScope.launch {
+            readingProgressStore.saveLastIndex(chapterId, clamped)
+            if (chapter != null && pageCount > 0) {
+                val folderName = runCatching {
+                    libraryRepository.getFolder(chapter.folderId)?.name
+                }.getOrNull()
+                historyRecorder.submit(
+                    chapter.toHistoryEntry(
+                        lastPageIndex = clamped.coerceIn(0, pageCount - 1),
+                        pageCount = pageCount,
+                        mangaTitle = folderName?.takeIf { it.isNotBlank() } ?: chapter.title,
+                    ),
+                )
+            }
+        }
     }
 
     private fun persistStream(renderPosition: Int) {
@@ -536,18 +568,75 @@ class ReaderViewModel @Inject constructor(
         )
         progressSaveJob?.cancel()
         progressSaveJob = viewModelScope.launch { streamProgressStore.save(progress) }
+        historyRecorder.submit(request.toHistoryEntry(lastPageIndex, pageCount))
+    }
+
+    private fun Chapter.toHistoryEntry(
+        lastPageIndex: Int,
+        pageCount: Int,
+        mangaTitle: String,
+    ): ReadingHistory = ReadingHistory(
+        id = 0,
+        entryKey = ReadingHistoryKey.forChapter(sourceId, chapterUrl, id),
+        isLocal = true,
+        chapterId = id,
+        sourceId = sourceId,
+        sourceRuntimeId = null,
+        mangaUrl = mangaUrl,
+        chapterUrl = chapterUrl,
+        relativeUrl = null,
+        mangaTitle = mangaTitle,
+        chapterName = title,
+        coverUrl = null,
+        chapterNumber = -1f,
+        dateUpload = 0,
+        scanlator = null,
+        chapterMemo = null,
+        lastPageIndex = lastPageIndex,
+        pageCount = pageCount,
+        readAt = System.currentTimeMillis(),
+    )
+
+    private fun StreamChapterRequest.toHistoryEntry(
+        lastPageIndex: Int,
+        pageCount: Int,
+    ): ReadingHistory {
+        val original = originalChapter
+        return ReadingHistory(
+            id = 0,
+            entryKey = ReadingHistoryKey.forChapter(sourceId, chapterUrl, null),
+            isLocal = false,
+            chapterId = null,
+            sourceId = sourceId,
+            sourceRuntimeId = sourceRuntimeId,
+            mangaUrl = mangaUrl,
+            chapterUrl = chapterUrl,
+            relativeUrl = runCatching { original.url }.getOrNull(),
+            mangaTitle = mangaTitle.ifBlank { chapterName },
+            chapterName = chapterName,
+            coverUrl = runCatching { manga.thumbnail_url }.getOrNull(),
+            chapterNumber = runCatching { original.chapter_number }.getOrDefault(-1f),
+            dateUpload = runCatching { original.date_upload }.getOrDefault(0L),
+            scanlator = runCatching { original.scanlator }.getOrNull(),
+            chapterMemo = runCatching { original.memo.toString() }.getOrNull(),
+            lastPageIndex = lastPageIndex,
+            pageCount = pageCount,
+            readAt = System.currentTimeMillis(),
+        )
     }
 
     private fun resetStream() {
         streamPageList = emptyList()
         streamRequest = null
         cacheKey = null
+        localChapter = null
     }
 
     private fun resetStream(request: StreamChapterRequest, key: ChapterCacheKey) {
         streamPageList = emptyList()
         streamRequest = request
         cacheKey = key
+        localChapter = null
     }
 
     /** Okuyucuyu aydınlık/karanlık mod arasında değiştirir ve tercihi saklar. */
@@ -573,6 +662,9 @@ class ReaderViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        // Bekleyen gecmis kaydi iptal edilen viewModelScope yerine bagimsiz
+        // kapsamda `NonCancellable` ile tamamlanir.
+        historyRecorder.flushOnClear(historyFlushScope)
         cancelPrefetch()
         cancelRetry()
         loadJob?.cancel()
@@ -584,5 +676,6 @@ class ReaderViewModel @Inject constructor(
     private companion object {
         const val PREFETCH_AHEAD = 3
         const val MAX_CONCURRENT_DOWNLOADS = 3
+        val historyFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

@@ -59,6 +59,8 @@ data class MangaDetailState(
     val canDownload: Boolean = false,
     val error: SourceBrowseError? = null,
     val download: DownloadState? = null,
+    val libraryMangaId: Long? = null,
+    val isTracked: Boolean = false,
 ) {
     val title: String
         get() = info.title.ifBlank { initialTitle }

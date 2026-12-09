@@ -3,6 +3,9 @@ package com.example.panelceviri.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.settings.LibrarySettingsStore
+import com.example.panelceviri.data.updates.LibraryUpdateInterval
+import com.example.panelceviri.data.updates.LibraryUpdateScheduler
 import com.example.panelceviri.extension.ExtensionSettingsStore
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateScheduler
@@ -21,8 +24,10 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsStore: ExtensionSettingsStore,
+    private val librarySettingsStore: LibrarySettingsStore,
     private val streamPageCache: StreamPageCache,
     private val extensionUpdateScheduler: ExtensionUpdateScheduler,
+    private val libraryUpdateScheduler: LibraryUpdateScheduler,
 ) : ViewModel() {
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(
@@ -47,6 +52,28 @@ class SettingsViewModel @Inject constructor(
 
     fun setExtensionUpdateWifiOnly(enabled: Boolean) {
         viewModelScope.launch { extensionUpdateScheduler.setWifiOnly(enabled) }
+    }
+
+    val libraryUpdateInterval = librarySettingsStore.updateInterval
+        .map(LibraryUpdateInterval::fromValue)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUpdateInterval.TWELVE)
+
+    val libraryUpdateWifiOnly = librarySettingsStore.updateWifiOnly
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val libraryAutoDownload = librarySettingsStore.autoDownload
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setLibraryUpdateInterval(interval: LibraryUpdateInterval) {
+        viewModelScope.launch { libraryUpdateScheduler.setInterval(interval) }
+    }
+
+    fun setLibraryUpdateWifiOnly(enabled: Boolean) {
+        viewModelScope.launch { libraryUpdateScheduler.setWifiOnly(enabled) }
+    }
+
+    fun setLibraryAutoDownload(enabled: Boolean) {
+        viewModelScope.launch { librarySettingsStore.setAutoDownload(enabled) }
     }
 
     fun refreshStreamCacheSize() {
