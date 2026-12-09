@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.DownloadQueueEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.LibraryCategoryEntity
 import com.example.panelceviri.data.local.entity.LibraryMangaCategoryEntity
@@ -27,8 +28,9 @@ import com.example.panelceviri.data.local.entity.StreamProgressEntity
         LibraryMangaCategoryEntity::class,
         SourceChapterEntity::class,
         ReadingHistoryEntity::class,
+        DownloadQueueEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -50,6 +52,8 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun sourceChapterDao(): SourceChapterDao
 
     abstract fun readingHistoryDao(): ReadingHistoryDao
+
+    abstract fun downloadQueueDao(): DownloadQueueDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -289,6 +293,53 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_reading_history_readAt` " +
                         "ON `reading_history` (`readAt`)",
+                )
+            }
+        }
+
+        /**
+         * Kalıcı indirme kuyruğu. Mevcut v6 tablolarına dokunulmaz; yeni tablo
+         * boş başlar. Hedef klasör silinirse kuyruk satırı CASCADE ile gider.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_queue_items` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `queueOrder` INTEGER NOT NULL,
+                        `folderId` INTEGER NOT NULL,
+                        `chapterName` TEXT NOT NULL,
+                        `pageUrl` TEXT NOT NULL,
+                        `pageTitle` TEXT NOT NULL,
+                        `userAgent` TEXT NOT NULL,
+                        `sourceId` TEXT,
+                        `sourceRuntimeId` INTEGER,
+                        `mangaUrl` TEXT,
+                        `chapterUrl` TEXT,
+                        `chapterRelativeUrl` TEXT,
+                        `chapterMemo` TEXT,
+                        `captureImagesJson` TEXT,
+                        `downloadedPages` INTEGER NOT NULL,
+                        `totalPages` INTEGER NOT NULL,
+                        `failedPagesJson` TEXT,
+                        `errorMessage` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`folderId`) REFERENCES `folders`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_download_queue_items_status_queueOrder` " +
+                        "ON `download_queue_items` (`status`, `queueOrder`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_download_queue_items_folderId` " +
+                        "ON `download_queue_items` (`folderId`)",
                 )
             }
         }

@@ -1,6 +1,7 @@
 package com.example.panelceviri.data.download
 
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
+import com.example.panelceviri.domain.download.DownloadQueueKind
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -24,6 +25,8 @@ object ExtensionDownloadQueue {
     ): ChapterDownloadRequest {
         val chapterUrl = source.getChapterUrl(chapter)
 
+        val relativeUrl = runCatching { chapter.url }.getOrDefault("")
+
         return ChapterDownloadRequest(
             id = id,
             chapterName = chapter.name,
@@ -34,6 +37,10 @@ object ExtensionDownloadQueue {
             sourceId = sourceId,
             mangaUrl = source.getMangaUrl(manga),
             chapterUrl = chapterUrl,
+            kind = DownloadQueueKind.EXTENSION,
+            sourceRuntimeId = runCatching { source.id }.getOrNull(),
+            chapterRelativeUrl = relativeUrl.ifBlank { null },
+            chapterMemo = runCatching { chapter.memo.toString() }.getOrNull(),
         )
     }
 

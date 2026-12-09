@@ -82,6 +82,12 @@ enum class PanelCeviriDestination(
         icon = Icons.Filled.Search,
         showInBottomBar = false,
     ),
+    DOWNLOADS(
+        route = "downloads",
+        labelRes = R.string.nav_downloads,
+        icon = Icons.AutoMirrored.Filled.List,
+        showInBottomBar = false,
+    ),
     ;
 
     /** Bottom bar'da gösterilen hedefler. */

@@ -7,7 +7,8 @@ import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import com.example.panelceviri.data.download.ChapterDownloadManager
 import com.example.panelceviri.data.download.ChapterDownloadService
-import com.example.panelceviri.domain.download.DownloadPhase
+import com.example.panelceviri.data.download.DownloadQueueEvent
+import com.example.panelceviri.domain.download.DownloadQueueStatus
 import com.example.panelceviri.domain.download.DownloadState
 import com.example.panelceviri.domain.library.chapterUrlsAboveSelection
 import com.example.panelceviri.domain.model.Folder
@@ -119,6 +120,22 @@ class MangaDetailViewModel @Inject constructor(
         load()
         viewModelScope.launch {
             downloadManager.state.collect { download -> onDownloadState(download) }
+        }
+        viewModelScope.launch {
+            downloadManager.downloadCoordinator.events.collect { event -> onQueueEvent(event) }
+        }
+        viewModelScope.launch {
+            downloadManager.downloadCoordinator.items.collect { items ->
+                if (sourceKey.isBlank() || loadedMangaUrl.isBlank()) return@collect
+                val activeUrls = items.filter { item ->
+                    item.sourceId == sourceKey &&
+                        item.mangaUrl == loadedMangaUrl &&
+                        !item.chapterUrl.isNullOrBlank() &&
+                        item.status in ACTIVE_QUEUE_STATUSES
+                }.mapNotNull { it.chapterUrl }.toSet()
+                queuedUrls.clear()
+                queuedUrls.addAll(activeUrls)
+            }
         }
         viewModelScope.launch {
             manager.extensions.collect { extensions ->
@@ -463,10 +480,6 @@ class MangaDetailViewModel @Inject constructor(
             _messages.tryEmit("Önce bir klasör seçin.")
             return
         }
-        if (downloadManager.state.value.isActive) {
-            _messages.tryEmit("Başka bir indirme sürüyor.")
-            return
-        }
         if (current.selectedUrls.isEmpty()) {
             _messages.tryEmit("Önce bölüm seçin.")
             return
@@ -508,20 +521,32 @@ class MangaDetailViewModel @Inject constructor(
             return
         }
 
-        plan.forEach { planned ->
-            trackedRequestIds += planned.request.id
-            val chapterUrl = planned.request.chapterUrl.orEmpty()
-            requestChapterUrls[planned.request.id] = chapterUrl
-            if (chapterUrl.isNotBlank()) queuedUrls += chapterUrl
-        }
-
         downloadManager.reset()
         ChapterDownloadService.start(context)
-        plan.forEach { planned ->
-            downloadManager.enqueue(planned.request, planned.pageSource)
+        viewModelScope.launch {
+            var enqueuedCount = 0
+            plan.forEach { planned ->
+                val queueId = runCatching {
+                    downloadManager.enqueueAwaiting(planned.request, planned.pageSource)
+                }.getOrDefault(-1L)
+                if (queueId > 0L) {
+                    enqueuedCount += 1
+                    val trackedId = queueId.toString()
+                    trackedRequestIds += trackedId
+                    val chapterUrl = planned.request.chapterUrl.orEmpty()
+                    requestChapterUrls[trackedId] = chapterUrl
+                    if (chapterUrl.isNotBlank()) queuedUrls += chapterUrl
+                }
+            }
+            _state.update { MangaDetailReducer.selectionCleared(it) }
+            _messages.tryEmit(
+                if (enqueuedCount > 0) {
+                    "İndirme kuyruğa eklendi: $enqueuedCount bölüm."
+                } else {
+                    "Seçili bölümler zaten indirilmiş veya kuyrukta."
+                },
+            )
         }
-        _state.update { MangaDetailReducer.selectionCleared(it) }
-        _messages.tryEmit("İndirme kuyruğa eklendi: ${plan.size} bölüm.")
     }
 
     fun cancelDownload() {
@@ -547,42 +572,41 @@ class MangaDetailViewModel @Inject constructor(
     }
 
     private fun onDownloadState(download: DownloadState) {
-        val requestId = download.requestId
-
-        when (download.phase) {
-            DownloadPhase.DONE -> {
-                if (requestId != null && trackedRequestIds.remove(requestId)) {
-                    requestChapterUrls.remove(requestId)?.let { queuedUrls.remove(it) }
-                    _messages.tryEmit("Kaydedildi: ${download.chapterName}")
-                }
-            }
-
-            DownloadPhase.FAILED -> {
-                if (requestId != null && requestId in trackedRequestIds) {
-                    clearTrackedDownloads()
-                    _messages.tryEmit(download.message ?: "İndirme başarısız.")
-                }
-            }
-
-            DownloadPhase.CANCELLED -> {
-                if (requestId != null && requestId in trackedRequestIds) {
-                    clearTrackedDownloads()
-                    _messages.tryEmit("İndirme iptal edildi.")
-                }
-            }
-
-            else -> Unit
-        }
-
         val visible = download.takeIf {
             it.requestId != null && it.requestId in trackedRequestIds
         }
         _state.update { MangaDetailReducer.withDownload(it, visible) }
     }
 
+    private fun onQueueEvent(event: DownloadQueueEvent) {
+        val trackedId = event.itemId.toString()
+        if (trackedId !in trackedRequestIds) return
+        trackedRequestIds.remove(trackedId)
+        requestChapterUrls.remove(trackedId)?.let { queuedUrls.remove(it) }
+        when (event) {
+            is DownloadQueueEvent.Completed ->
+                _messages.tryEmit("Kaydedildi: ${event.chapterName}")
+
+            is DownloadQueueEvent.Failed ->
+                _messages.tryEmit(event.message ?: "İndirme başarısız.")
+
+            is DownloadQueueEvent.Cancelled ->
+                _messages.tryEmit("İndirme iptal edildi.")
+        }
+    }
+
     private fun clearTrackedDownloads() {
         trackedRequestIds.clear()
         requestChapterUrls.clear()
         queuedUrls.clear()
+    }
+
+    private companion object {
+        val ACTIVE_QUEUE_STATUSES = setOf(
+            DownloadQueueStatus.PENDING,
+            DownloadQueueStatus.DOWNLOADING,
+            DownloadQueueStatus.PAUSED,
+            DownloadQueueStatus.PARTIAL,
+        )
     }
 }

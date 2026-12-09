@@ -18,6 +18,14 @@ data class ChapterDownloadRequest(
     val sourceId: String? = null,
     val mangaUrl: String? = null,
     val chapterUrl: String? = null,
+    /** Kalıcı kuyruk türü; null ise sayfa kaynağından çıkarılır. */
+    val kind: DownloadQueueKind? = null,
+    /** Uzantı kaynak kimliği; süreç sonrası sayfa kaynağını yeniden kurmak için. */
+    val sourceRuntimeId: Long? = null,
+    /** Kaynaktaki göreli bölüm adresi; `SChapter.url` geri kazanımı için. */
+    val chapterRelativeUrl: String? = null,
+    /** `SChapter.memo` (JsonObject) alanının JSON metin yedeği. */
+    val chapterMemo: String? = null,
 )
 
 enum class DownloadPhase {

@@ -25,6 +25,7 @@ import androidx.navigation.navArgument
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.ui.capture.CaptureScreen
+import com.example.panelceviri.ui.downloads.DownloadsScreen
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
 import com.example.panelceviri.ui.extensions.ExtensionUpdateViewModel
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
@@ -111,6 +112,11 @@ fun PanelCeviriApp(
         ) {
             composable(PanelCeviriDestination.LIBRARY.route) {
                 LibraryScreen(
+                    onOpenDownloads = {
+                        navController.navigate(PanelCeviriDestination.DOWNLOADS.route) {
+                            launchSingleTop = true
+                        }
+                    },
                     onOpenChapter = { chapterId ->
                         navController.navigate("reader/$chapterId")
                     },
@@ -238,7 +244,15 @@ fun PanelCeviriApp(
                     onOpenExtensionStore = {
                         navController.navigate(PanelCeviriDestination.EXTENSION_STORE.route)
                     },
+                    onOpenDownloads = {
+                        navController.navigate(PanelCeviriDestination.DOWNLOADS.route) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
+            }
+            composable(PanelCeviriDestination.DOWNLOADS.route) {
+                DownloadsScreen()
             }
             composable(PanelCeviriDestination.EXTENSIONS.route) {
                 ExtensionsScreen(

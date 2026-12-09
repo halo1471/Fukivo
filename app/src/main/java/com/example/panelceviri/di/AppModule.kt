@@ -5,13 +5,19 @@ import android.webkit.CookieManager
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.panelceviri.data.download.AndroidWifiAvailability
 import com.example.panelceviri.data.download.ChapterDownloadManager
+import com.example.panelceviri.data.download.DownloadCoordinator
+import com.example.panelceviri.data.download.DownloadSourceResolver
+import com.example.panelceviri.data.download.ExtensionManagerDownloadSourceResolver
 import com.example.panelceviri.data.download.ImageFetcher
+import com.example.panelceviri.data.download.WifiAvailability
 import com.example.panelceviri.data.files.ChapterSaver
 import com.example.panelceviri.data.files.ChapterStaging
 import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.local.ChapterDao
+import com.example.panelceviri.data.local.DownloadQueueDao
 import com.example.panelceviri.data.local.FolderDao
 import com.example.panelceviri.data.local.LibraryCategoryDao
 import com.example.panelceviri.data.local.LibraryMangaDao
@@ -64,6 +70,7 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_3_4,
             PanelCeviriDatabase.MIGRATION_4_5,
             PanelCeviriDatabase.MIGRATION_5_6,
+            PanelCeviriDatabase.MIGRATION_6_7,
         ).addCallback(defaultCategoryCallback).build()
 
     /**
@@ -122,6 +129,10 @@ object AppModule {
     @Provides
     fun provideReadingHistoryDao(database: PanelCeviriDatabase): ReadingHistoryDao =
         database.readingHistoryDao()
+
+    @Provides
+    fun provideDownloadQueueDao(database: PanelCeviriDatabase): DownloadQueueDao =
+        database.downloadQueueDao()
 
     @Provides
     @Singleton
@@ -228,14 +239,16 @@ object AppModule {
     @Provides
     @Singleton
     fun provideChapterDownloadManager(
-        repository: LibraryRepository,
-        fetcher: ImageFetcher,
-        staging: ChapterStaging,
-        saver: ChapterSaver,
-    ): ChapterDownloadManager = ChapterDownloadManager(
-        repository = repository,
-        fetcher = fetcher,
-        staging = staging,
-        saver = saver,
-    )
+        coordinator: DownloadCoordinator,
+    ): ChapterDownloadManager = ChapterDownloadManager(coordinator)
+
+    @Provides
+    @Singleton
+    fun provideWifiAvailability(impl: AndroidWifiAvailability): WifiAvailability = impl
+
+    @Provides
+    @Singleton
+    fun provideDownloadSourceResolver(
+        impl: ExtensionManagerDownloadSourceResolver,
+    ): DownloadSourceResolver = impl
 }

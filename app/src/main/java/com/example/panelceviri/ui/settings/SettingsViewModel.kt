@@ -3,6 +3,7 @@ package com.example.panelceviri.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.settings.DownloadSettingsStore
 import com.example.panelceviri.data.settings.LibrarySettingsStore
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.data.updates.LibraryUpdateScheduler
@@ -31,6 +32,7 @@ class SettingsViewModel @Inject constructor(
     private val extensionUpdateScheduler: ExtensionUpdateScheduler,
     private val libraryUpdateScheduler: LibraryUpdateScheduler,
     private val readerSettingsStore: ReaderSettingsStore,
+    private val downloadSettingsStore: DownloadSettingsStore,
 ) : ViewModel() {
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(
@@ -88,6 +90,26 @@ class SettingsViewModel @Inject constructor(
 
     fun resetReaderSettings() {
         viewModelScope.launch { runCatching { readerSettingsStore.resetGlobal() } }
+    }
+
+    val downloadWifiOnly = downloadSettingsStore.wifiOnly
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val downloadMaxConcurrentChapters = downloadSettingsStore.maxConcurrentChapters
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            DownloadSettingsStore.DEFAULT_MAX_CONCURRENT_CHAPTERS,
+        )
+
+    fun setDownloadWifiOnly(enabled: Boolean) {
+        viewModelScope.launch { runCatching { downloadSettingsStore.setWifiOnly(enabled) } }
+    }
+
+    fun setDownloadMaxConcurrentChapters(count: Int) {
+        viewModelScope.launch {
+            runCatching { downloadSettingsStore.setMaxConcurrentChapters(count) }
+        }
     }
 
     fun refreshStreamCacheSize() {

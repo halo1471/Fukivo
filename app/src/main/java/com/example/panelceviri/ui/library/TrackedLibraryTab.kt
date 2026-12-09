@@ -74,6 +74,8 @@ fun TrackedLibraryTab(
     viewModel: TrackedLibraryViewModel,
     onOpenManga: (LibraryMangaCard) -> Unit,
     modifier: Modifier = Modifier,
+    downloadBadgeCount: Int = 0,
+    onOpenDownloads: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreateCategory by remember { mutableStateOf(false) }
@@ -124,6 +126,7 @@ fun TrackedLibraryTab(
                     }
                 }
             }
+            DownloadsBadgeIcon(count = downloadBadgeCount, onClick = onOpenDownloads)
         }
 
         Row(

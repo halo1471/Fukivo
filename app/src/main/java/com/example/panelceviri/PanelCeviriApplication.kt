@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.work.Configuration
+import com.example.panelceviri.data.download.DownloadCoordinator
 import com.example.panelceviri.data.download.ForegroundTracker
 import com.example.panelceviri.data.updates.LibraryUpdateScheduler
 import com.example.panelceviri.extension.ExtensionSettingsStore
@@ -33,6 +34,9 @@ class PanelCeviriApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var libraryUpdateScheduler: LibraryUpdateScheduler
 
+    @Inject
+    lateinit var downloadCoordinator: DownloadCoordinator
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(extensionUpdateWorkerFactory)
@@ -57,6 +61,7 @@ class PanelCeviriApplication : Application(), Configuration.Provider {
         }
         applicationScope.launch { extensionUpdateScheduler.restore() }
         applicationScope.launch { libraryUpdateScheduler.restore() }
+        applicationScope.launch { runCatching { downloadCoordinator.recoverOnStartup() } }
     }
 
     /** Foreground service kapisi icin uygulamanin on plan durumunu izler. */

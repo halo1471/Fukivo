@@ -80,6 +80,8 @@ fun DownloadsLibraryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
     onOpenChapter: (Long) -> Unit = {},
+    downloadBadgeCount: Int = 0,
+    onOpenDownloads: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -164,6 +166,9 @@ fun DownloadsLibraryScreen(
                             breadcrumb = state.breadcrumb,
                             onNavigate = viewModel::openFolder,
                         )
+                    },
+                    actions = {
+                        DownloadsBadgeIcon(count = downloadBadgeCount, onClick = onOpenDownloads)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,

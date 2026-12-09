@@ -84,12 +84,16 @@ class MainActivity : ComponentActivity() {
         intent?.getBooleanExtra(EXTRA_OPEN_LIBRARY_UPDATES, false) == true ->
             "history?tab=updates"
 
+        intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true ->
+            PanelCeviriDestination.DOWNLOADS.route
+
         else -> null
     }
 
     companion object {
         const val EXTRA_OPEN_EXTENSION_UPDATES = "open_extension_updates"
         const val EXTRA_OPEN_LIBRARY_UPDATES = "open_library_updates"
+        const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         private const val NOTIFICATION_REQUEST = 1001
     }
 }

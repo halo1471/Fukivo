@@ -1,7 +1,14 @@
 package com.example.panelceviri.ui.reader
 
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
 import com.example.panelceviri.data.download.ChapterDownloadManager
+import com.example.panelceviri.data.download.DownloadCoordinator
+import com.example.panelceviri.data.download.DownloadSourceResolver
+import com.example.panelceviri.data.download.ForegroundTracker
 import com.example.panelceviri.data.download.ImageFetcher
+import com.example.panelceviri.data.download.WifiAvailability
 import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ChapterSaver
@@ -12,8 +19,11 @@ import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.PageDao
+import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.PageEntity
+import com.example.panelceviri.data.settings.DownloadSettingsStore
 import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.InMemoryReadingProgressStore
@@ -147,12 +157,30 @@ class ReaderViewModelDownloadTest {
             fileStore = LibraryFileStore(libraryRoot),
             staging = staging,
         )
-        val downloadManager = ChapterDownloadManager(
-            repository = repository,
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val queueDb = Room.inMemoryDatabaseBuilder(appContext, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        queueDb.folderDao().insert(
+            FolderEntity(id = 1L, parentId = null, name = "Seri Adı", createdAt = 0L),
+        )
+        ForegroundTracker.activityStarted()
+        val coordinator = DownloadCoordinator(
+            database = queueDb,
+            queueDao = queueDb.downloadQueueDao(),
+            libraryRepository = repository,
             fetcher = ImageFetcher(OkHttpClient(), { null }),
             staging = staging,
             saver = saver,
+            sourceResolver = DownloadSourceResolver { _, _ -> null },
+            streamPageCache = cache,
+            downloadSettingsStore = DownloadSettingsStore(appContext),
+            wifiAvailability = object : WifiAvailability {
+                override val isOnWifi = MutableStateFlow(true)
+            },
+            context = appContext,
         )
+        val downloadManager = ChapterDownloadManager(coordinator)
         val viewModel = ReaderViewModel(
             readerRepository = readerRepository,
             readingProgressStore = InMemoryReadingProgressStore(),

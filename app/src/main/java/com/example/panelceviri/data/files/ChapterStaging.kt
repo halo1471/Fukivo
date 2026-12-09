@@ -50,6 +50,49 @@ class ChapterStaging(
         return directory
     }
 
+    /** Kalıcı kuyruk öğesi için deterministik geçici klasör (`queue-<id>`). */
+    fun tempDirectoryFor(queueItemId: Long): File {
+        if (!tempRoot.isDirectory && !tempRoot.mkdirs() && !tempRoot.isDirectory) {
+            throw IOException("Geçici klasör oluşturulamadı: ${tempRoot.absolutePath}")
+        }
+        val directory = File(tempRoot, "queue-$queueItemId")
+        if (!directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Geçici klasör oluşturulamadı: ${directory.absolutePath}")
+        }
+        return directory
+    }
+
+    /**
+     * Deterministik klasördeki `raw-####` dosyalarını tarar; bozuk/yarım
+     * dosyalar dışarıda bırakılır. Çağıran IO üzerinde çalıştırmalıdır.
+     */
+    fun scanStagedPages(tempDirectory: File): List<StagedPage> {
+        if (!tempDirectory.isDirectory) return emptyList()
+        val files = tempDirectory.listFiles().orEmpty()
+            .filter { it.isFile && it.name.startsWith("raw-") }
+            .sortedBy { it.name }
+        return files.mapNotNull { file ->
+            val format = ImageFormat.entries.firstOrNull { file.name.endsWith(".${it.extension}") }
+                ?: return@mapNotNull null
+            val indexPart = file.name.removePrefix("raw-").substringBefore('.')
+            val index = indexPart.toIntOrNull() ?: return@mapNotNull null
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@mapNotNull null
+            val detected = ImageTypeDetector.detect(bytes) ?: return@mapNotNull null
+            if (detected != format) return@mapNotNull null
+            val (width, height) = runCatching { ImageDimensions.read(file) }.getOrDefault(0 to 0)
+            // Boyut okunamasa da sihirli baytlar geçerliyse dosya sağlam sayılır;
+            // yarım yazılmış dosya detect aşamasında elenir.
+            StagedPage(
+                index = index,
+                file = file,
+                format = detected,
+                width = width,
+                height = height,
+                hash = Hashing.sha256(bytes),
+            )
+        }.sortedBy { it.index }
+    }
+
     fun delete(tempDirectory: File) {
         if (!tempDirectory.exists()) return
         tempDirectory.deleteRecursively()

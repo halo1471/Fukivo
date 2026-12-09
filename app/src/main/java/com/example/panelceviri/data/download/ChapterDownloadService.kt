@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.panelceviri.MainActivity
 import com.example.panelceviri.R
 import com.example.panelceviri.domain.download.DownloadPhase
 import com.example.panelceviri.domain.download.DownloadState
@@ -31,7 +32,7 @@ import kotlinx.coroutines.launch
 class ChapterDownloadService : Service() {
 
     @Inject
-    lateinit var manager: ChapterDownloadManager
+    lateinit var coordinator: DownloadCoordinator
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sawWork = false
@@ -39,17 +40,20 @@ class ChapterDownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(manager.state.value))
+        startForeground(NOTIFICATION_ID, buildNotification(coordinator.legacyState.value))
 
         scope.launch {
-            manager.state.collect { state ->
+            coordinator.legacyState.collect { state ->
                 if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
                     sawWork = true
                 }
                 val notificationManager =
                     getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
-                if (sawWork && !manager.hasPendingWork()) {
+                // Android 13+ bildirim izni reddi çökme üretmez.
+                runCatching {
+                    notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
+                }
+                if (sawWork && !coordinator.hasServiceWork()) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -59,9 +63,9 @@ class ChapterDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
-            manager.cancel()
+            coordinator.cancelActiveLaunch()
         } else {
-            manager.start()
+            coordinator.scheduleNow()
         }
         return START_NOT_STICKY
     }
@@ -80,6 +84,15 @@ class ChapterDownloadService : Service() {
             Intent(this, ChapterDownloadService::class.java).setAction(ACTION_CANCEL),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            REQUEST_OPEN_DOWNLOADS,
+            Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         val text = when {
             state.phase == DownloadPhase.PARTIAL ->
@@ -93,6 +106,7 @@ class ChapterDownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(getString(R.string.capture_download_notification_title))
             .setContentText(text)
+            .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setOngoing(state.isActive)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -126,6 +140,7 @@ class ChapterDownloadService : Service() {
         private const val CHANNEL_ID = "chapter_downloads"
         private const val NOTIFICATION_ID = 4101
         private const val REQUEST_CANCEL = 4102
+        private const val REQUEST_OPEN_DOWNLOADS = 4103
         private const val ACTION_CANCEL = "com.example.panelceviri.action.CANCEL_DOWNLOAD"
 
         fun start(context: Context) {

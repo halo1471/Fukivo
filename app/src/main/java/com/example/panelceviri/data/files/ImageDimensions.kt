@@ -9,8 +9,13 @@ object ImageDimensions {
 
     fun read(file: File): Pair<Int, Int> {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, options)
-        return options.outWidth.coerceAtLeast(0) to options.outHeight.coerceAtLeast(0)
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outWidth.coerceAtLeast(0) to options.outHeight.coerceAtLeast(0)
+        } catch (error: Exception) {
+            // Bozuk/yarım dosya tüm sayfa indirmesini düşürmemeli; boyut bilinmiyor sayılır.
+            0 to 0
+        }
     }
 }
 

@@ -174,7 +174,6 @@ class ChapterLibraryAutoDownloader @Inject constructor(
     override suspend fun download(series: LibrarySeriesRef, chapters: List<UpdateChapter>) {
         if (!ForegroundTracker.isInForeground) return
         if (chapters.isEmpty()) return
-        if (downloadManager.state.value.isActive) return
 
         val source = resolveSource(series) ?: return
         val folder = libraryRepository.ensureRootFolder(
@@ -210,7 +209,9 @@ class ChapterLibraryAutoDownloader @Inject constructor(
         )
         if (plan.isEmpty()) return
         ChapterDownloadService.start(context)
-        plan.forEach { downloadManager.enqueue(it.request, it.pageSource) }
+        plan.forEach { planned ->
+            runCatching { downloadManager.enqueueAwaiting(planned.request, planned.pageSource) }
+        }
     }
 
     private fun resolveSource(series: LibrarySeriesRef): HttpSource? =

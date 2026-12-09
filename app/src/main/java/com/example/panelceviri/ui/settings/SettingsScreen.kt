@@ -37,6 +37,7 @@ import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
+import com.example.panelceviri.ui.downloads.DownloadSettingsControls
 import com.example.panelceviri.ui.reader.ReaderSettingsScope
 import com.example.panelceviri.ui.reader.ReaderSettingsSheet
 import com.example.panelceviri.ui.reader.label
@@ -47,6 +48,7 @@ fun SettingsScreen(
     onOpenExtensions: () -> Unit,
     onOpenExtensionStore: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDownloads: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
@@ -57,6 +59,8 @@ fun SettingsScreen(
     val libraryUpdateWifiOnly by viewModel.libraryUpdateWifiOnly.collectAsStateWithLifecycle()
     val libraryAutoDownload by viewModel.libraryAutoDownload.collectAsStateWithLifecycle()
     val readerSettings by viewModel.readerSettings.collectAsStateWithLifecycle()
+    val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsStateWithLifecycle()
+    val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -169,6 +173,26 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setLibraryAutoDownload,
                 )
             }
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "İndirmeler", style = MaterialTheme.typography.titleMedium)
+            SettingsRow(
+                title = "İndirme kuyruğu",
+                subtitle = "İlerleme, duraklatma ve sıralama",
+                onClick = onOpenDownloads,
+            )
+            DownloadSettingsControls(
+                wifiOnly = downloadWifiOnly,
+                maxConcurrentChapters = downloadMaxConcurrent,
+                onWifiOnlyChange = viewModel::setDownloadWifiOnly,
+                onMaxConcurrentChange = viewModel::setDownloadMaxConcurrentChapters,
+            )
         }
 
         HorizontalDivider()

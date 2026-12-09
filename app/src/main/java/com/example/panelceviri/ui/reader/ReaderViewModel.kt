@@ -13,6 +13,7 @@ import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
+import com.example.panelceviri.domain.download.DownloadQueueKind
 import com.example.panelceviri.domain.history.DebouncedHistoryRecorder
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
@@ -485,7 +486,6 @@ class ReaderViewModel @Inject constructor(
     suspend fun downloadToFolder(folderId: Long, userAgent: String): Boolean {
         val request = streamRequest ?: error("Bu bölümü indir yalnızca stream bölümlerde kullanilir")
         if (_state.value.sourceKind != ReaderSourceKind.STREAM) error("Yerel bölüm zaten indirilmiş")
-        if (downloadManager.state.value.isActive) error("Başka bir indirme sürüyor.")
 
         val pageCount = _state.value.pageCount
         if (pageCount <= 0) error("Bölümde indirilecek sayfa bulunamadı")
@@ -510,6 +510,7 @@ class ReaderViewModel @Inject constructor(
             cachedPageList = pageList,
         )
         val chapterName = request.chapterName.ifBlank { "Bölüm" }
+        val originalChapter = request.originalChapter
         val downloadRequest = ChapterDownloadRequest(
             id = UUID.randomUUID().toString(),
             chapterName = chapterName,
@@ -521,10 +522,15 @@ class ReaderViewModel @Inject constructor(
             sourceId = request.sourceId,
             mangaUrl = request.mangaUrl,
             chapterUrl = request.chapterUrl,
+            kind = DownloadQueueKind.STREAM_CACHED,
+            sourceRuntimeId = request.sourceRuntimeId,
+            chapterRelativeUrl = runCatching { originalChapter.url }.getOrNull()
+                ?.takeIf { it.isNotBlank() },
+            chapterMemo = runCatching { originalChapter.memo.toString() }.getOrNull(),
         )
 
-        downloadManager.reset()
-        downloadManager.enqueue(downloadRequest, cachedPageSource)
+        val queueId = downloadManager.enqueueAwaiting(downloadRequest, cachedPageSource)
+        if (queueId < 0L) error("Hedef klasör bulunamadı")
         return true
     }
 
