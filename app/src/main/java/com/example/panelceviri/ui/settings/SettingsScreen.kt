@@ -37,6 +37,9 @@ import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
+import com.example.panelceviri.ui.reader.ReaderSettingsScope
+import com.example.panelceviri.ui.reader.ReaderSettingsSheet
+import com.example.panelceviri.ui.reader.label
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,7 +56,9 @@ fun SettingsScreen(
     val libraryUpdateInterval by viewModel.libraryUpdateInterval.collectAsStateWithLifecycle()
     val libraryUpdateWifiOnly by viewModel.libraryUpdateWifiOnly.collectAsStateWithLifecycle()
     val libraryAutoDownload by viewModel.libraryAutoDownload.collectAsStateWithLifecycle()
+    val readerSettings by viewModel.readerSettings.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
+    var showReaderSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
@@ -172,6 +177,21 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(text = "Okuyucu", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "${readerSettings.readingMode.label()} • ${readerSettings.backgroundMode.label()} arka plan",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { showReaderSettings = true }) { Text("Okuyucu ayarları") }
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(text = "Stream önbelleği", style = MaterialTheme.typography.titleMedium)
             Text(
                 text = Formatter.formatFileSize(context, streamCacheBytes) +
@@ -222,6 +242,19 @@ fun SettingsScreen(
                 ) { Text("Önbelleği temizle") }
             },
             dismissButton = { TextButton(onClick = { confirmClearStreamCache = false }) { Text("İptal") } },
+        )
+    }
+
+    if (showReaderSettings) {
+        ReaderSettingsSheet(
+            values = readerSettings,
+            scope = ReaderSettingsScope.GLOBAL,
+            onScopeChange = {},
+            showScopeToggle = false,
+            seriesAvailable = false,
+            onPatch = viewModel::updateReaderSettings,
+            onResetGlobal = viewModel::resetReaderSettings,
+            onDismiss = { showReaderSettings = false },
         )
     }
 }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,16 +21,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +67,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +91,16 @@ import coil.request.ImageRequest
 import com.example.panelceviri.R
 import com.example.panelceviri.data.download.ChapterDownloadService
 import com.example.panelceviri.data.download.ForegroundTracker
+import com.example.panelceviri.domain.reader.ReaderBackgroundMode
+import com.example.panelceviri.domain.reader.ReaderReadingMode
+import com.example.panelceviri.domain.reader.ReaderSettings
+import com.example.panelceviri.domain.reader.ReaderTapAction
+import com.example.panelceviri.domain.reader.ReaderTransitionAnimation
+import com.example.panelceviri.domain.reader.hasNeutralColorFilter
+import com.example.panelceviri.domain.reader.readerColorMatrixValues
+import com.example.panelceviri.domain.reader.readerVolumeDirection
+import com.example.panelceviri.domain.reader.resolveReaderTapAction
+import com.example.panelceviri.domain.reader.resolveReaderVolumeAction
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.cloudflare.CloudflareActivity
 import com.example.panelceviri.ui.library.FolderPickerDialog
@@ -130,8 +153,35 @@ fun ReaderScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
-    val readerDark = state.themeMode.isDark(systemDark)
-    val readerBackground = if (readerDark) Color.Black else Color.White
+    val settings = state.settings
+    val themeDark = state.themeMode.isDark(systemDark)
+    val readerDark = when (settings.backgroundMode) {
+        ReaderBackgroundMode.AUTO -> themeDark
+        ReaderBackgroundMode.BLACK,
+        ReaderBackgroundMode.GRAY -> true
+
+        ReaderBackgroundMode.WHITE -> false
+    }
+    val readerBackground = when (settings.backgroundMode) {
+        ReaderBackgroundMode.AUTO ->
+            if (themeDark) Color.Black else Color.White
+
+        ReaderBackgroundMode.BLACK -> Color.Black
+        ReaderBackgroundMode.WHITE -> Color.White
+        ReaderBackgroundMode.GRAY -> Color(0xFF757575)
+    }
+    val effectiveMode = settings.readingMode
+    val isPagedHorizontal =
+        effectiveMode == ReaderReadingMode.PAGED_LTR || effectiveMode == ReaderReadingMode.PAGED_RTL
+    val isPagedVertical = effectiveMode == ReaderReadingMode.PAGED_VERTICAL
+    val isPaged = isPagedHorizontal || isPagedVertical
+    val colorFilter = remember(settings) {
+        if (settings.hasNeutralColorFilter()) {
+            null
+        } else {
+            ColorFilter.colorMatrix(ColorMatrix(readerColorMatrixValues(settings)))
+        }
+    }
 
     LaunchedEffect(target) {
         when (target) {
@@ -152,6 +202,9 @@ fun ReaderScreen(
     var cloudflareRetryPosition by remember(target) { mutableStateOf<Int?>(null) }
     var cloudflareRetryReload by remember(target) { mutableStateOf(false) }
     var showFolderPicker by remember(target) { mutableStateOf(false) }
+    var showSettingsSheet by remember(target) { mutableStateOf(false) }
+    var settingsScope by remember(target) { mutableStateOf(ReaderSettingsScope.SERIES) }
+    var pendingChapterAction by remember(target) { mutableStateOf<ReaderTapAction?>(null) }
 
     val cloudflareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -196,21 +249,154 @@ fun ReaderScreen(
     }
 
     val listState = rememberLazyListState()
+    val currentPageCount by rememberUpdatedState(state.pageCount)
+    val horizontalPagerState = rememberPagerState(initialPage = 0) {
+        currentPageCount.coerceAtLeast(1)
+    }
+    val verticalPagerState = rememberPagerState(initialPage = 0) {
+        currentPageCount.coerceAtLeast(1)
+    }
+    var activePagerScale by remember(target, effectiveMode) { mutableFloatStateOf(1f) }
     // Kaydedilen konuma kaydırma bitmeden ilerlemeyi yazma; aksi hâlde
     // ilk karedeki 0. index kayıtlı ilerlemenin üzerine yazılabilir.
+    // Mod değişiminde de aynı koruma geçerlidir; pager da restore edilir.
     val readerKey = state.readerKey.ifBlank { "local-${state.chapterId}" }
-    var restoreCompleted by remember(readerKey) { mutableStateOf(false) }
-    LaunchedEffect(state.pages, state.restoredPosition) {
-        if (state.pages.isNotEmpty()) {
-            listState.scrollToItem(state.restorePosition)
-            restoreCompleted = true
+    var restoreCompleted by remember(readerKey, effectiveMode) { mutableStateOf(false) }
+    LaunchedEffect(effectiveMode, readerKey, state.pages.isNotEmpty(), restoreCompleted) {
+        if (restoreCompleted || state.pages.isEmpty() || state.isLoading) return@LaunchedEffect
+        val targetIndex = state.currentIndex.coerceIn(0, state.pages.lastIndex)
+        when (effectiveMode) {
+            ReaderReadingMode.PAGED_LTR, ReaderReadingMode.PAGED_RTL ->
+                horizontalPagerState.scrollToPage(targetIndex)
+
+            ReaderReadingMode.PAGED_VERTICAL ->
+                verticalPagerState.scrollToPage(targetIndex)
+
+            else -> listState.scrollToItem(targetIndex)
         }
+        restoreCompleted = true
     }
-    LaunchedEffect(listState, restoreCompleted) {
-        if (!restoreCompleted) return@LaunchedEffect
+    LaunchedEffect(listState, effectiveMode, restoreCompleted) {
+        if (!restoreCompleted || isPaged) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { viewModel.onPageVisible(it) }
+    }
+    LaunchedEffect(horizontalPagerState, effectiveMode, restoreCompleted) {
+        if (!restoreCompleted || !isPagedHorizontal) return@LaunchedEffect
+        snapshotFlow { horizontalPagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { viewModel.onPageVisible(it) }
+    }
+    LaunchedEffect(verticalPagerState, effectiveMode, restoreCompleted) {
+        if (!restoreCompleted || !isPagedVertical) return@LaunchedEffect
+        snapshotFlow { verticalPagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { viewModel.onPageVisible(it) }
+    }
+
+    fun navigateRelativePage(delta: Int) {
+        val current = state
+        if (current.pageCount <= 0) return
+        val targetIndex = (current.currentIndex + delta).coerceIn(0, current.pageCount - 1)
+        if (targetIndex == current.currentIndex) return
+        val animate = settings.transitionAnimation != ReaderTransitionAnimation.NONE
+        scope.launch {
+            when (effectiveMode) {
+                ReaderReadingMode.PAGED_LTR, ReaderReadingMode.PAGED_RTL ->
+                    if (animate) {
+                        horizontalPagerState.animateScrollToPage(targetIndex)
+                    } else {
+                        horizontalPagerState.scrollToPage(targetIndex)
+                    }
+
+                ReaderReadingMode.PAGED_VERTICAL ->
+                    if (animate) {
+                        verticalPagerState.animateScrollToPage(targetIndex)
+                    } else {
+                        verticalPagerState.scrollToPage(targetIndex)
+                    }
+
+                else -> if (animate) {
+                    listState.animateScrollToItem(targetIndex)
+                } else {
+                    listState.scrollToItem(targetIndex)
+                }
+            }
+        }
+    }
+
+    fun handleReaderAction(action: ReaderTapAction) {
+        when (action) {
+            ReaderTapAction.TOGGLE_CHROME -> viewModel.toggleChrome()
+            ReaderTapAction.PREVIOUS -> navigateRelativePage(-1)
+            ReaderTapAction.NEXT -> navigateRelativePage(1)
+            ReaderTapAction.PREVIOUS_CHAPTER ->
+                state.previousChapterId?.let(onOpenChapter)
+
+            ReaderTapAction.NEXT_CHAPTER ->
+                state.nextChapterId?.let(onOpenChapter)
+
+            ReaderTapAction.CONFIRM_PREVIOUS_CHAPTER,
+            ReaderTapAction.CONFIRM_NEXT_CHAPTER -> pendingChapterAction = action
+
+            ReaderTapAction.NONE -> Unit
+        }
+    }
+
+    fun handleTapFraction(normalizedX: Float, normalizedY: Float) {
+        handleReaderAction(
+            resolveReaderTapAction(
+                zone = settings.tapZone,
+                invertTapZones = settings.invertTapZones,
+                isRtl = effectiveMode == ReaderReadingMode.PAGED_RTL,
+                normalizedX = normalizedX,
+                normalizedY = normalizedY,
+                isFirstPage = state.currentIndex <= 0,
+                isLastPage = state.currentIndex >= state.pageCount - 1,
+                hasPreviousChapter = state.previousChapterId != null,
+                hasNextChapter = state.nextChapterId != null,
+                warnOnChapterTransition = settings.warnOnChapterTransition,
+            ),
+        )
+    }
+
+    fun handleVolumeKey(isVolumeUp: Boolean) {
+        handleReaderAction(
+            resolveReaderVolumeAction(
+                direction = readerVolumeDirection(isVolumeUp),
+                isFirstPage = state.currentIndex <= 0,
+                isLastPage = state.currentIndex >= state.pageCount - 1,
+                hasPreviousChapter = state.previousChapterId != null,
+                hasNextChapter = state.nextChapterId != null,
+                warnOnChapterTransition = settings.warnOnChapterTransition,
+            ),
+        )
+    }
+
+    val latestHandleVolume by rememberUpdatedState { isVolumeUp: Boolean ->
+        handleVolumeKey(isVolumeUp)
+    }
+    val latestSettings by rememberUpdatedState(settings)
+    val latestShowSettingsSheet by rememberUpdatedState(showSettingsSheet)
+    val latestShowFolderPicker by rememberUpdatedState(showFolderPicker)
+    DisposableEffect(Unit) {
+        val volumeHandler: (Boolean, Boolean, Int) -> Boolean = handler@{ isVolumeUp, actionDown, repeatCount ->
+            if (!latestSettings.volumeKeysNavigate ||
+                latestShowSettingsSheet ||
+                latestShowFolderPicker
+            ) {
+                return@handler false
+            }
+            if (actionDown && repeatCount == 0) {
+                latestHandleVolume(isVolumeUp)
+            }
+            // ACTION_DOWN (tekrarlar dahil) ve ACTION_UP birlikte tüketilir;
+            // böylece tuş bırakıldığında sistem ses çubuğu çıkmaz.
+            true
+        }
+        ReaderVolumeKeyBridge.register(volumeHandler)
+        onDispose { ReaderVolumeKeyBridge.unregister(volumeHandler) }
     }
 
     // Tam ekran sistem çubukları ve okuyucu temasına uygun çubuk ikonları
@@ -238,6 +424,20 @@ fun ReaderScreen(
             insetsController?.isAppearanceLightNavigationBars = !systemDark
         }
     }
+    val activity = remember(view.context) { view.context.findActivity() }
+    val previousOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    DisposableEffect(settings.screenOrientation, activity) {
+        activity?.requestedOrientation = settings.screenOrientation.toActivityInfo()
+        onDispose {
+            activity?.requestedOrientation = previousOrientation
+        }
+    }
+    DisposableEffect(settings.keepScreenOn, view) {
+        view.keepScreenOn = settings.keepScreenOn
+        onDispose { view.keepScreenOn = false }
+    }
     PanelCeviriTheme(darkTheme = readerDark, dynamicColor = false) {
         Scaffold(
             modifier = modifier.fillMaxSize(),
@@ -253,11 +453,13 @@ fun ReaderScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                 )
-                                Text(
-                                    text = state.progressLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                if (settings.showPageNumber) {
+                                    Text(
+                                        text = state.progressLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         },
                         navigationIcon = {
@@ -274,8 +476,14 @@ fun ReaderScreen(
                                     Text("Bu bölümü indir")
                                 }
                             }
+                            IconButton(onClick = { showSettingsSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "Okuyucu ayarları",
+                                )
+                            }
                             IconButton(
-                                onClick = { viewModel.toggleTheme(currentlyDark = readerDark) },
+                                onClick = { viewModel.toggleTheme(currentlyDark = themeDark) },
                             ) {
                                 Icon(
                                     painter = painterResource(
@@ -305,22 +513,27 @@ fun ReaderScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (state.fullscreen) PaddingValues(0.dp) else innerPadding)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { viewModel.toggleChrome() })
-                    },
+                    .padding(if (state.fullscreen) PaddingValues(0.dp) else innerPadding),
             ) {
                 when {
                     state.isLoading -> {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = { viewModel.toggleChrome() })
+                                },
                             contentAlignment = Alignment.Center,
                         ) { CircularProgressIndicator() }
                     }
 
                     state.error != null -> {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = { viewModel.toggleChrome() })
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -342,34 +555,124 @@ fun ReaderScreen(
                     }
 
                     else -> {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(0.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                        ) {
-                            items(
-                                items = state.pages,
-                                key = { it.id },
-                            ) { page ->
-                                ZoomablePage(
-                                    page = page,
-                                    onSingleTap = { viewModel.toggleChrome() },
-                                    onRetry = { viewModel.retryPage(page.position) },
-                                    onVerify = { verifyCloudflare(page.position) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                        when (effectiveMode) {
+                            ReaderReadingMode.PAGED_LTR, ReaderReadingMode.PAGED_RTL -> {
+                                HorizontalPager(
+                                    state = horizontalPagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    reverseLayout = effectiveMode == ReaderReadingMode.PAGED_RTL,
+                                    userScrollEnabled = settings.disableZoom || activePagerScale <= 1.01f,
+                                    beyondViewportPageCount = 1,
+                                    key = { pageIndex -> state.pages[pageIndex].id },
+                                ) { pageIndex ->
+                                    if (pageIndex in state.pages.indices) {
+                                        val readerPage = state.pages[pageIndex]
+                                        ZoomablePage(
+                                            page = readerPage,
+                                            settings = settings,
+                                            colorFilter = colorFilter,
+                                            onTapFraction = { normalizedX, normalizedY -> handleTapFraction(normalizedX, normalizedY) },
+                                            onRetry = { viewModel.retryPage(readerPage.position) },
+                                            onVerify = { verifyCloudflare(readerPage.position) },
+                                            modifier = Modifier.fillMaxSize(),
+                                            pagerFit = true,
+                                            onScaleChanged = { scale ->
+                                                if (pageIndex == state.currentIndex) {
+                                                    activePagerScale = scale
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
                             }
 
-                            item(key = "chapter-end") {
-                                ChapterEndActions(
-                                    hasNext = state.hasNext,
-                                    hasPrevious = state.hasPrevious,
-                                    onNext = { state.nextChapterId?.let(onOpenChapter) },
-                                    onPrevious = { state.previousChapterId?.let(onOpenChapter) },
-                                )
+                            ReaderReadingMode.PAGED_VERTICAL -> {
+                                VerticalPager(
+                                    state = verticalPagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    userScrollEnabled = settings.disableZoom || activePagerScale <= 1.01f,
+                                    beyondViewportPageCount = 1,
+                                    key = { pageIndex -> state.pages[pageIndex].id },
+                                ) { pageIndex ->
+                                    if (pageIndex in state.pages.indices) {
+                                        val readerPage = state.pages[pageIndex]
+                                        ZoomablePage(
+                                            page = readerPage,
+                                            settings = settings,
+                                            colorFilter = colorFilter,
+                                            onTapFraction = { normalizedX, normalizedY -> handleTapFraction(normalizedX, normalizedY) },
+                                            onRetry = { viewModel.retryPage(readerPage.position) },
+                                            onVerify = { verifyCloudflare(readerPage.position) },
+                                            modifier = Modifier.fillMaxSize(),
+                                            pagerFit = true,
+                                            onScaleChanged = { scale ->
+                                                if (pageIndex == state.currentIndex) {
+                                                    activePagerScale = scale
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                val stripSpacing =
+                                    if (effectiveMode == ReaderReadingMode.SPACED_LONG_STRIP) 16.dp else 0.dp
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(0.dp),
+                                    verticalArrangement = Arrangement.spacedBy(stripSpacing),
+                                ) {
+                                    items(
+                                        items = state.pages,
+                                        key = { it.id },
+                                    ) { page ->
+                                        ZoomablePage(
+                                            page = page,
+                                            settings = settings,
+                                            colorFilter = colorFilter,
+                                            onTapFraction = { normalizedX, normalizedY -> handleTapFraction(normalizedX, normalizedY) },
+                                            onRetry = { viewModel.retryPage(page.position) },
+                                            onVerify = { verifyCloudflare(page.position) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            pagerFit = false,
+                                        )
+                                    }
+
+                                    item(key = "chapter-end") {
+                                        ChapterEndActions(
+                                            hasNext = state.hasNext,
+                                            hasPrevious = state.hasPrevious,
+                                            onNext = { state.nextChapterId?.let(onOpenChapter) },
+                                            onPrevious = { state.previousChapterId?.let(onOpenChapter) },
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+
+                if (settings.showPageNumber && !state.isLoading && state.error == null &&
+                    (state.fullscreen || !state.toolbarVisible) && state.pageCount > 0
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { viewModel.toggleChrome() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = state.progressLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
                     }
                 }
             }
@@ -421,25 +724,88 @@ fun ReaderScreen(
                 },
             )
         }
+
+        pendingChapterAction?.let { action ->
+            val isNext = action == ReaderTapAction.CONFIRM_NEXT_CHAPTER
+            AlertDialog(
+                onDismissRequest = { pendingChapterAction = null },
+                title = { Text(if (isNext) "Sonraki bölüme geçilsin mi?" else "Önceki bölüme geçilsin mi?") },
+                text = {
+                    Text(
+                        if (isNext) {
+                            "Bölüm sonuna ulaştınız. Sonraki bölüme geçmek üzeresiniz."
+                        } else {
+                            "Bölüm başına ulaştınız. Önceki bölüme geçmek üzeresiniz."
+                        },
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingChapterAction = null
+                            handleReaderAction(
+                                if (isNext) ReaderTapAction.NEXT_CHAPTER else ReaderTapAction.PREVIOUS_CHAPTER,
+                            )
+                        },
+                    ) { Text("Geç") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingChapterAction = null }) { Text("İptal") }
+                },
+            )
+        }
+
+        if (showSettingsSheet) {
+            val effectiveScope =
+                if (state.seriesKey == null) ReaderSettingsScope.GLOBAL else settingsScope
+            ReaderSettingsSheet(
+                values = if (effectiveScope == ReaderSettingsScope.SERIES) {
+                    state.settings
+                } else {
+                    state.globalSettings
+                },
+                scope = effectiveScope,
+                onScopeChange = { settingsScope = it },
+                showScopeToggle = true,
+                seriesAvailable = state.seriesKey != null,
+                onPatch = { patched -> viewModel.updateReaderSettings(effectiveScope, patched) },
+                onResetSeries = { viewModel.resetSeriesSettings() },
+                onResetGlobal = { viewModel.resetGlobalSettings() },
+                onDismiss = { showSettingsSheet = false },
+            )
+        }
     }
 }
 
 @Composable
 private fun ZoomablePage(
     page: ReaderPage,
-    onSingleTap: () -> Unit,
+    settings: ReaderSettings,
+    colorFilter: ColorFilter?,
+    onTapFraction: (Float, Float) -> Unit,
     onRetry: () -> Unit,
     onVerify: () -> Unit,
     modifier: Modifier = Modifier,
+    pagerFit: Boolean = false,
+    onScaleChanged: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val currentOnSingleTap by rememberUpdatedState(onSingleTap)
+    val currentOnTapFraction by rememberUpdatedState(onTapFraction)
+    val widthFraction = settings.minWidthPercent.coerceIn(50, 100) / 100f
 
     when (page.pageState) {
         ReaderPageState.PENDING -> {
             Box(
-                modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
+                modifier = (if (pagerFit) modifier else Modifier.fillMaxWidth(widthFraction).height(PENDING_PAGE_HEIGHT))
+                    .pointerInput(page.path, pagerFit) {
+                        detectTapGestures(onTap = { offset ->
+                            currentOnTapFraction(
+                                if (size.width > 0) offset.x / size.width else 0.5f,
+                                if (size.height > 0) offset.y / size.height else 0.5f,
+                            )
+                        })
+                    },
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
             return
@@ -451,7 +817,15 @@ private fun ZoomablePage(
                 onVerify = onVerify,
                 cloudflare = page.cloudflare,
                 message = page.message,
-                modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
+                modifier = (if (pagerFit) modifier else Modifier.fillMaxWidth(widthFraction).height(PENDING_PAGE_HEIGHT))
+                    .pointerInput(page.path, pagerFit) {
+                        detectTapGestures(onTap = { offset ->
+                            currentOnTapFraction(
+                                if (size.width > 0) offset.x / size.width else 0.5f,
+                                if (size.height > 0) offset.y / size.height else 0.5f,
+                            )
+                        })
+                    },
             )
             return
         }
@@ -459,11 +833,21 @@ private fun ZoomablePage(
         ReaderPageState.READY -> Unit
     }
 
-    BoxWithConstraints(modifier = modifier) {
-        val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
+    BoxWithConstraints(
+        modifier = modifier.then(if (settings.cropBorders) Modifier.clipToBounds() else Modifier),
+    ) {
+        val containerWidthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
+        val widthPx = (containerWidthPx * widthFraction).toInt().coerceAtLeast(1)
 
         var scale by remember(page.path) { mutableFloatStateOf(1f) }
         var retryKey by remember(page.path) { mutableIntStateOf(0) }
+        LaunchedEffect(settings.disableZoom) {
+            if (settings.disableZoom) scale = 1f
+        }
+        LaunchedEffect(scale, page.path) {
+            onScaleChanged(scale)
+        }
+        val cropFactor = if (settings.cropBorders) 1.05f else 1f
 
         // Downsampling: genişliğe göre boyutlandır. Çok uzun sayfalarda
         // yüksekliği de sınırlayarak bellekte tek bir dev bitmap oluşmasını engelle.
@@ -488,40 +872,62 @@ private fun ZoomablePage(
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer(scaleX = scale, scaleY = scale)
-                .pointerInput(page.path) {
+                .align(Alignment.Center)
+                .fillMaxWidth(widthFraction)
+                .then(if (pagerFit) Modifier.fillMaxHeight() else Modifier)
+                .graphicsLayer(scaleX = scale * cropFactor, scaleY = scale * cropFactor)
+                .pointerInput(page.path, settings.disableZoom, settings.disableDoubleTapZoom) {
                     detectTapGestures(
-                        onTap = { currentOnSingleTap() },
-                        onDoubleTap = { scale = if (scale > 1f) 1f else 2f },
+                        onTap = { offset ->
+                            currentOnTapFraction(
+                                if (size.width > 0) offset.x / size.width else 0.5f,
+                                if (size.height > 0) offset.y / size.height else 0.5f,
+                            )
+                        },
+                        onDoubleTap = if (!settings.disableZoom && !settings.disableDoubleTapZoom) {
+                            { scale = if (scale > 1f) 1f else 2f }
+                        } else {
+                            null
+                        },
                     )
                 }
-                .pointerInput(page.path) {
-                    // Yalnızca iki parmaklı yakınlaştırmayı tüket; tek parmak
-                    // dikey kaydırma LazyColumn'a kalsın.
-                    awaitEachGesture {
-                        var event = awaitPointerEvent()
-                        while (event.changes.any { it.pressed }) {
-                            if (event.changes.count { it.pressed } >= 2) {
-                                val zoomChange = event.calculateZoom()
-                                if (zoomChange != 1f) {
-                                    scale = (scale * zoomChange).coerceIn(1f, MAX_SCALE)
+                .then(
+                    if (!settings.disableZoom) {
+                        Modifier.pointerInput(page.path) {
+                            // Yalnızca iki parmaklı yakınlaştırmayı tüket; tek parmak
+                            // dikey kaydırma LazyColumn'a kalsın.
+                            awaitEachGesture {
+                                var event = awaitPointerEvent()
+                                while (event.changes.any { it.pressed }) {
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        if (zoomChange != 1f) {
+                                            scale = (scale * zoomChange).coerceIn(1f, MAX_SCALE)
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                    event = awaitPointerEvent()
                                 }
-                                event.changes.forEach { it.consume() }
                             }
-                            event = awaitPointerEvent()
                         }
-                    }
-                },
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             SubcomposeAsyncImage(
                 model = request,
                 contentDescription = null,
-                modifier = Modifier.fillMaxWidth(),
-                contentScale = ContentScale.FillWidth,
+                modifier = if (pagerFit) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+                contentScale = if (pagerFit) ContentScale.Fit else ContentScale.FillWidth,
+                colorFilter = colorFilter,
                 loading = {
                     Box(
-                        modifier = Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT),
+                        modifier = if (pagerFit) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxWidth().height(PENDING_PAGE_HEIGHT)
+                        },
                         contentAlignment = Alignment.Center,
                     ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
                 },
@@ -612,7 +1018,8 @@ private fun ChapterEndActions(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

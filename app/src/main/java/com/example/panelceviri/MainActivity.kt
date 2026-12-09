@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.panelceviri.ui.PanelCeviriApp
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
+import com.example.panelceviri.ui.reader.ReaderVolumeKeyBridge
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -41,6 +43,29 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         val route = routeFromIntent(intent)
         if (route != null) requestedRoute = route
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && dispatchReaderVolumeKey(keyCode, event, actionDown = true)) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && dispatchReaderVolumeKey(keyCode, event, actionDown = false)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun dispatchReaderVolumeKey(keyCode: Int, event: KeyEvent, actionDown: Boolean): Boolean {
+        val isVolumeUp = when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> true
+            KeyEvent.KEYCODE_VOLUME_DOWN -> false
+            else -> return false
+        }
+        return ReaderVolumeKeyBridge.dispatch(isVolumeUp, actionDown, event.repeatCount)
     }
 
     private fun requestNotificationPermission() {

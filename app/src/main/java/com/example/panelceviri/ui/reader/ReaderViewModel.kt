@@ -18,8 +18,14 @@ import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.ChapterNavigator
+import com.example.panelceviri.domain.reader.ReaderSeriesKey
+import com.example.panelceviri.domain.reader.ReaderSettings
+import com.example.panelceviri.domain.reader.ReaderSettingsOverride
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReaderThemeMode
+import com.example.panelceviri.domain.reader.readerSeriesKeyForLocalChapter
+import com.example.panelceviri.domain.reader.readerSeriesKeyForSource
+import com.example.panelceviri.domain.reader.resolveReaderSettings
 import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.reader.StreamProgress
 import com.example.panelceviri.domain.reader.StreamProgressStore
@@ -77,6 +83,7 @@ class ReaderViewModel @Inject constructor(
     private var prefetchJob: Job? = null
     private var retryJob: Job? = null
     private var progressSaveJob: Job? = null
+    private var seriesSettingsJob: Job? = null
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -97,6 +104,139 @@ class ReaderViewModel @Inject constructor(
             val savedMode = readerSettingsStore.themeMode()
             if (!themeLoaded) _state.update { it.copy(themeMode = savedMode) }
         }
+        viewModelScope.launch {
+            readerSettingsStore.observeGlobal().collect { global ->
+                _state.update { current ->
+                    current.copy(
+                        globalSettings = global,
+                        settings = resolveReaderSettings(global, current.seriesOverride),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Seri anahtarına bağlanır ve override akışını dinler. Eski anahtarın
+     * akışı iptal edilir; [token] yükleme kuşağına ait değilse yayın yok sayılır.
+     */
+    private fun bindSeriesKey(key: ReaderSeriesKey?, token: Long) {
+        seriesSettingsJob?.cancel()
+        seriesSettingsJob = null
+        _state.update { current ->
+            current.copy(
+                seriesKey = key,
+                seriesOverride = null,
+                settings = resolveReaderSettings(current.globalSettings, null),
+            )
+        }
+        if (key == null) return
+        seriesSettingsJob = viewModelScope.launch {
+            var firstEmission = true
+            readerSettingsStore.observeSeriesOverride(key).collect { override ->
+                if (token != generation) return@collect
+                _state.update { current ->
+                    if (current.seriesKey != key) {
+                        current
+                    } else {
+                        val resolved = resolveReaderSettings(current.globalSettings, override)
+                        if (firstEmission) {
+                            current.copy(
+                                seriesOverride = override,
+                                settings = resolved,
+                                fullscreen = resolved.fullscreen,
+                                toolbarVisible = !resolved.fullscreen,
+                            )
+                        } else {
+                            current.copy(seriesOverride = override, settings = resolved)
+                        }
+                    }
+                }
+                firstEmission = false
+            }
+        }
+    }
+
+    /** Ayarlar sayfasından gelen yamayı kapsama göre kalıcılaştırır ve anında uygular. */
+    fun updateReaderSettings(scope: ReaderSettingsScope, patched: ReaderSettings) {
+        val previousEffective = _state.value.settings
+        val normalizedPatched = patched.normalized()
+        when (scope) {
+            ReaderSettingsScope.GLOBAL -> {
+                _state.update { current ->
+                    current.copy(
+                        globalSettings = normalizedPatched,
+                        settings = resolveReaderSettings(normalizedPatched, current.seriesOverride),
+                    )
+                }
+                viewModelScope.launch { runCatching { readerSettingsStore.saveGlobal(normalizedPatched) } }
+            }
+
+            ReaderSettingsScope.SERIES -> {
+                val key = _state.value.seriesKey ?: return
+                val merged = (_state.value.seriesOverride ?: ReaderSettingsOverride())
+                    .mergedPatch(previousEffective, normalizedPatched)
+                val effectiveOverride = merged.takeIf { !it.isEmpty() }
+                _state.update { current ->
+                    if (current.seriesKey == key) {
+                        current.copy(
+                            seriesOverride = effectiveOverride,
+                            settings = resolveReaderSettings(current.globalSettings, effectiveOverride),
+                        )
+                    } else {
+                        current
+                    }
+                }
+                viewModelScope.launch {
+                    runCatching { readerSettingsStore.saveSeriesOverride(key, effectiveOverride) }
+                }
+            }
+        }
+        if (normalizedPatched.fullscreen != previousEffective.fullscreen) {
+            _state.update {
+                it.copy(
+                    fullscreen = normalizedPatched.fullscreen,
+                    toolbarVisible = !normalizedPatched.fullscreen,
+                )
+            }
+        }
+    }
+
+    /** Bu serinin tüm override'larını siler; genel ayarlar aynen kalır. */
+    fun resetSeriesSettings() {
+        val key = _state.value.seriesKey ?: return
+        val previousFullscreen = _state.value.settings.fullscreen
+        _state.update { current ->
+            current.copy(
+                seriesOverride = null,
+                settings = resolveReaderSettings(current.globalSettings, null),
+            )
+        }
+        if (_state.value.settings.fullscreen != previousFullscreen) {
+            val fullscreen = _state.value.settings.fullscreen
+            _state.update { it.copy(fullscreen = fullscreen, toolbarVisible = !fullscreen) }
+        }
+        viewModelScope.launch { runCatching { readerSettingsStore.resetSeries(key) } }
+    }
+
+    /** Genel okuyucu ayarlarını varsayılanlara döndürür. Tema tercihi korunur. */
+    fun resetGlobalSettings() {
+        val previousFullscreen = _state.value.settings.fullscreen
+        _state.update { current ->
+            current.copy(
+                globalSettings = ReaderSettings.DEFAULTS,
+                settings = resolveReaderSettings(ReaderSettings.DEFAULTS, current.seriesOverride),
+            )
+        }
+        val defaults = ReaderSettings.DEFAULTS
+        if (defaults.fullscreen != previousFullscreen &&
+            _state.value.seriesOverride?.fullscreen == null
+        ) {
+            _state.update {
+                it.copy(fullscreen = defaults.fullscreen, toolbarVisible = !defaults.fullscreen)
+            }
+        }
+        viewModelScope.launch { runCatching { readerSettingsStore.resetGlobal() } }
     }
 
     /** Mevcut local Reader API korunur. */
@@ -109,6 +249,7 @@ class ReaderViewModel @Inject constructor(
         val loadRenderGeneration = ++renderGeneration
         loadJob?.cancel()
         resetStream()
+        val resolvedInitial = resolveReaderSettings(_state.value.globalSettings, null)
         _state.update {
             it.copy(
                 isLoading = true,
@@ -119,8 +260,14 @@ class ReaderViewModel @Inject constructor(
                 pages = emptyList(),
                 currentIndex = 0,
                 restoredPosition = 0,
+                seriesKey = null,
+                seriesOverride = null,
+                settings = resolvedInitial,
+                fullscreen = resolvedInitial.fullscreen,
+                toolbarVisible = !resolvedInitial.fullscreen,
             )
         }
+        bindSeriesKey(null, token)
 
         viewModelScope.launch(Dispatchers.IO) {
             val chapter = readerRepository.getChapter(chapterId)
@@ -138,6 +285,7 @@ class ReaderViewModel @Inject constructor(
             val next = ChapterNavigator.findNext(siblings, chapterId)
             val previous = ChapterNavigator.findPrevious(siblings, chapterId)
             if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+            bindSeriesKey(readerSeriesKeyForLocalChapter(chapter), token)
 
             _state.update {
                 it.copy(
@@ -160,6 +308,8 @@ class ReaderViewModel @Inject constructor(
                     hasPrevious = previous != null,
                     nextChapterId = next?.id,
                     previousChapterId = previous?.id,
+                    fullscreen = it.settings.fullscreen,
+                    toolbarVisible = !it.settings.fullscreen,
                 )
             }
         }
@@ -174,6 +324,7 @@ class ReaderViewModel @Inject constructor(
 
         val key = ChapterCacheKey(sourceId = request.sourceId, chapterUrl = request.chapterUrl)
         resetStream(request, key)
+        val resolvedInitial = resolveReaderSettings(_state.value.globalSettings, null)
         _state.update {
             it.copy(
                 isLoading = true,
@@ -189,8 +340,14 @@ class ReaderViewModel @Inject constructor(
                 hasPrevious = false,
                 nextChapterId = null,
                 previousChapterId = null,
+                seriesKey = null,
+                seriesOverride = null,
+                settings = resolvedInitial,
+                fullscreen = resolvedInitial.fullscreen,
+                toolbarVisible = !resolvedInitial.fullscreen,
             )
         }
+        bindSeriesKey(readerSeriesKeyForSource(request.sourceId, request.mangaUrl), token)
 
         loadJob = viewModelScope.launch(Dispatchers.IO) {
             val progress = runCatching { streamProgressStore.get(request.sourceId, request.chapterUrl) }.getOrNull()
@@ -209,6 +366,8 @@ class ReaderViewModel @Inject constructor(
                             restoredPosition = restored,
                             isLoading = false,
                             error = null,
+                            fullscreen = it.settings.fullscreen,
+                            toolbarVisible = !it.settings.fullscreen,
                         )
                     }
                     return@launch
@@ -249,6 +408,8 @@ class ReaderViewModel @Inject constructor(
                     restoredPosition = restored,
                     isLoading = false,
                     error = null,
+                    fullscreen = it.settings.fullscreen,
+                    toolbarVisible = !it.settings.fullscreen,
                 )
             }
         }

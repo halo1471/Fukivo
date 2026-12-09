@@ -1,5 +1,8 @@
 package com.example.panelceviri.ui.reader
 
+import com.example.panelceviri.domain.reader.ReaderSeriesKey
+import com.example.panelceviri.domain.reader.ReaderSettings
+import com.example.panelceviri.domain.reader.ReaderSettingsOverride
 import com.example.panelceviri.domain.reader.ReaderThemeMode
 
 /** Tek bir sayfa. [index] Page tablosundaki 1 tabanlı sıra. */
@@ -33,6 +36,11 @@ data class ReaderUiState(
     val toolbarVisible: Boolean = true,
     val fullscreen: Boolean = false,
     val themeMode: ReaderThemeMode = ReaderThemeMode.SYSTEM,
+    /** Çözülmüş etkili okuyucu ayarları (genel + seri override). */
+    val settings: ReaderSettings = ReaderSettings.DEFAULTS,
+    val globalSettings: ReaderSettings = ReaderSettings.DEFAULTS,
+    val seriesOverride: ReaderSettingsOverride? = null,
+    val seriesKey: ReaderSeriesKey? = null,
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
     val nextChapterId: Long? = null,

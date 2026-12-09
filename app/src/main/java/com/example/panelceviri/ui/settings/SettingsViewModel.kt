@@ -6,6 +6,8 @@ import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.settings.LibrarySettingsStore
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.data.updates.LibraryUpdateScheduler
+import com.example.panelceviri.domain.reader.ReaderSettings
+import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.extension.ExtensionSettingsStore
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateScheduler
@@ -28,6 +30,7 @@ class SettingsViewModel @Inject constructor(
     private val streamPageCache: StreamPageCache,
     private val extensionUpdateScheduler: ExtensionUpdateScheduler,
     private val libraryUpdateScheduler: LibraryUpdateScheduler,
+    private val readerSettingsStore: ReaderSettingsStore,
 ) : ViewModel() {
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(
@@ -74,6 +77,17 @@ class SettingsViewModel @Inject constructor(
 
     fun setLibraryAutoDownload(enabled: Boolean) {
         viewModelScope.launch { librarySettingsStore.setAutoDownload(enabled) }
+    }
+
+    val readerSettings = readerSettingsStore.observeGlobal()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReaderSettings.DEFAULTS)
+
+    fun updateReaderSettings(settings: ReaderSettings) {
+        viewModelScope.launch { runCatching { readerSettingsStore.saveGlobal(settings.normalized()) } }
+    }
+
+    fun resetReaderSettings() {
+        viewModelScope.launch { runCatching { readerSettingsStore.resetGlobal() } }
     }
 
     fun refreshStreamCacheSize() {

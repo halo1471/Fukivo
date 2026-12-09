@@ -17,6 +17,9 @@ import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.InMemoryReadingProgressStore
+import com.example.panelceviri.domain.reader.ReaderSeriesKey
+import com.example.panelceviri.domain.reader.ReaderSettings
+import com.example.panelceviri.domain.reader.ReaderSettingsOverride
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReaderThemeMode
 import com.example.panelceviri.domain.reader.StreamProgress
@@ -275,4 +278,10 @@ private class FakeStreamProgressStore(
 private class FakeReaderSettingsStore : ReaderSettingsStore {
     override suspend fun themeMode(): ReaderThemeMode = ReaderThemeMode.SYSTEM
     override suspend fun setThemeMode(mode: ReaderThemeMode) = Unit
+    override fun observeGlobal(): Flow<ReaderSettings> = flowOf(ReaderSettings.DEFAULTS)
+    override fun observeSeriesOverride(key: ReaderSeriesKey): Flow<ReaderSettingsOverride?> = flowOf(null)
+    override suspend fun saveGlobal(settings: ReaderSettings) = Unit
+    override suspend fun saveSeriesOverride(key: ReaderSeriesKey, override: ReaderSettingsOverride?) = Unit
+    override suspend fun resetSeries(key: ReaderSeriesKey) = Unit
+    override suspend fun resetGlobal() = Unit
 }
