@@ -1,6 +1,7 @@
 package com.example.panelceviri.data.download
 
 import android.content.Context
+import android.util.Log
 import androidx.room.withTransaction
 import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ChapterSaver
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -143,6 +145,9 @@ class DownloadCoordinator @Inject constructor(
                 waitingForWifi = waiting && entity.status.toQueueStatus() in WAITING_STATUSES,
             )
         }
+    }.catch { error ->
+        Log.w(TAG, "İndirme kuyruğu akışı hatası", error)
+        emit(emptyList())
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val sessionsLock = Any()
@@ -213,6 +218,8 @@ class DownloadCoordinator @Inject constructor(
                     foreground = foreground,
                     wifi = wifi,
                 )
+            }.catch { error ->
+                Log.w(TAG, "Zamanlayıcı akışı hatası", error)
             }.collect { snapshot ->
                 latestSnapshot = snapshot
                 onSnapshot(snapshot)
@@ -562,60 +569,53 @@ class DownloadCoordinator @Inject constructor(
     suspend fun recoverOnStartup() = ensureRecovered()
 
     private suspend fun ensureRecovered() {
-        if (recovered) return
-        recoveryMutex.withLock {
-            if (recovered) return
-            withContext(Dispatchers.IO) {
-                val entities = queueDao.getAllOnce()
-                val downloading = entities.filter {
-                    it.status == DownloadQueueStatus.DOWNLOADING.name
-                }
-                if (downloading.isNotEmpty()) {
-                    queueDao.resetDownloadingToPending(now())
-                    downloading.forEach { entity ->
-                        staging.delete(staging.tempDirectoryFor(entity.id))
-                        val reset = queueDao.getById(entity.id)
-                        if (reset != null) {
-                            queueDao.update(
-                                reset.copy(
-                                    downloadedPages = 0,
-                                    totalPages = 0,
-                                    failedPagesJson = null,
-                                    errorMessage = null,
-                                    updatedAt = now(),
-                                ),
-                            )
+        if (!recovered) {
+            recoveryMutex.withLock {
+                if (!recovered) {
+                    withContext(Dispatchers.IO) {
+                        val entities = queueDao.getAllOnce()
+                        val downloading = entities.filter {
+                            it.status == DownloadQueueStatus.DOWNLOADING.name
                         }
+                        if (downloading.isNotEmpty()) {
+                            queueDao.resetDownloadingToPending(now())
+                            downloading.forEach { entity ->
+                                // Tek satır silme hatası kurtarmanın kalanını durdurmamalı.
+                                runCatching { staging.delete(staging.tempDirectoryFor(entity.id)) }
+                            }
+                        }
+                        queueDao.getAllOnce()
+                            .filter { it.status == DownloadQueueStatus.PARTIAL.name }
+                            .forEach { entity ->
+                                val tempDirectory = staging.tempDirectoryFor(entity.id)
+                                val successes = staging.scanStagedPages(tempDirectory)
+                                val failures = decodeFailures(entity.failedPagesJson)
+                                val expected = (1..entity.totalPages).filterNot { page ->
+                                    failures.any { it.index == page }
+                                }
+                                val valid = entity.totalPages > 0 &&
+                                    successes.map { it.index } == expected
+                                if (!valid) {
+                                    queueDao.update(
+                                        entity.copy(
+                                            status = DownloadQueueStatus.PENDING.name,
+                                            downloadedPages = 0,
+                                            totalPages = 0,
+                                            failedPagesJson = null,
+                                            errorMessage = null,
+                                            updatedAt = now(),
+                                        ),
+                                    )
+                                    runCatching { staging.delete(tempDirectory) }
+                                }
+                            }
                     }
+                    recovered = true
                 }
-                queueDao.getAllOnce()
-                    .filter { it.status == DownloadQueueStatus.PARTIAL.name }
-                    .forEach { entity ->
-                        val tempDirectory = staging.tempDirectoryFor(entity.id)
-                        val successes = staging.scanStagedPages(tempDirectory)
-                        val failures = decodeFailures(entity.failedPagesJson)
-                        val expected = (1..entity.totalPages).filterNot { page ->
-                            failures.any { it.index == page }
-                        }
-                        val valid = entity.totalPages > 0 &&
-                            successes.map { it.index } == expected
-                        if (!valid) {
-                            staging.delete(tempDirectory)
-                            queueDao.update(
-                                entity.copy(
-                                    status = DownloadQueueStatus.PENDING.name,
-                                    downloadedPages = 0,
-                                    totalPages = 0,
-                                    failedPagesJson = null,
-                                    errorMessage = null,
-                                    updatedAt = now(),
-                                ),
-                            )
-                        }
-                    }
             }
-            recovered = true
         }
+        // DB değişmese bile (ör. yalnızca PENDING öğeler varken) zamanlayıcıyı uyandır.
+        scheduleNow()
     }
 
     // ---------------------------------------------------------------------
@@ -1323,6 +1323,7 @@ class DownloadCoordinator @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "DownloadCoordinator"
         const val QUEUE_ORDER_STEP = 1024L
         const val MAX_PARALLEL_PAGE_DOWNLOADS = 4
         val ACTIVE_STATUS_NAMES = listOf(

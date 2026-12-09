@@ -11,7 +11,11 @@ import com.example.panelceviri.extension.ExtensionSettingsStore
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.store.ExtensionUpdateScheduler
 import com.example.panelceviri.extension.store.ExtensionUpdateWorkerFactory
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.HiltAndroidApp
+import dagger.hilt.components.SingletonComponent
 import eu.kanade.tachiyomi.network.NetworkLogStore
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -33,9 +37,6 @@ class PanelCeviriApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var libraryUpdateScheduler: LibraryUpdateScheduler
-
-    @Inject
-    lateinit var downloadCoordinator: DownloadCoordinator
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -61,7 +62,16 @@ class PanelCeviriApplication : Application(), Configuration.Provider {
         }
         applicationScope.launch { extensionUpdateScheduler.restore() }
         applicationScope.launch { libraryUpdateScheduler.restore() }
-        applicationScope.launch { runCatching { downloadCoordinator.recoverOnStartup() } }
+        // DownloadCoordinator ana thread'de field injection ile kurulmaz;
+        // IO kapsamında EntryPoint üzerinden lazy yaratılıp kurtarılır.
+        applicationScope.launch {
+            runCatching {
+                EntryPointAccessors.fromApplication(
+                    applicationContext,
+                    DownloadCoordinatorEntryPoint::class.java,
+                ).downloadCoordinator().recoverOnStartup()
+            }
+        }
     }
 
     /** Foreground service kapisi icin uygulamanin on plan durumunu izler. */
@@ -80,4 +90,10 @@ class PanelCeviriApplication : Application(), Configuration.Provider {
 
         override fun onActivityDestroyed(activity: Activity) = Unit
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface DownloadCoordinatorEntryPoint {
+    fun downloadCoordinator(): DownloadCoordinator
 }

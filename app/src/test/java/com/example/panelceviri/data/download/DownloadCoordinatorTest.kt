@@ -86,16 +86,18 @@ class DownloadCoordinatorTest {
         Unit
     }
 
-    private fun makeCoordinator(): DownloadCoordinator {
+    private fun makeCoordinator(
+        database: PanelCeviriDatabase = db,
+    ): DownloadCoordinator {
         val saver = ChapterSaver(
-            chapterDao = db.chapterDao(),
-            pageDao = db.pageDao(),
+            chapterDao = database.chapterDao(),
+            pageDao = database.pageDao(),
             fileStore = LibraryFileStore(libraryRoot),
             staging = staging,
         )
         return DownloadCoordinator(
-            database = db,
-            queueDao = db.downloadQueueDao(),
+            database = database,
+            queueDao = database.downloadQueueDao(),
             libraryRepository = fakeRepository(),
             fetcher = ImageFetcher(OkHttpClient()) { null },
             staging = staging,
@@ -346,6 +348,59 @@ class DownloadCoordinatorTest {
             DownloadQueueStatus.PENDING.name,
             db.downloadQueueDao().getById(invalidId)?.status,
         )
+    }
+
+    @Test
+    fun `kurtarma sonrasi bekleyen ogeler DB degismese de schedule edilir`() = runBlocking {
+        // Taze DB + yalnızca PENDING öğe: recovery hiçbir yazma yapmaz.
+        val restartedDb = Room.inMemoryDatabaseBuilder(appContext, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            restartedDb.folderDao().insert(
+                FolderEntity(id = 1L, parentId = null, name = "Seri", createdAt = 0L),
+            )
+            val pendingId = restartedDb.downloadQueueDao().insert(
+                DownloadQueueEntity(
+                    kind = DownloadQueueKind.CAPTURE.name,
+                    status = DownloadQueueStatus.PENDING.name,
+                    queueOrder = 1024L,
+                    folderId = 1L,
+                    chapterName = "Bekleyen Bölüm",
+                    pageUrl = "https://x.test/ch/bekleyen",
+                    pageTitle = "Seri",
+                    userAgent = "UA",
+                    captureImagesJson = encodeCaptureImages(
+                        listOf(
+                            CaptureImage(
+                                url = "data:image/png;base64,$PNG_BASE64",
+                                type = CaptureImageType.DATA,
+                                width = 1,
+                                height = 1,
+                                index = 1,
+                            ),
+                        ),
+                    ),
+                    downloadedPages = 0,
+                    totalPages = 1,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            startForeground()
+            val restarted = makeCoordinator(database = restartedDb)
+            restarted.recoverOnStartup()
+            waitUntil {
+                restartedDb.downloadQueueDao().getById(pendingId)?.status ==
+                    DownloadQueueStatus.COMPLETED.name
+            }
+            assertEquals(
+                1,
+                restartedDb.chapterDao().getByFolder(1L).size,
+            )
+        } finally {
+            restartedDb.close()
+        }
     }
 
     @Test

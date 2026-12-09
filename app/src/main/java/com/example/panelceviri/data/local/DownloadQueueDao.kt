@@ -80,7 +80,8 @@ interface DownloadQueueDao {
     )
 
     @Query(
-        "UPDATE download_queue_items SET status = 'PENDING', updatedAt = :updatedAt " +
+        "UPDATE download_queue_items SET status = 'PENDING', downloadedPages = 0, totalPages = 0, " +
+            "failedPagesJson = NULL, errorMessage = NULL, updatedAt = :updatedAt " +
             "WHERE status = 'DOWNLOADING'",
     )
     suspend fun resetDownloadingToPending(updatedAt: Long)
