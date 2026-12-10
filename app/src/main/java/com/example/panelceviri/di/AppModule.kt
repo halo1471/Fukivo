@@ -37,6 +37,17 @@ import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
 import com.example.panelceviri.data.settings.NavigationSettingsStore
 import com.example.panelceviri.data.settings.navigationSettingsDataStore
 import com.example.panelceviri.data.settings.readerSettingsDataStore
+import com.example.panelceviri.data.translation.AndroidKeystoreSecretCipher
+import com.example.panelceviri.data.translation.PrivateNetworkCleartextInterceptor
+import com.example.panelceviri.data.translation.SecretCipher
+import com.example.panelceviri.data.translation.TranslationContextStore
+import com.example.panelceviri.data.translation.TranslationGlossaryStore
+import com.example.panelceviri.data.translation.TranslationProfileStore
+import com.example.panelceviri.data.translation.TranslationSettingsStore
+import com.example.panelceviri.data.translation.translationContextDataStore
+import com.example.panelceviri.data.translation.translationGlossaryDataStore
+import com.example.panelceviri.data.translation.translationProfilesDataStore
+import com.example.panelceviri.data.translation.translationSettingsDataStore
 import com.example.panelceviri.data.updates.RoomLibraryUpdateStore
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
 import com.example.panelceviri.domain.reader.ReadingProgressStore
@@ -259,4 +270,51 @@ object AppModule {
     fun provideNavigationSettingsStore(
         @ApplicationContext context: Context,
     ): NavigationSettingsStore = NavigationSettingsStore(context.navigationSettingsDataStore)
+
+    @Provides
+    @Singleton
+    @TranslationHttpClient
+    fun provideTranslationHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor(PrivateNetworkCleartextInterceptor())
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideSecretCipher(): SecretCipher = AndroidKeystoreSecretCipher()
+
+    @Provides
+    @Singleton
+    fun provideTranslationProfileStore(
+        @ApplicationContext context: Context,
+        cipher: SecretCipher,
+    ): TranslationProfileStore = TranslationProfileStore(
+        dataStore = context.translationProfilesDataStore,
+        cipher = cipher,
+    )
+
+    @Provides
+    @Singleton
+    fun provideTranslationSettingsStore(
+        @ApplicationContext context: Context,
+    ): TranslationSettingsStore = TranslationSettingsStore(context.translationSettingsDataStore)
+
+    @Provides
+    @Singleton
+    fun provideTranslationGlossaryStore(
+        @ApplicationContext context: Context,
+    ): TranslationGlossaryStore = TranslationGlossaryStore(context.translationGlossaryDataStore)
+
+    @Provides
+    @Singleton
+    fun provideTranslationContextStore(
+        @ApplicationContext context: Context,
+    ): TranslationContextStore = TranslationContextStore(context.translationContextDataStore)
+
+    @Provides
+    @Singleton
+    fun provideMlKitLanguageManager(): com.example.panelceviri.ml.translation.MlKitLanguageManager =
+        com.example.panelceviri.ml.translation.MlKitLanguageManager()
 }

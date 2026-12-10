@@ -50,6 +50,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenDownloads: () -> Unit = {},
     onOpenNavigationSettings: () -> Unit = {},
+    onOpenTranslationEngines: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
@@ -92,6 +93,13 @@ fun SettingsScreen(
             title = stringResource(R.string.settings_extension_store),
             subtitle = stringResource(R.string.settings_extension_store_summary),
             onClick = onOpenExtensionStore,
+        )
+        HorizontalDivider()
+
+        SettingsRow(
+            title = "Ceviri Motorlari",
+            subtitle = "Ceviri motorlarini ekleyin, duzenleyin ve gizlilik tercihlerini yonetin.",
+            onClick = onOpenTranslationEngines,
         )
         HorizontalDivider()
 

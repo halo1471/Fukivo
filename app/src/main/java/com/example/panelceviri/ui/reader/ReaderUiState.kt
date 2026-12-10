@@ -4,6 +4,8 @@ import com.example.panelceviri.domain.reader.ReaderSeriesKey
 import com.example.panelceviri.domain.reader.ReaderSettings
 import com.example.panelceviri.domain.reader.ReaderSettingsOverride
 import com.example.panelceviri.domain.reader.ReaderThemeMode
+import com.example.panelceviri.domain.translation.EngineProfileSummary
+import com.example.panelceviri.domain.translation.TranslationSettings
 
 /** Tek bir sayfa. [index] Page tablosundaki 1 tabanlı sıra. */
 enum class ReaderPageState { READY, PENDING, FAILED }
@@ -47,6 +49,9 @@ data class ReaderUiState(
     val previousChapterId: Long? = null,
     val error: String? = null,
     val cloudflare: Boolean = false,
+    val translationSettings: TranslationSettings = TranslationSettings.DEFAULTS,
+    val translationProfiles: List<EngineProfileSummary> = emptyList(),
+    val translationGlossary: Map<String, String> = emptyMap(),
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String

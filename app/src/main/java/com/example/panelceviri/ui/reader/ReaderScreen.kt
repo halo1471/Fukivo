@@ -772,6 +772,18 @@ fun ReaderScreen(
                 onResetSeries = { viewModel.resetSeriesSettings() },
                 onResetGlobal = { viewModel.resetGlobalSettings() },
                 onDismiss = { showSettingsSheet = false },
+                translationContent = {
+                    ReaderTranslationTabContent(
+                        settings = state.translationSettings,
+                        profiles = state.translationProfiles,
+                        glossary = state.translationGlossary,
+                        seriesAvailable = state.seriesKey != null,
+                        onUpdateSettings = { updated -> viewModel.updateTranslationSettings { updated } },
+                        onActivateProfile = viewModel::setActiveTranslationProfile,
+                        onAddGlossary = viewModel::addGlossaryTerm,
+                        onRemoveGlossary = viewModel::removeGlossaryTerm,
+                    )
+                },
             )
         }
     }

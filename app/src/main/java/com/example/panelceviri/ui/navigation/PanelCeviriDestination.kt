@@ -102,6 +102,18 @@ enum class PanelCeviriDestination(
         icon = Icons.Filled.Settings,
         showInBottomBar = false,
     ),
+    TRANSLATION_ENGINES(
+        route = "settings_translation_engines",
+        labelRes = R.string.nav_settings,
+        icon = Icons.Filled.Settings,
+        showInBottomBar = false,
+    ),
+    TRANSLATION_ENGINE_EDITOR(
+        route = "settings_translation_engines/edit?profileId={profileId}",
+        labelRes = R.string.nav_settings,
+        icon = Icons.Filled.Settings,
+        showInBottomBar = false,
+    ),
     ;
 
     /** Bottom bar'da gösterilen hedefler. */

@@ -50,6 +50,10 @@ android {
             storePassword = "android"
             keyAlias = "panelceviri-debug"
             keyPassword = "android"
+            // LDPlayer/eski Android surumlerinde kurulum icin v1 gerekir; v2/v3 de acik.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -84,6 +88,11 @@ android {
     }
 
     packaging {
+        // Native kutuphaneleri APK icinde sikistirir; kurulumda cikarilir.
+        // Bu, APK boyutunu ~150 MB bandina indirir ve LDPlayer kurulumunu duzeltir.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             // okhttp-jvm ve okhttp-brotli ayni OSGi manifest'ini tasiyor; cakismayi kaldir.
@@ -154,6 +163,7 @@ dependencies {
     implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.mlkit.text.recognition.japanese)
     implementation(libs.mlkit.text.recognition.korean)
+    implementation(libs.mlkit.translate)
 
     implementation(libs.opencv)
 

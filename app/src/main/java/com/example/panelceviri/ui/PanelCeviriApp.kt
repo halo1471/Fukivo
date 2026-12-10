@@ -2,9 +2,11 @@ package com.example.panelceviri.ui
 
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -64,6 +66,9 @@ import com.example.panelceviri.ui.settings.NavigationSettingsScreen
 import com.example.panelceviri.ui.settings.SettingsScreen
 import com.example.panelceviri.ui.sourcebrowse.SourceBrowseScreen
 import com.example.panelceviri.ui.sources.SourcesScreen
+import com.example.panelceviri.ui.translation.TranslationEngineEditorScreen
+import com.example.panelceviri.ui.translation.TranslationEnginesScreen
+import com.example.panelceviri.ui.translation.TranslationWebViewHost
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -182,6 +187,7 @@ fun PanelCeviriApp(
             }
         },
     ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = PanelCeviriDestination.LIBRARY.route,
@@ -332,6 +338,40 @@ fun PanelCeviriApp(
                             launchSingleTop = true
                         }
                     },
+                    onOpenTranslationEngines = {
+                        navController.navigate(PanelCeviriDestination.TRANSLATION_ENGINES.route) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+            composable(PanelCeviriDestination.TRANSLATION_ENGINES.route) {
+                TranslationEnginesScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenEditor = { profileId ->
+                        val route = if (profileId == null) {
+                            "settings_translation_engines/edit"
+                        } else {
+                            "settings_translation_engines/edit?profileId=$profileId"
+                        }
+                        navController.navigate(route)
+                    },
+                )
+            }
+            composable(
+                route = PanelCeviriDestination.TRANSLATION_ENGINE_EDITOR.route,
+                arguments = listOf(
+                    navArgument("profileId") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                        nullable = true
+                    },
+                ),
+            ) { backStackEntry ->
+                val profileId = backStackEntry.arguments?.getString("profileId")?.takeIf { it.isNotBlank() }
+                TranslationEngineEditorScreen(
+                    profileId = profileId,
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(PanelCeviriDestination.DOWNLOADS.route) {
@@ -393,6 +433,8 @@ fun PanelCeviriApp(
                     onOpenChapter = { id -> navController.navigate("reader/$id") },
                 )
             }
+        }
+        TranslationWebViewHost()
         }
     }
 

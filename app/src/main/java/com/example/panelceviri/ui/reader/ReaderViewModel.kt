@@ -12,6 +12,9 @@ import com.example.panelceviri.data.download.syntheticCachedPageList
 import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.translation.TranslationGlossaryStore
+import com.example.panelceviri.data.translation.TranslationProfileStore
+import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
 import com.example.panelceviri.domain.download.DownloadQueueKind
 import com.example.panelceviri.domain.history.DebouncedHistoryRecorder
@@ -30,6 +33,8 @@ import com.example.panelceviri.domain.reader.resolveReaderSettings
 import com.example.panelceviri.domain.reader.ReadingProgressStore
 import com.example.panelceviri.domain.reader.StreamProgress
 import com.example.panelceviri.domain.reader.StreamProgressStore
+import com.example.panelceviri.domain.translation.EngineProfileSummary
+import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.domain.repository.LibraryRepository
 import com.example.panelceviri.domain.repository.ReaderRepository
 import com.example.panelceviri.domain.repository.ReadingHistoryKey
@@ -69,6 +74,9 @@ class ReaderViewModel @Inject constructor(
     private val downloadManager: ChapterDownloadManager,
     private val libraryRepository: LibraryRepository,
     private val historyRepository: ReadingHistoryRepository,
+    private val translationSettingsStore: TranslationSettingsStore,
+    private val translationProfileStore: TranslationProfileStore,
+    private val translationGlossaryStore: TranslationGlossaryStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -85,6 +93,7 @@ class ReaderViewModel @Inject constructor(
     private var retryJob: Job? = null
     private var progressSaveJob: Job? = null
     private var seriesSettingsJob: Job? = null
+    private var translationGlossaryJob: Job? = null
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -115,6 +124,16 @@ class ReaderViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            translationSettingsStore.settings.collect { settings ->
+                _state.update { it.copy(translationSettings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            translationProfileStore.summaries.collect { profiles ->
+                _state.update { it.copy(translationProfiles = profiles) }
+            }
+        }
     }
 
     /**
@@ -124,14 +143,23 @@ class ReaderViewModel @Inject constructor(
     private fun bindSeriesKey(key: ReaderSeriesKey?, token: Long) {
         seriesSettingsJob?.cancel()
         seriesSettingsJob = null
+        translationGlossaryJob?.cancel()
+        translationGlossaryJob = null
         _state.update { current ->
             current.copy(
                 seriesKey = key,
                 seriesOverride = null,
                 settings = resolveReaderSettings(current.globalSettings, null),
+                translationGlossary = emptyMap(),
             )
         }
         if (key == null) return
+        translationGlossaryJob = viewModelScope.launch {
+            translationGlossaryStore.observe(key).collect { glossary ->
+                if (token != generation) return@collect
+                _state.update { if (it.seriesKey == key) it.copy(translationGlossary = glossary) else it }
+            }
+        }
         seriesSettingsJob = viewModelScope.launch {
             var firstEmission = true
             readerSettingsStore.observeSeriesOverride(key).collect { override ->
@@ -240,8 +268,39 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch { runCatching { readerSettingsStore.resetGlobal() } }
     }
 
-    /** Mevcut local Reader API korunur. */
-    fun load(chapterId: Long) = loadLocal(chapterId)
+    /** Okuyucu ceviri tercihlerini gunceller (genel ayarlar). */
+    fun updateTranslationSettings(transform: (TranslationSettings) -> TranslationSettings) {
+        _state.update { it.copy(translationSettings = transform(it.translationSettings).normalized()) }
+        viewModelScope.launch { runCatching { translationSettingsStore.update(transform) } }
+    }
+
+    fun setActiveTranslationProfile(profileId: String) {
+        updateTranslationSettings { it.copy(activeProfileId = profileId) }
+    }
+
+    /** Seri sozlugune yeni terim ekler. */
+    fun addGlossaryTerm(source: String, target: String) {
+        val key = _state.value.seriesKey ?: return
+        val cleanSource = source.trim()
+        val cleanTarget = target.trim()
+        if (cleanSource.isEmpty() || cleanTarget.isEmpty()) return
+        _state.update { current ->
+            current.copy(translationGlossary = current.translationGlossary + (cleanSource to cleanTarget))
+        }
+        viewModelScope.launch {
+            runCatching { translationGlossaryStore.upsert(key, cleanSource, cleanTarget) }
+        }
+    }
+
+    fun removeGlossaryTerm(source: String) {
+        val key = _state.value.seriesKey ?: return
+        _state.update { current ->
+            current.copy(translationGlossary = current.translationGlossary - source)
+        }
+        viewModelScope.launch {
+            runCatching { translationGlossaryStore.remove(key, source) }
+        }
+    }
 
     fun loadLocal(chapterId: Long) {
         cancelPrefetch()

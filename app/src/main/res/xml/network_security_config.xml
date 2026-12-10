@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android, 192.168.* gibi IP wildcard'larini domain-config icinde desteklemez.
+    Bu nedenle cleartext genel olarak acilir; http yalnizca ozel LAN/localhost
+    icin TranslationUrlValidator + PrivateNetworkCleartextInterceptor tarafindan
+    uygulama katmaninda kabul edilir.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

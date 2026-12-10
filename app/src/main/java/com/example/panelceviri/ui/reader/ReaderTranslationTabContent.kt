@@ -1,0 +1,135 @@
+package com.example.panelceviri.ui.reader
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.panelceviri.domain.translation.EngineProfileSummary
+import com.example.panelceviri.domain.translation.TranslationSettings
+import com.example.panelceviri.ui.translation.SectionTitle
+import com.example.panelceviri.ui.translation.TranslationPreferencesSection
+
+/** Okuyucu ayar sheet'indeki 4. "Ceviri" sekmesinin icerigi. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ReaderTranslationTabContent(
+    settings: TranslationSettings,
+    profiles: List<EngineProfileSummary>,
+    glossary: Map<String, String>,
+    seriesAvailable: Boolean,
+    onUpdateSettings: (TranslationSettings) -> Unit,
+    onActivateProfile: (String) -> Unit,
+    onAddGlossary: (String, String) -> Unit,
+    onRemoveGlossary: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle("Aktif ceviri motoru")
+        if (profiles.isEmpty()) {
+            Text(
+                text = "Henuz ceviri motoru yok. Ayarlar > Ceviri Motorlari bolumunden ekleyin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                profiles.forEach { profile ->
+                    val selected = settings.activeProfileId == profile.id ||
+                        (settings.activeProfileId.isNullOrBlank() &&
+                            profile.id == profiles.firstOrNull()?.id)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onActivateProfile(profile.id) },
+                        enabled = profile.enabled,
+                        label = { Text(profile.name) },
+                    )
+                }
+            }
+            if (profiles.none { it.enabled }) {
+                Text(
+                    text = "Aktif motor devre disi. Ayarlar'dan bir motoru etkinlestirin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        TranslationPreferencesSection(
+            settings = settings,
+            onUpdate = onUpdateSettings,
+            showSeriesNote = true,
+            visionSupported = profiles.firstOrNull { it.id == settings.activeProfileId }?.supportsVision
+                ?: profiles.firstOrNull { it.enabled }?.supportsVision,
+        )
+
+        SectionTitle("Karakter sozlugu (bu seri)")
+        if (!seriesAvailable) {
+            Text(
+                text = "Bu bolumde seri bilgisi yok; sozluk kullanilamiyor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            var source by remember { mutableStateOf("") }
+            var target by remember { mutableStateOf("") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = source,
+                    onValueChange = { source = it },
+                    label = { Text("Kaynak terim") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = target,
+                    onValueChange = { target = it },
+                    label = { Text("Ceviri") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+            }
+            Button(
+                onClick = {
+                    onAddGlossary(source, target)
+                    source = ""
+                    target = ""
+                },
+                enabled = source.isNotBlank() && target.isNotBlank(),
+            ) { Text("Terim ekle") }
+
+            glossary.entries.sortedBy { it.key.lowercase() }.forEach { (key, value) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$key → $value",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                    )
+                    TextButton(onClick = { onRemoveGlossary(key) }) { Text("Sil") }
+                }
+            }
+        }
+    }
+}

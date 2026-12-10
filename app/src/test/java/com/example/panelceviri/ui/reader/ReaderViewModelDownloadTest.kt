@@ -2,6 +2,7 @@ package com.example.panelceviri.ui.reader
 
 import android.content.Context
 import androidx.room.Room
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.panelceviri.data.download.ChapterDownloadManager
 import com.example.panelceviri.data.download.DownloadCoordinator
@@ -24,6 +25,9 @@ import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.data.settings.DownloadSettingsStore
+import com.example.panelceviri.data.translation.TranslationGlossaryStore
+import com.example.panelceviri.data.translation.TranslationProfileStore
+import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.domain.model.ReadingHistory
 import com.example.panelceviri.domain.reader.InMemoryReadingProgressStore
@@ -44,6 +48,9 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import java.io.File
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -181,6 +188,14 @@ class ReaderViewModelDownloadTest {
             context = appContext,
         )
         val downloadManager = ChapterDownloadManager(coordinator)
+        val translationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val translationDataStore = PreferenceDataStoreFactory.create(scope = translationScope) {
+            File(temporaryFolder.root, "translation-test.preferences_pb")
+        }
+        val fakeCipher = object : com.example.panelceviri.data.translation.SecretCipher {
+            override fun encrypt(plain: String): String = plain
+            override fun decrypt(encoded: String): String = encoded
+        }
         val viewModel = ReaderViewModel(
             readerRepository = readerRepository,
             readingProgressStore = InMemoryReadingProgressStore(),
@@ -190,6 +205,9 @@ class ReaderViewModelDownloadTest {
             downloadManager = downloadManager,
             libraryRepository = repository,
             historyRepository = historyRepository,
+            translationSettingsStore = TranslationSettingsStore(translationDataStore),
+            translationProfileStore = TranslationProfileStore(translationDataStore, fakeCipher),
+            translationGlossaryStore = TranslationGlossaryStore(translationDataStore),
         )
 
         viewModel.loadStream(request)

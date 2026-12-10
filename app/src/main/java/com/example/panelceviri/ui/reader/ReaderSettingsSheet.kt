@@ -60,6 +60,7 @@ enum class ReaderSettingsTab(val label: String) {
     READING_MODE("Okuma modu"),
     GENERAL("Genel"),
     CUSTOM_FILTER("Özel filtre"),
+    TRANSLATION("Çeviri"),
 }
 
 fun ReaderReadingMode.label(): String = when (this) {
@@ -116,9 +117,13 @@ fun ReaderSettingsSheet(
     seriesAvailable: Boolean = true,
     onResetSeries: (() -> Unit)? = null,
     onResetGlobal: (() -> Unit)? = null,
+    translationContent: (@Composable () -> Unit)? = null,
 ) {
     var selectedTab by remember { mutableStateOf(ReaderSettingsTab.READING_MODE) }
     var resetKind by remember { mutableStateOf(ResetKind.NONE) }
+    val tabs = ReaderSettingsTab.entries.filter {
+        it != ReaderSettingsTab.TRANSLATION || translationContent != null
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -173,8 +178,8 @@ fun ReaderSettingsSheet(
                 }
             }
 
-            TabRow(selectedTabIndex = selectedTab.ordinal) {
-                ReaderSettingsTab.entries.forEach { tab ->
+            TabRow(selectedTabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)) {
+                tabs.forEach { tab ->
                     Tab(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
@@ -187,6 +192,7 @@ fun ReaderSettingsSheet(
                 ReaderSettingsTab.READING_MODE -> ReadingModeForm(values, onPatch)
                 ReaderSettingsTab.GENERAL -> GeneralForm(values, onPatch)
                 ReaderSettingsTab.CUSTOM_FILTER -> CustomFilterForm(values, onPatch)
+                ReaderSettingsTab.TRANSLATION -> translationContent?.invoke()
             }
         }
     }
