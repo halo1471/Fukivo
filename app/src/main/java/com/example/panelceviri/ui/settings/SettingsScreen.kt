@@ -97,8 +97,8 @@ fun SettingsScreen(
         HorizontalDivider()
 
         SettingsRow(
-            title = "Ceviri Motorlari",
-            subtitle = "Ceviri motorlarini ekleyin, duzenleyin ve gizlilik tercihlerini yonetin.",
+            title = "Çeviri Motorları",
+            subtitle = "Çeviri motorlarını ekleyin, düzenleyin ve gizlilik tercihlerini yönetin.",
             onClick = onOpenTranslationEngines,
         )
         HorizontalDivider()

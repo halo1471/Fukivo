@@ -107,7 +107,7 @@ class DeepLFreeTranslator(
         val fallback = webViewFallback
             ?: throw TranslationException(
                 TranslationErrorKind.BLOCKED,
-                "DeepL icin WebView kullanilamiyor. DeepLX adresi girin veya Ayarlar'dan izin verin.",
+                "DeepL için WebView kullanılamıyor. DeepLX adresi girin veya Ayarlar'dan izin verin.",
             )
         val sourceLang = if (source == "auto") {
             com.example.panelceviri.domain.translation.DeepLFreeRules.inferSourceLanguage(text)

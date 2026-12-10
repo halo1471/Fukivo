@@ -216,7 +216,7 @@ class TranslationEnginesViewModel @Inject constructor(
     fun activate(id: String) {
         viewModelScope.launch {
             settingsStore.setActiveProfile(id)
-            _state.update { it.copy(message = "Aktif ceviri motoru guncellendi.") }
+            _state.update { it.copy(message = "Aktif çeviri motoru güncellendi.") }
         }
     }
 
@@ -229,11 +229,11 @@ class TranslationEnginesViewModel @Inject constructor(
     }
 
     fun testConnection() {
-        runTest("Baglanti basarili. Motor ceviri yaniti dondurdu.")
+        runTest("Bağlantı başarılı. Motor çeviri yanıtı döndürdü.")
     }
 
     fun runTestTranslation() {
-        runTest("Deneme cevirisi basarili.")
+        runTest("Deneme çevirisi başarılı.")
     }
 
     private fun runTest(successMessage: String) {
@@ -269,7 +269,7 @@ class TranslationEnginesViewModel @Inject constructor(
                         current.copy(editor = currentEditor.copy(
                             isTesting = false,
                             testResult = successMessage,
-                            testTranslation = text.ifBlank { "(bos yanit)" },
+                            testTranslation = text.ifBlank { "(boş yanıt)" },
                         ))
                     },
                     onFailure = { error ->

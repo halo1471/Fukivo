@@ -42,7 +42,7 @@ object TranslationUrlValidator {
             ?: return Result.Rejected("Adres http:// veya https:// ile baslamali.")
 
         if (scheme != "http" && scheme != "https") {
-            return Result.Rejected("Yalnizca http ve https desteklenir.")
+            return Result.Rejected("Yalnızca http ve https desteklenir.")
         }
 
         val host = uri.host?.lowercase()
@@ -57,7 +57,7 @@ object TranslationUrlValidator {
 
         if (scheme == "http" && !isPrivateHost(host)) {
             return Result.Rejected(
-                "Genel internet icin https:// gerekli. http:// yalnizca yerel ag adreslerinde kullanilabilir.",
+                "Genel internet için https:// gerekli. http:// yalnızca yerel ağ adreslerinde kullanılabilir.",
             )
         }
 

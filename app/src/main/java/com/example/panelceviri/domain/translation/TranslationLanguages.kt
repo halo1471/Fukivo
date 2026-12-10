@@ -12,26 +12,26 @@ object TranslationLanguages {
     val AUTO = TranslationLanguage("auto", "Otomatik")
 
     val ALL: List<TranslationLanguage> = listOf(
-        TranslationLanguage("tr", "Turkce"),
-        TranslationLanguage("en", "Ingilizce"),
+        TranslationLanguage("tr", "Türkçe"),
+        TranslationLanguage("en", "İngilizce"),
         TranslationLanguage("ko", "Korece"),
         TranslationLanguage("ja", "Japonca"),
-        TranslationLanguage("zh", "Cince"),
-        TranslationLanguage("es", "Ispanyolca"),
-        TranslationLanguage("fr", "Fransizca"),
+        TranslationLanguage("zh", "Çince"),
+        TranslationLanguage("es", "İspanyolca"),
+        TranslationLanguage("fr", "Fransızca"),
         TranslationLanguage("de", "Almanca"),
-        TranslationLanguage("it", "Italyanca"),
+        TranslationLanguage("it", "İtalyanca"),
         TranslationLanguage("pt", "Portekizce"),
-        TranslationLanguage("ru", "Rusca"),
-        TranslationLanguage("ar", "Arapca"),
+        TranslationLanguage("ru", "Rusça"),
+        TranslationLanguage("ar", "Arapça"),
         TranslationLanguage("id", "Endonezce"),
         TranslationLanguage("th", "Tayca"),
         TranslationLanguage("vi", "Vietnamca"),
-        TranslationLanguage("pl", "Lehce"),
+        TranslationLanguage("pl", "Lehçe"),
         TranslationLanguage("nl", "Hollandaca"),
         TranslationLanguage("uk", "Ukraynaca"),
-        TranslationLanguage("hi", "Hintce"),
-        TranslationLanguage("fa", "Farsca"),
+        TranslationLanguage("hi", "Hintçe"),
+        TranslationLanguage("fa", "Farsça"),
     )
 
     val sourceOptions: List<TranslationLanguage> = listOf(AUTO) + ALL

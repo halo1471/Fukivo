@@ -106,9 +106,9 @@ fun TranslationPreferencesSection(
     var showConsent by remember { mutableStateOf(false) }
     val imageModesEnabled = settings.imageSendingEnabled && settings.imageSendingConsent
 
-    SectionTitle("Ceviri tercihleri")
+    SectionTitle("Çeviri tercihleri")
 
-    Text("Ceviri modu", style = MaterialTheme.typography.bodySmall)
+    Text("Çeviri modu", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TranslationMode.entries.forEach { mode ->
             val requiresImage = mode != TranslationMode.TEXT_ONLY
@@ -137,8 +137,8 @@ fun TranslationPreferencesSection(
     }
 
     LabeledSwitch(
-        label = "Ses efektlerini (SFX) cevir",
-        subtitle = "Kapaliyken SFX baloncuklari hicbir motora gonderilmez.",
+        label = "Ses efektlerini (SFX) çevir",
+        subtitle = "Kapalıyken SFX baloncukları hiçbir motora gönderilmez.",
         checked = settings.translateSfx,
         onCheckedChange = { onUpdate(settings.copy(translateSfx = it)) },
     )
@@ -151,15 +151,15 @@ fun TranslationPreferencesSection(
     }
 
     LabeledSwitch(
-        label = "Basarisiz sayfalari bolum sonunda tekrar dene",
-        subtitle = "Yalnizca gecici hatalar (503/429/zaman asimi/ag) en fazla 2 ek tur denenir.",
+        label = "Başarısız sayfaları bölüm sonunda tekrar dene",
+        subtitle = "Yalnızca geçici hatalar (503/429/zaman aşımı/ağ) en fazla 2 ek tur denenir.",
         checked = settings.autoRetryFailedPagesAtEnd,
         onCheckedChange = { onUpdate(settings.copy(autoRetryFailedPagesAtEnd = it)) },
     )
 
     LabeledSwitch(
-        label = "Gorsel gonderimi (deneysel)",
-        subtitle = "Yalnizca kirpilmis baloncuk gonderilir; tam sayfa asla. Varsayilan kapali.",
+        label = "Görsel gönderimi (deneysel)",
+        subtitle = "Yalnızca kırpılmış baloncuk gönderilir; tam sayfa asla. Varsayılan kapalı.",
         checked = settings.imageSendingEnabled && settings.imageSendingConsent,
         onCheckedChange = { enabled ->
             if (enabled) {
@@ -176,13 +176,13 @@ fun TranslationPreferencesSection(
 
     if (visionSupported == false && settings.imageSendingEnabled) {
         Text(
-            text = "Secili motor gorsel desteklemiyor; gorsel gonderilmez. Metin modu kullanilir.",
+            text = "Seçili motor görsel desteklemiyor; görsel gönderilmez. Metin modu kullanılır.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
     }
 
-    Text("Ceviri yazi tipi", style = MaterialTheme.typography.bodySmall)
+    Text("Çeviri yazı tipi", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TranslationFont.entries.forEach { font ->
             FilterChip(
@@ -192,7 +192,7 @@ fun TranslationPreferencesSection(
             )
         }
     }
-    Text("Yazi boyutu: ${settings.overlayFontSize.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+    Text("Yazı boyutu: ${settings.overlayFontSize.roundToInt()}", style = MaterialTheme.typography.bodySmall)
     Slider(
         value = settings.overlayFontSize,
         onValueChange = { onUpdate(settings.copy(overlayFontSize = it)) },
@@ -202,7 +202,7 @@ fun TranslationPreferencesSection(
 
     if (showSeriesNote) {
         Text(
-            text = "Bu tercihler geneldir. Karakter sozlugu seriye ozeldir.",
+            text = "Bu tercihler geneldir. Karakter sözlüğü seriye özeldir.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -211,13 +211,13 @@ fun TranslationPreferencesSection(
     if (showConsent) {
         AlertDialog(
             onDismissRequest = { showConsent = false },
-            title = { Text("Gorsel gonderimi izni") },
+            title = { Text("Görsel gönderimi izni") },
             text = {
                 Text(
-                    "Gorsel modu acildiginda yalnizca kirpilmis baloncuk gorseli " +
-                        "(en uzun kenar en fazla 768 px, JPEG %80) secili motora gonderilir. " +
-                        "Tam sayfa veya tam ekran gorseli hicbir kosulda gonderilmez. " +
-                        "Bu ozellik varsayilan olarak kapalidir ve yalnizca sizin onayinizla calisir.",
+                    "Görsel modu açıldığında yalnızca kırpılmış baloncuk görseli " +
+                        "(en uzun kenar en fazla 768 px, JPEG %80) seçili motora gönderilir. " +
+                        "Tam sayfa veya tam ekran görseli hiçbir koşulda gönderilmez. " +
+                        "Bu özellik varsayılan olarak kapalıdır ve yalnızca sizin onayınızla çalışır.",
                 )
             },
             confirmButton = {
@@ -229,10 +229,10 @@ fun TranslationPreferencesSection(
                             imageSendingConsent = true,
                         ),
                     )
-                }) { Text("Onayliyorum") }
+                }) { Text("Onaylıyorum") }
             },
             dismissButton = {
-                TextButton(onClick = { showConsent = false }) { Text("Vazgec") }
+                TextButton(onClick = { showConsent = false }) { Text("Vazgeç") }
             },
         )
     }

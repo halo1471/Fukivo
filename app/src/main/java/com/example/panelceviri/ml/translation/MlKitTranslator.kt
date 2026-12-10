@@ -32,7 +32,7 @@ class MlKitTranslator(
             if (sourceCode == "auto" || sourceCode.isBlank()) {
                 throw TranslationException(
                     TranslationErrorKind.UNSUPPORTED,
-                    "ML Kit cevrimdisi motoru otomatik kaynak dil desteklemez. Kaynak dili secin.",
+                    "ML Kit çevrimdışı motoru otomatik kaynak dil desteklemez. Kaynak dili seçin.",
                 )
             }
             val sourceLang = TranslateLanguage.fromLanguageTag(sourceCode)
@@ -59,7 +59,7 @@ class MlKitTranslator(
                         .getOrElse { error ->
                             throw TranslationException(
                                 TranslationErrorKind.TRANSIENT,
-                                "ML Kit cevirisi basarisiz: ${error.message}",
+                                "ML Kit çevirisi başarısız: ${error.message}",
                                 error,
                             )
                         }

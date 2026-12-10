@@ -26,7 +26,10 @@ class GoogleFreeFallbackTest {
     }
 
     @Test
-    fun `duzen gtx dict ve tw ob`() {
-        assertEquals(listOf("gtx", "dict-chrome-ex", "tw-ob"), GoogleFreeFallback.ORDER)
+    fun `duzen gtx dict tw ob ve webapp yedegi`() {
+        assertEquals(
+            listOf("gtx", "dict-chrome-ex", "tw-ob", "webapp"),
+            GoogleFreeFallback.ORDER,
+        )
     }
 }

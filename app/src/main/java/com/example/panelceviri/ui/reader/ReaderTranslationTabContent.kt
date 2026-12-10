@@ -40,10 +40,10 @@ fun ReaderTranslationTabContent(
     onRemoveGlossary: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("Aktif ceviri motoru")
+        SectionTitle("Aktif çeviri motoru")
         if (profiles.isEmpty()) {
             Text(
-                text = "Henuz ceviri motoru yok. Ayarlar > Ceviri Motorlari bolumunden ekleyin.",
+                text = "Henüz çeviri motoru yok. Ayarlar > Çeviri Motorları bölümünden ekleyin.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -63,7 +63,7 @@ fun ReaderTranslationTabContent(
             }
             if (profiles.none { it.enabled }) {
                 Text(
-                    text = "Aktif motor devre disi. Ayarlar'dan bir motoru etkinlestirin.",
+                    text = "Aktif motor devre dışı. Ayarlar'dan bir motoru etkinleştirin.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -78,10 +78,10 @@ fun ReaderTranslationTabContent(
                 ?: profiles.firstOrNull { it.enabled }?.supportsVision,
         )
 
-        SectionTitle("Karakter sozlugu (bu seri)")
+        SectionTitle("Karakter sözlüğü (bu seri)")
         if (!seriesAvailable) {
             Text(
-                text = "Bu bolumde seri bilgisi yok; sozluk kullanilamiyor.",
+                text = "Bu bölümde seri bilgisi yok; sözlük kullanılamıyor.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -103,7 +103,7 @@ fun ReaderTranslationTabContent(
                 OutlinedTextField(
                     value = target,
                     onValueChange = { target = it },
-                    label = { Text("Ceviri") },
+                    label = { Text("Çeviri") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                 )

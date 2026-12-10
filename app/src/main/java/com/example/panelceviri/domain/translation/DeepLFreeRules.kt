@@ -1,10 +1,10 @@
 package com.example.panelceviri.domain.translation
 
 /**
- * DeepL (ucretsiz/WebView) yanitlarini dogrulama.
+ * DeepL (ücretsiz/WebView) yanıtlarını doğrulama.
  *
- * DeepL bazi istekleri engelleyip ceviri yerine uyari metni dondurur. Bu metin
- * asla ceviri olarak kabul edilmez. Ayrica hedef dil tutmuyorsa yanit reddedilir.
+ * DeepL bazı istekleri engelleyip çeviri yerine uyarı metni döndürür. Bu metin
+ * asla çeviri olarak kabul edilmez. Ayrıca hedef dil tutmuyorsa yanıt reddedilir.
  */
 object DeepLFreeRules {
 
@@ -17,11 +17,17 @@ object DeepLFreeRules {
         "rate limit",
     )
 
-    /** Kullanicinin gordugu Almanca ornek cumle; hedef dil TR iken kabul edilmez. */
+    /** Kullanıcının gördüğü Almanca örnek cümle; hedef dil TR iken kabul edilmez. */
     private val germanSampleMarkers = listOf(
         "hallo, wie geht es dir heute?",
         "hallo wie geht es dir heute",
         "wie geht es dir heute",
+    )
+
+    /** Profil test cümlesi; hedefe çevrilmeden aynen dönerse kabul edilmez. */
+    private val sampleEchoMarkers = listOf(
+        "hello, how are you",
+        "hello how are you",
     )
 
     fun isBlockText(raw: String): Boolean {
@@ -36,18 +42,41 @@ object DeepLFreeRules {
     }
 
     /**
-     * Yaniti hedef dil icin kabul edilebilir mi?
-     * [targetLanguage] `tr` gibi kisa kod.
+     * Yanıtı hedef dil için kabul edilebilir mi?
+     * [targetLanguage] `tr` gibi kısa kod.
      */
     fun isAcceptable(raw: String, targetLanguage: String): Boolean {
         if (isBlockText(raw)) return false
-        if (targetLanguage.lowercase() == "tr" && isGermanResponse(raw)) return false
+        val target = targetLanguage.trim().lowercase()
+        if (target == "tr" && isGermanResponse(raw)) return false
+        // Test cümlesi hedefe çevrilmeden aynen döndüyse çeviri sayılmaz.
+        if (target != "en" && isSampleEcho(raw)) return false
         return raw.isNotBlank()
     }
 
+    /** Profil testinde kullanılan İngilizce örnek cümle aynen döndü mü? */
+    fun isSampleEcho(raw: String): Boolean {
+        val normalized = raw.trim().lowercase()
+        return sampleEchoMarkers.any { normalized.contains(it) }
+    }
+
     /**
-     * Metnin alfabesinden kaynak dil tahmini. WebView'da dili secmek icin.
-     * Latin alfabesi icin `auto` doner.
+     * DeepL çevirmen URL'si. Metin fragment'a gömülmez; yalnızca dil çifti
+     * taşınır, metin DOM üzerinden yazılır.
+     */
+    fun translatorUrl(source: String, target: String): String =
+        "https://www.deepl.com/tr/translator#" + translatorFragment(source, target)
+
+    /** `#<kaynak>/<hedef>` parçası; `+` ve `/` güvenli biçimde kodlanır. */
+    fun translatorFragment(source: String, target: String): String {
+        fun encode(value: String): String =
+            java.net.URLEncoder.encode(value.trim(), "UTF-8").replace("+", "%20")
+        return "${encode(source)}/${encode(target)}"
+    }
+
+    /**
+     * Metnin alfabesinden kaynak dil tahmini. WebView'da dili seçmek için.
+     * Latin alfabesi için `auto` döner.
      */
     fun inferSourceLanguage(text: String): String {
         val sample = text.take(400)
@@ -64,37 +93,120 @@ object DeepLFreeRules {
         return if (best != null && best.value > 0) best.key else "auto"
     }
 
-    /** WebView'da hedef dilin secili oldugunu dogrulayan JS. */
-    fun targetLanguageScript(target: String): String = """
+    /** Kaynak düzenleyicinin hazır olup olmadığını bildiren JS (eski API uyumu). */
+    fun readinessScript(): String = """
         (function() {
-            var want = '${target.replace("'", "")}';
-            var selectors = [
-                'select[aria-label*="target" i]',
-                'select[aria-label*="hedef" i]',
-                'select[data-testid="translator-target-lang"]'
-            ];
-            for (var i = 0; i < selectors.length; i++) {
-                var el = document.querySelector(selectors[i]);
-                if (el && el.value) {
-                    if (el.value !== want) {
-                        el.value = want;
-                        el.dispatchEvent(new Event('change', { bubbles: true }));
-                        return 'changed';
-                    }
-                    return 'ok';
-                }
-            }
-            return 'unknown';
+            var el = document.querySelector(
+                '[data-testid="translator-source-input"] [contenteditable="true"]'
+            );
+            return el ? 'ready' : 'pending';
         })();
     """.trimIndent()
 
-    /** Boş etiket/kilitlenme durumunu tespit eden JS. */
-    fun readinessScript(): String = """
+    /** Hedef dilin seçili olup olmadığını bildiren JS; JSON döndürür. */
+    fun targetLanguageScript(target: String): String {
+        val want = scriptLiteral(target)
+        return """
+            (function() {
+                var want = $want;
+                var el = document.querySelector('[data-testid="translator-target-lang"]');
+                var current = el ? (el.getAttribute('dl-selected-lang') || '') : '';
+                var lower = current.toLowerCase();
+                if (lower && lower.indexOf(want.toLowerCase()) === 0) {
+                    return {status:'ok', detail:current};
+                }
+                return {status:'pending', detail:current};
+            })();
+        """.trimIndent()
+    }
+
+    /** Hedef dil menüsünü açan JS. */
+    fun openTargetLanguagePickerScript(): String = """
         (function() {
-            var out = document.querySelector('[data-testid="translator-target"], textarea[data-testid*="target"]');
-            if (!out) return 'pending';
-            var text = (out.value || out.innerText || '').trim();
-            return text ? 'ready' : 'pending';
+            var btn = document.querySelector('[data-testid="translator-target-lang-btn"]');
+            if (!btn) return {status:'error', detail:'lang-button-missing'};
+            btn.click();
+            return {status:'ok'};
         })();
     """.trimIndent()
+
+    /**
+     * Hedef dil menüsünden [target] seçmeye çalışır.
+     * Önce `[data-testid="translator-lang-option-<tgt>"]`, sonra metin eşleşmesi.
+     */
+    fun selectTargetLanguageScript(target: String): String {
+        val want = scriptLiteral(target)
+        val aliases = aliasesFor(target)
+        val aliasesJs = aliases.joinToString(",") { scriptLiteral(it) }
+        return """
+            (function() {
+                var want = $want;
+                var aliases = [$aliasesJs];
+                var el = document.querySelector('[data-testid="translator-lang-option-' + want + '"]');
+                if (!el) {
+                    var options = document.querySelectorAll(
+                        '[data-testid^="translator-lang-option-"], [role="option"]'
+                    );
+                    for (var i = 0; i < options.length; i++) {
+                        var node = options[i];
+                        var code = (node.getAttribute('data-testid') || '')
+                            .replace('translator-lang-option-', '')
+                            .toLowerCase();
+                        var text = (node.innerText || node.textContent || '').toLowerCase();
+                        var matched = code === want.toLowerCase();
+                        for (var a = 0; a < aliases.length; a++) {
+                            if (text.indexOf(aliases[a]) >= 0) matched = true;
+                        }
+                        if (matched) { el = node; break; }
+                    }
+                }
+                if (!el) return {status:'not-found'};
+                el.click();
+                return {status:'ok'};
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Hedef çıktıyı okuyan JS; JSON döndürür.
+     *
+     * Güncel DeepL DOM'u `d-textarea[data-testid="translator-target-input"]`
+     * içindeki `contenteditable` öğesini kullanır.
+     */
+    fun outputScript(): String = """
+        (function() {
+            var el = document.querySelector(
+                '[data-testid="translator-target-input"] [contenteditable="true"]'
+            );
+            var text = el ? ((el.innerText || el.textContent || '') + '').trim() : '';
+            var lower = document.body ? (document.body.innerText || '').toLowerCase() : '';
+            var blocked = '';
+            if (lower.indexOf('unusual traffic') >= 0) blocked = 'unusual traffic';
+            else if (lower.indexOf('verify you are human') >= 0 ||
+                     lower.indexOf('captcha') >= 0) blocked = 'captcha';
+            else if (lower.indexOf('too many requests') >= 0 ||
+                     lower.indexOf('access denied') >= 0) blocked = 'engel';
+            if (text) return {status:'ready', text:text};
+            if (blocked) return {status:'error', detail:blocked};
+            return {status:'pending'};
+        })();
+    """.trimIndent()
+
+    private fun aliasesFor(target: String): List<String> = when (target.lowercase()) {
+        "tr" -> listOf("türkçe", "turkce", "turkish")
+        "en" -> listOf("ingilizce", "english")
+        "de" -> listOf("almanca", "german", "deutsch")
+        "fr" -> listOf("fransızca", "fransizca", "french", "français")
+        "es" -> listOf("ispanyolca", "spanish", "español")
+        "it" -> listOf("i̇talyanca", "italyanca", "italian", "italiano")
+        "ru" -> listOf("rusça", "rusca", "russian", "русский")
+        "ar" -> listOf("arapça", "arapca", "arabic", "العربية")
+        "ja" -> listOf("japonca", "japanese", "日本語")
+        "ko" -> listOf("korece", "korean", "한국어")
+        "zh" -> listOf("çince", "cince", "chinese", "中文")
+        else -> emptyList()
+    }
+
+    private fun scriptLiteral(value: String): String =
+        "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 }

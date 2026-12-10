@@ -5,10 +5,10 @@ enum class TranslationEngineType(val label: String) {
     OPENAI("OpenAI uyumlu"),
     GEMINI("Gemini"),
     LOCAL("Yerel LLM"),
-    GOOGLE_FREE("Google (ucretsiz)"),
+    GOOGLE_FREE("Google (ücretsiz)"),
     DEEPL_FREE("DeepL (WebView)"),
     DEEPL_API("DeepL API"),
-    MLKIT_OFFLINE("ML Kit (cevrimdisi)"),
+    MLKIT_OFFLINE("ML Kit (çevrimdışı)"),
     LIBRE_TRANSLATE("LibreTranslate"),
     ;
 

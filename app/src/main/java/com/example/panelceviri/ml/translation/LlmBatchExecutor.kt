@@ -68,7 +68,7 @@ class LlmBatchExecutor(
         }
         throw lastError ?: TranslationException(
             kind = TranslationErrorKind.PERMANENT,
-            message = "Ceviri yaniti ayristirilamadi.",
+            message = "Çeviri yanıtı ayrıştırılamadı.",
         )
     }
 

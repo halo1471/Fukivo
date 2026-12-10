@@ -82,8 +82,8 @@ data class EngineProfile(
 
     fun validationErrors(): List<String> {
         val errors = mutableListOf<String>()
-        if (name.isBlank()) errors += "Profil adi bos olamaz."
-        if (type.isLlm && model.isBlank()) errors += "Model adi gerekli."
+        if (name.isBlank()) errors += "Profil adı boş olamaz."
+        if (type.isLlm && model.isBlank()) errors += "Model adı gerekli."
         if (type.usesBaseUrl()) {
             if (baseUrl.isBlank()) {
                 errors += "Sunucu adresi gerekli."
@@ -101,7 +101,7 @@ data class EngineProfile(
             }
         }
         if (requiresApiKey() && apiKey.isNullOrBlank()) {
-            errors += "Bu motor icin API anahtari gerekli."
+            errors += "Bu motor için API anahtarı gerekli."
         }
         return errors
     }

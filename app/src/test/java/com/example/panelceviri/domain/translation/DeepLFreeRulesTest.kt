@@ -37,5 +37,45 @@ class DeepLFreeRulesTest {
     fun `hedef dil betigi istenen dili icerir`() {
         val script = DeepLFreeRules.targetLanguageScript("tr")
         assertTrue(script.contains("'tr'"))
+        assertTrue(script.contains("[data-testid=\"translator-target-lang\"]"))
+        assertTrue(script.contains("dl-selected-lang"))
+    }
+
+    @Test
+    fun `hedef dil menusu secenegi testid ve metinle aranir`() {
+        val open = DeepLFreeRules.openTargetLanguagePickerScript()
+        assertTrue(open.contains("[data-testid=\"translator-target-lang-btn\"]"))
+
+        val select = DeepLFreeRules.selectTargetLanguageScript("tr")
+        assertTrue(select.contains("translator-lang-option-"))
+        assertTrue(select.contains("[role=\"option\"]"))
+        assertTrue(select.contains("türkçe"))
+    }
+
+    @Test
+    fun `cikti betigi guncel hedef alani okur`() {
+        val script = DeepLFreeRules.outputScript()
+        assertTrue(script.contains("[data-testid=\"translator-target-input\"]"))
+        assertTrue(script.contains("[contenteditable=\"true\"]"))
+        assertTrue(script.contains("innerText"))
+        assertTrue(script.contains("unusual traffic"))
+    }
+
+    @Test
+    fun `cevirmen adresi metni fragmenta gommez`() {
+        val url = DeepLFreeRules.translatorUrl("auto", "tr")
+        assertEquals("https://www.deepl.com/tr/translator#auto/tr", url)
+        assertFalse(url.contains("Hello"))
+        assertEquals("en-US/tr", DeepLFreeRules.translatorFragment("en-US", "tr"))
+    }
+
+    @Test
+    fun `test cumlesi hedefe cevrilmeden donerse reddedilir`() {
+        assertTrue(DeepLFreeRules.isSampleEcho("Hello, how are you?"))
+        assertFalse(DeepLFreeRules.isAcceptable("Hello, how are you?", "tr"))
+        assertFalse(DeepLFreeRules.isAcceptable("Hello how are you", "de"))
+        // Hedef Ingilizce ise ayni cumle zaten ceviridir.
+        assertTrue(DeepLFreeRules.isAcceptable("Hello, how are you?", "en"))
+        assertTrue(DeepLFreeRules.isAcceptable("Merhaba, nasılsın?", "tr"))
     }
 }

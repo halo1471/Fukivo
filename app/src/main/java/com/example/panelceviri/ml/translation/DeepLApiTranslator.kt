@@ -45,7 +45,7 @@ class DeepLApiTranslator(
 
     override suspend fun translate(request: TranslationRequest): TranslationResult {
         if (key.isBlank()) {
-            throw TranslationException(TranslationErrorKind.PERMANENT, "DeepL API anahtari gerekli.")
+            throw TranslationException(TranslationErrorKind.PERMANENT, "DeepL API anahtarı gerekli.")
         }
         val bubbles = request.bubbles.filter { request.includeSfx || !it.isSfx }
         if (bubbles.isEmpty()) return TranslationResult(emptyList(), engineLabel)

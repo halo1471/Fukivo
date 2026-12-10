@@ -70,7 +70,7 @@ fun TranslationEngineEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (profileId == null) "Yeni Motor" else "Motoru Duzenle") },
+                title = { Text(if (profileId == null) "Yeni Motor" else "Motoru Düzenle") },
                 navigationIcon = {
                     IconButton(onClick = {
                         viewModel.closeEditor()
@@ -92,7 +92,7 @@ fun TranslationEngineEditorScreen(
     ) { padding ->
         if (editor == null) {
             Text(
-                text = "Yukleniyor...",
+                text = "Yükleniyor...",
                 modifier = Modifier.padding(padding).padding(24.dp),
             )
             return@Scaffold
@@ -128,7 +128,7 @@ fun TranslationEngineEditorScreen(
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { value -> viewModel.updateDraft { it.copy(name = value) } },
-                label = { Text("Profil adi") },
+                label = { Text("Profil adı") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -175,7 +175,7 @@ fun TranslationEngineEditorScreen(
                     singleLine = true,
                 )
                 Text(
-                    text = "Bos ise dogrudan gizli WebView kullanilir.",
+                    text = "Boş ise doğrudan gizli WebView kullanılır.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -187,8 +187,8 @@ fun TranslationEngineEditorScreen(
                     onValueChange = viewModel::setKeyInput,
                     label = {
                         Text(
-                            if (editor.hasStoredKey) "API anahtari (kayitli, degistirmek icin yazin)"
-                            else "API anahtari",
+                            if (editor.hasStoredKey) "API anahtarı (kayıtlı, değiştirmek için yazın)"
+                            else "API anahtarı",
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -198,12 +198,12 @@ fun TranslationEngineEditorScreen(
                 if (editor.hasStoredKey || editor.keyInput.isNotBlank()) {
                     Row {
                         TextButton(onClick = viewModel::toggleClearKey) {
-                            Text(if (editor.clearKey) "Temizlemeyi geri al" else "Anahtari temizle")
+                            Text(if (editor.clearKey) "Temizlemeyi geri al" else "Anahtarı temizle")
                         }
                     }
                 }
                 Text(
-                    text = "Anahtar yalnizca sifreli olarak cihazda saklanir; URL'ye, yedege veya loglara yazilmaz.",
+                    text = "Anahtar yalnızca şifreli olarak cihazda saklanır; URL'ye, yedeğe veya loglara yazılmaz.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -212,7 +212,7 @@ fun TranslationEngineEditorScreen(
             if (draft.type.supportsVisionOption) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Gorsel (kirpilmis baloncuk) destegi",
+                        text = "Görsel (kırpılmış baloncuk) desteği",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -234,7 +234,7 @@ fun TranslationEngineEditorScreen(
                     minLines = 3,
                 )
                 Text(
-                    text = "Sicaklik: ${"%.1f".format(draft.temperature)}",
+                    text = "Sıcaklık: ${"%.1f".format(draft.temperature)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Slider(
@@ -243,7 +243,7 @@ fun TranslationEngineEditorScreen(
                     valueRange = 0f..1.5f,
                 )
                 Text(
-                    text = "Es zamanli istek: ${draft.maxConcurrentRequests}",
+                    text = "Eş zamanlı istek: ${draft.maxConcurrentRequests}",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Slider(
@@ -259,7 +259,7 @@ fun TranslationEngineEditorScreen(
             if (draft.type == TranslationEngineType.MLKIT_OFFLINE) {
                 SectionTitle("ML Kit dil paketleri")
                 Text(
-                    text = "Cevrimdisi calismak icin kaynak ve hedef dil paketleri indirilmelidir.",
+                    text = "Çevrimdışı çalışmak için kaynak ve hedef dil paketleri indirilmelidir.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -292,13 +292,13 @@ fun TranslationEngineEditorScreen(
                 }
             }
 
-            SectionTitle("Dogrulama")
+            SectionTitle("Doğrulama")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = viewModel::testConnection, enabled = !editor.isTesting) {
-                    Text(if (editor.isTesting) "Test ediliyor..." else "Baglantiyi test et")
+                    Text(if (editor.isTesting) "Test ediliyor..." else "Bağlantıyı test et")
                 }
                 OutlinedButton(onClick = viewModel::runTestTranslation, enabled = !editor.isTesting) {
-                    Text("Deneme Cevirisi")
+                    Text("Deneme Çevirisi")
                 }
             }
             editor.testResult?.let { result ->
@@ -314,7 +314,7 @@ fun TranslationEngineEditorScreen(
             }
             editor.testTranslation?.let { translation ->
                 Text(
-                    text = "Ornek cikti: $translation",
+                    text = "Örnek çıktı: $translation",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

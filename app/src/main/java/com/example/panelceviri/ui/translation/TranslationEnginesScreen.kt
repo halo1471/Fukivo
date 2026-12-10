@@ -51,7 +51,7 @@ fun TranslationEnginesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Ceviri Motorlari") },
+                title = { Text("Çeviri Motorları") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
@@ -90,7 +90,7 @@ fun TranslationEnginesScreen(
 
             if (state.profiles.isEmpty()) {
                 Text(
-                    text = "Henuz motor eklenmedi. Sag alttaki + ile ilk ceviri motorunu ekleyin.",
+                    text = "Henüz motor eklenmedi. Sağ alttaki + ile ilk çeviri motorunu ekleyin.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -118,7 +118,7 @@ fun TranslationEnginesScreen(
 
             if (state.profiles.any { it.type.name == "MLKIT_OFFLINE" }) {
                 Text(
-                    text = "ML Kit dil paketleri: ${state.mlKitDownloaded.ifEmpty { emptySet() }.size} indirilmis.",
+                    text = "ML Kit dil paketleri: ${state.mlKitDownloaded.ifEmpty { emptySet() }.size} indirilmiş.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -130,7 +130,7 @@ fun TranslationEnginesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Profili sil") },
-            text = { Text("'${profile.name}' profili silinecek. API anahtari da guvenli depodan kaldirilir.") },
+            text = { Text("'${profile.name}' profili silinecek. API anahtarı da güvenli depodan kaldırılır.") },
             confirmButton = {
                 Button(onClick = {
                     viewModel.delete(profile.id)
@@ -138,7 +138,7 @@ fun TranslationEnginesScreen(
                 }) { Text("Sil") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("Iptal") }
+                TextButton(onClick = { pendingDelete = null }) { Text("İptal") }
             },
         )
     }
@@ -180,7 +180,7 @@ private fun ProfileRow(
             }
             if (profile.hasApiKey) {
                 Text(
-                    text = "API anahtari kayitli",
+                    text = "API anahtarı kayıtlı",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -188,7 +188,7 @@ private fun ProfileRow(
         }
         Column(horizontalAlignment = Alignment.End) {
             Switch(checked = profile.enabled, onCheckedChange = onToggleEnabled)
-            TextButton(onClick = onEdit) { Text("Duzenle") }
+            TextButton(onClick = onEdit) { Text("Düzenle") }
             TextButton(onClick = onDelete) { Text("Sil") }
         }
     }

@@ -2,15 +2,15 @@ package com.example.panelceviri.domain.translation
 
 /** Ceviri modu. Gorsel modlar varsayilan olarak kapalidir. */
 enum class TranslationMode(val label: String) {
-    TEXT_ONLY("Yalniz metin"),
-    IMAGE_AND_TEXT("Gorsel + metin"),
-    AUTO_FALLBACK("Otomatik (dusuk OCR guveninde gorsel)"),
+    TEXT_ONLY("Yalnız metin"),
+    IMAGE_AND_TEXT("Görsel + metin"),
+    AUTO_FALLBACK("Otomatik (düşük OCR güveninde görsel)"),
     ;
 }
 
 /** Ceviri katmani yazi tipi. */
 enum class TranslationFont(val label: String) {
-    DEFAULT("Varsayilan"),
+    DEFAULT("Varsayılan"),
     SANS_SERIF("Sans serif"),
     SERIF("Serif"),
     MONOSPACE("Monospace"),

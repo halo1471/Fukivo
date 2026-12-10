@@ -8,7 +8,7 @@ package com.example.panelceviri.domain.translation
  */
 object GoogleFreeFallback {
 
-    val ORDER: List<String> = listOf("gtx", "dict-chrome-ex", "tw-ob")
+    val ORDER: List<String> = listOf("gtx", "dict-chrome-ex", "tw-ob", "webapp")
 
     data class Attempt<T>(val variant: String, val value: T)
 

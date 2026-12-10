@@ -43,7 +43,7 @@ class EngineProfileTest {
             model = "gpt-4o-mini",
         )
         assertTrue(profile.requiresApiKey())
-        assertTrue(profile.validationErrors().any { it.contains("API anahtari") })
+        assertTrue(profile.validationErrors().any { it.contains("API anahtarı") })
     }
 
     @Test
