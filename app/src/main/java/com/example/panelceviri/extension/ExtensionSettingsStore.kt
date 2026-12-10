@@ -23,6 +23,7 @@ private val FAVORITE_SOURCES = stringSetPreferencesKey("favorite_sources")
 private val EXTENSION_UPDATE_LAST_CHECKED_AT = longPreferencesKey("extension_update_last_checked_at")
 private val EXTENSION_UPDATE_INTERVAL = stringPreferencesKey("extension_update_interval")
 private val EXTENSION_UPDATE_WIFI_ONLY = booleanPreferencesKey("extension_update_wifi_only")
+private val SOURCES_LANGUAGE_FILTER = stringPreferencesKey("sources_language_filter")
 private const val LANGUAGES_KEY_PREFIX = "selected_languages:"
 private const val STORE_ETAG_PREFIX = "extension_store_etag:"
 private const val STORE_LAST_MODIFIED_PREFIX = "extension_store_last_modified:"
@@ -161,6 +162,23 @@ class ExtensionSettingsStore @Inject constructor(
     suspend fun setExtensionUpdateWifiOnly(enabled: Boolean) {
         context.extensionSettingsDataStore.edit { preferences ->
             preferences[EXTENSION_UPDATE_WIFI_ONLY] = enabled
+        }
+    }
+
+    /** Kaynaklar ekranındaki genel dil filtresi; null/yoksa "Tümü". */
+    val sourcesLanguageFilter: Flow<String?> =
+        context.extensionSettingsDataStore.data.map { preferences ->
+            preferences[SOURCES_LANGUAGE_FILTER]?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+    suspend fun setSourcesLanguageFilter(language: String?) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            val clean = language?.trim()?.takeIf { it.isNotEmpty() }
+            if (clean == null) {
+                preferences.remove(SOURCES_LANGUAGE_FILTER)
+            } else {
+                preferences[SOURCES_LANGUAGE_FILTER] = clean
+            }
         }
     }
 }

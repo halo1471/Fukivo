@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.panelceviri.R
+import com.example.panelceviri.domain.navigation.MainTab
 
 enum class PanelCeviriDestination(
     val route: String,
@@ -19,32 +20,39 @@ enum class PanelCeviriDestination(
     val showInBottomBar: Boolean = true,
     /** Alt cubukta farkli bir sorgu ile acilacaksa bu rota kullanilir. */
     val bottomBarRoute: String? = null,
+    /** Ana sekme karşılıkları; dinamik alt çubuk bunu kullanır. */
+    val mainTab: MainTab? = null,
 ) {
     LIBRARY(
         route = "library",
         labelRes = R.string.nav_library,
         icon = Icons.AutoMirrored.Filled.List,
+        mainTab = MainTab.LIBRARY,
     ),
     HISTORY(
         route = "history?tab={tab}",
         labelRes = R.string.nav_history,
         icon = Icons.Filled.DateRange,
         bottomBarRoute = "history?tab=history",
+        mainTab = MainTab.HISTORY,
     ),
     SOURCES(
         route = "sources",
         labelRes = R.string.nav_sources,
         icon = Icons.Filled.Search,
+        mainTab = MainTab.SOURCES,
     ),
     CAPTURE(
         route = "capture",
         labelRes = R.string.nav_capture,
         icon = Icons.Filled.Add,
+        mainTab = MainTab.CAPTURE,
     ),
     SETTINGS(
         route = "settings",
         labelRes = R.string.nav_settings,
         icon = Icons.Filled.Settings,
+        mainTab = MainTab.SETTINGS,
     ),
     READER(
         route = "reader/{chapterId}",
@@ -86,6 +94,12 @@ enum class PanelCeviriDestination(
         route = "downloads",
         labelRes = R.string.nav_downloads,
         icon = Icons.AutoMirrored.Filled.List,
+        mainTab = MainTab.DOWNLOADS,
+    ),
+    SETTINGS_NAVIGATION(
+        route = "settings_navigation",
+        labelRes = R.string.nav_settings_navigation,
+        icon = Icons.Filled.Settings,
         showInBottomBar = false,
     ),
     ;

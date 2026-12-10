@@ -1,10 +1,21 @@
 package com.example.panelceviri.ui
 
 import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -12,9 +23,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -24,22 +40,32 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.panelceviri.R
+import com.example.panelceviri.domain.navigation.BottomBarSlot
+import com.example.panelceviri.domain.navigation.MainTab
+import com.example.panelceviri.domain.navigation.bottomBarBadgeFor
+import com.example.panelceviri.domain.navigation.resolveBottomBarLayout
 import com.example.panelceviri.ui.capture.CaptureScreen
 import com.example.panelceviri.ui.downloads.DownloadsScreen
+import com.example.panelceviri.ui.downloads.DownloadsViewModel
 import com.example.panelceviri.ui.extensions.ExtensionStoreScreen
 import com.example.panelceviri.ui.extensions.ExtensionUpdateViewModel
 import com.example.panelceviri.ui.extensions.ExtensionsScreen
 import com.example.panelceviri.ui.history.HistoryScreen
 import com.example.panelceviri.ui.library.LibraryScreen
 import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
+import com.example.panelceviri.ui.navigation.MainTabIcon
+import com.example.panelceviri.ui.navigation.NavigationSettingsViewModel
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderScreen
 import com.example.panelceviri.ui.reader.ReaderTarget
 import com.example.panelceviri.ui.reader.StreamChapterHandoff
+import com.example.panelceviri.ui.settings.NavigationSettingsScreen
 import com.example.panelceviri.ui.settings.SettingsScreen
 import com.example.panelceviri.ui.sourcebrowse.SourceBrowseScreen
 import com.example.panelceviri.ui.sources.SourcesScreen
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PanelCeviriApp(
     requestedRoute: String? = null,
@@ -49,11 +75,35 @@ fun PanelCeviriApp(
     val extensionUpdateViewModel = hiltViewModel<ExtensionUpdateViewModel>()
     val pendingExtensionUpdates by extensionUpdateViewModel.pendingUpdates.collectAsStateWithLifecycle()
     val pendingExtensionUpdateCount = pendingExtensionUpdates.size
+    val navigationSettingsViewModel = hiltViewModel<NavigationSettingsViewModel>()
+    val navigationSettings by navigationSettingsViewModel.uiState.collectAsStateWithLifecycle()
+    val downloadsViewModel = hiltViewModel<DownloadsViewModel>()
+    val downloadsState by downloadsViewModel.uiState.collectAsStateWithLifecycle()
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var startRedirectHandled by remember { mutableStateOf(false) }
+    val badges = mapOf(
+        MainTab.DOWNLOADS to downloadsState.badgeCount,
+        MainTab.SETTINGS to pendingExtensionUpdateCount,
+    )
+    val bottomBarLayout = resolveBottomBarLayout(navigationSettings.preferences)
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val currentMainTab = PanelCeviriDestination.entries
+        .firstOrNull { it.route == currentRoute }?.mainTab
     val isReader = currentRoute == PanelCeviriDestination.READER.route
     val isSourceBrowse = currentRoute == PanelCeviriDestination.SOURCE_BROWSE.route
     val isMangaDetail = currentRoute == PanelCeviriDestination.MANGA_DETAIL.route
+
+    fun navigateToTab(tab: MainTab) {
+        val destination = PanelCeviriDestination.entries.first { it.mainTab == tab }
+        navController.navigate(destination.bottomBarRoute ?: destination.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     LaunchedEffect(requestedRoute) {
         val route = requestedRoute ?: return@LaunchedEffect
@@ -63,43 +113,71 @@ fun PanelCeviriApp(
         onRequestedRouteConsumed()
     }
 
+    // Kitaplık gizliyse açılışta ilk görünür sekmeye geç (yalnızca başlangıçta bir kez).
+    LaunchedEffect(navigationSettings.isLoaded, bottomBarLayout) {
+        if (!navigationSettings.isLoaded || startRedirectHandled) return@LaunchedEffect
+        startRedirectHandled = true
+        val firstTab = bottomBarLayout.directTabs.firstOrNull() ?: MainTab.LIBRARY
+        if (firstTab != MainTab.LIBRARY && currentRoute == PanelCeviriDestination.LIBRARY.route) {
+            val destination = PanelCeviriDestination.entries.first { it.mainTab == firstTab }
+            navController.navigate(destination.bottomBarRoute ?: destination.route) {
+                popUpTo(PanelCeviriDestination.LIBRARY.route) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     Scaffold(
         bottomBar = {
             if (!isReader && !isSourceBrowse && !isMangaDetail) {
                 NavigationBar {
-                    PanelCeviriDestination.entries
-                        .filter { it.isBottomBarItem }
-                        .forEach { destination ->
-                            NavigationBarItem(
-                                selected = currentRoute == destination.route,
-                                onClick = {
-                                    navController.navigate(
-                                        destination.bottomBarRoute ?: destination.route,
-                                    ) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    NavigationIconWithUpdateBadge(
-                                        icon = destination.icon,
-                                        badgeCount = if (destination == PanelCeviriDestination.SETTINGS ||
-                                            destination == PanelCeviriDestination.EXTENSIONS
-                                        ) {
-                                            pendingExtensionUpdateCount
+                    bottomBarLayout.slots.forEach { slot ->
+                        when (slot) {
+                            is BottomBarSlot.Tab -> {
+                                val destination = PanelCeviriDestination.entries
+                                    .first { it.mainTab == slot.tab }
+                                NavigationBarItem(
+                                    selected = currentMainTab == slot.tab,
+                                    onClick = { navigateToTab(slot.tab) },
+                                    icon = {
+                                        MainTabIcon(
+                                            tab = slot.tab,
+                                            badgeCount = badges[slot.tab] ?: 0,
+                                        )
+                                    },
+                                    label = {
+                                        Text(text = stringResource(destination.labelRes))
+                                    },
+                                )
+                            }
+
+                            is BottomBarSlot.More -> {
+                                val moreBadge = bottomBarBadgeFor(bottomBarLayout, slot, badges)
+                                NavigationBarItem(
+                                    selected = currentMainTab in slot.tabs,
+                                    onClick = { showMoreSheet = true },
+                                    icon = {
+                                        if (moreBadge > 0) {
+                                            BadgedBox(badge = { Badge { Text(moreBadge.toString()) } }) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_more_horiz),
+                                                    contentDescription = null,
+                                                )
+                                            }
                                         } else {
-                                            0
-                                        },
-                                    )
-                                },
-                                label = {
-                                    Text(text = stringResource(destination.labelRes))
-                                },
-                            )
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_more_horiz),
+                                                contentDescription = null,
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(text = stringResource(R.string.nav_more))
+                                    },
+                                )
+                            }
                         }
+                    }
                 }
             }
         },
@@ -249,10 +327,27 @@ fun PanelCeviriApp(
                             launchSingleTop = true
                         }
                     },
+                    onOpenNavigationSettings = {
+                        navController.navigate(PanelCeviriDestination.SETTINGS_NAVIGATION.route) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
             composable(PanelCeviriDestination.DOWNLOADS.route) {
-                DownloadsScreen()
+                val canGoBack = navController.previousBackStackEntry != null
+                DownloadsScreen(
+                    onBack = if (canGoBack) {
+                        { navController.popBackStack() }
+                    } else {
+                        null
+                    },
+                )
+            }
+            composable(PanelCeviriDestination.SETTINGS_NAVIGATION.route) {
+                NavigationSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(PanelCeviriDestination.EXTENSIONS.route) {
                 ExtensionsScreen(
@@ -300,15 +395,51 @@ fun PanelCeviriApp(
             }
         }
     }
-}
 
-@Composable
-private fun NavigationIconWithUpdateBadge(icon: ImageVector, badgeCount: Int) {
-    if (badgeCount > 0) {
-        BadgedBox(badge = { Badge { Text(badgeCount.toString()) } }) {
-            Icon(imageVector = icon, contentDescription = null)
+    if (showMoreSheet && bottomBarLayout.hasMore) {
+        ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.nav_more),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                bottomBarLayout.overflowTabs.forEach { tab ->
+                    val destination = PanelCeviriDestination.entries.first { it.mainTab == tab }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showMoreSheet = false
+                                navigateToTab(tab)
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MainTabIcon(tab = tab, badgeCount = badges[tab] ?: 0)
+                        Text(
+                            text = stringResource(destination.labelRes),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 16.dp),
+                        )
+                        if (currentMainTab == tab) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.padding(bottom = 8.dp))
+            }
         }
-    } else {
-        Icon(imageVector = icon, contentDescription = null)
     }
 }

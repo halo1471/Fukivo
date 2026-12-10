@@ -34,6 +34,8 @@ import com.example.panelceviri.data.repository.ReaderRepositoryImpl
 import com.example.panelceviri.data.repository.ReadingHistoryRepositoryImpl
 import com.example.panelceviri.data.repository.TrackedLibraryRepositoryImpl
 import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
+import com.example.panelceviri.data.settings.NavigationSettingsStore
+import com.example.panelceviri.data.settings.navigationSettingsDataStore
 import com.example.panelceviri.data.settings.readerSettingsDataStore
 import com.example.panelceviri.data.updates.RoomLibraryUpdateStore
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
@@ -251,4 +253,10 @@ object AppModule {
     fun provideDownloadSourceResolver(
         impl: ExtensionManagerDownloadSourceResolver,
     ): DownloadSourceResolver = impl
+
+    @Provides
+    @Singleton
+    fun provideNavigationSettingsStore(
+        @ApplicationContext context: Context,
+    ): NavigationSettingsStore = NavigationSettingsStore(context.navigationSettingsDataStore)
 }

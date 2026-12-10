@@ -39,6 +39,13 @@ class SourcesViewModel @Inject constructor(
         initialValue = false,
     )
 
+    /** Kaynaklar genel dil filtresi (kalıcı). */
+    val languageFilter = settingsStore.sourcesLanguageFilter.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = null,
+    )
+
     fun refresh() {
         manager.reload()
     }
@@ -49,5 +56,9 @@ class SourcesViewModel @Inject constructor(
 
     fun setShowNsfw(show: Boolean) {
         viewModelScope.launch { settingsStore.setShowNsfwSources(show) }
+    }
+
+    fun setLanguageFilter(language: String?) {
+        viewModelScope.launch { settingsStore.setSourcesLanguageFilter(language) }
     }
 }

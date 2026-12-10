@@ -49,6 +49,7 @@ fun SettingsScreen(
     onOpenExtensionStore: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenDownloads: () -> Unit = {},
+    onOpenNavigationSettings: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val networkLogEnabled by viewModel.networkLogEnabled.collectAsStateWithLifecycle()
@@ -192,6 +193,20 @@ fun SettingsScreen(
                 maxConcurrentChapters = downloadMaxConcurrent,
                 onWifiOnlyChange = viewModel::setDownloadWifiOnly,
                 onMaxConcurrentChange = viewModel::setDownloadMaxConcurrentChapters,
+            )
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Gezinme", style = MaterialTheme.typography.titleMedium)
+            SettingsRow(
+                title = "Alt gezinme çubuğu",
+                subtitle = "Sekme sırası ve görünürlüğü",
+                onClick = onOpenNavigationSettings,
             )
         }
 

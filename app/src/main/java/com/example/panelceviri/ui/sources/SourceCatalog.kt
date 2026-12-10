@@ -23,8 +23,18 @@ data class SourceLanguageGroup(
 data class SourcesContent(
     val groups: List<SourceLanguageGroup> = emptyList(),
     val hiddenByNsfw: Int = 0,
+    /** NSFW sonrası kullanılabilir diller (filtre çipleri için). */
+    val availableLanguages: List<String> = emptyList(),
+    /** Çözülmüş dil filtresi; null = Tümü. */
+    val selectedLanguage: String? = null,
 ) {
     val isEmpty: Boolean get() = groups.isEmpty()
+}
+
+/** Kayıtlı dili kullanılabilir dillerle çözer; bilinmeyen dil Tümü'ne düşer. */
+fun resolveLanguageFilter(stored: String?, availableLanguages: List<String>): String? {
+    val clean = stored?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return clean.takeIf { it in availableLanguages }
 }
 
 /**
@@ -67,6 +77,7 @@ object SourceCatalog {
         showNsfw: Boolean,
         query: String,
         favoritesOnly: Boolean,
+        languageFilter: String? = null,
     ): SourcesContent {
         val all = entries(extensions, selectedLanguages)
 
@@ -77,10 +88,13 @@ object SourceCatalog {
             all.filter { it.contentWarning == ExtensionContentWarning.NSFW }
         }
         val hiddenKeys = hiddenByNsfw.mapTo(mutableSetOf()) { it.key }
+        val afterNsfw = all.filterNot { it.key in hiddenKeys }
+        val availableLanguages = afterNsfw.map { it.language }.distinct().sorted()
+        val effectiveLanguage = resolveLanguageFilter(languageFilter, availableLanguages)
         val trimmed = query.trim()
 
-        val visible = all
-            .filterNot { it.key in hiddenKeys }
+        val visible = afterNsfw
+            .filter { effectiveLanguage == null || it.language == effectiveLanguage }
             .filter { !favoritesOnly || it.key in favorites }
             .filter { entry ->
                 trimmed.isEmpty() ||
@@ -95,6 +109,8 @@ object SourceCatalog {
                 .toSortedMap()
                 .map { (language, sources) -> SourceLanguageGroup(language, sources) },
             hiddenByNsfw = hiddenKeys.size,
+            availableLanguages = availableLanguages,
+            selectedLanguage = effectiveLanguage,
         )
     }
 }

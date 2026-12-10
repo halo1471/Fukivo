@@ -59,6 +59,14 @@ class TrackedLibraryViewModel @Inject constructor(
     private val notice = MutableStateFlow<String?>(null)
     private val imageAssets = MutableStateFlow<Map<Long, SourceImageAssets>>(emptyMap())
 
+    /** Kütüphane üst sekmesi (0=Takip edilenler, 1=İndirilenler); VM'de yaşar. */
+    private val _selectedTabIndex = MutableStateFlow(0)
+    val selectedTabIndex: StateFlow<Int> = _selectedTabIndex.asStateFlow()
+
+    fun selectTab(index: Int) {
+        _selectedTabIndex.value = index.coerceIn(0, 1)
+    }
+
     private val base = combine(
         repository.observeCategories(),
         repository.observeCards(),

@@ -1,6 +1,7 @@
 package com.example.panelceviri.ui.sources
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +58,7 @@ fun SourcesScreen(
     val selectedLanguages by viewModel.selectedLanguages.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val showNsfw by viewModel.showNsfw.collectAsStateWithLifecycle()
+    val languageFilter by viewModel.languageFilter.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -70,6 +73,7 @@ fun SourcesScreen(
         showNsfw,
         query,
         favoritesOnly,
+        languageFilter,
     ) {
         SourceCatalog.filter(
             extensions = extensions,
@@ -78,6 +82,7 @@ fun SourcesScreen(
             showNsfw = showNsfw,
             query = query,
             favoritesOnly = favoritesOnly,
+            languageFilter = languageFilter,
         )
     }
 
@@ -114,6 +119,29 @@ fun SourcesScreen(
                 Spacer(Modifier.weight(1f))
                 Text("NSFW", style = MaterialTheme.typography.labelLarge)
                 Switch(checked = showNsfw, onCheckedChange = viewModel::setShowNsfw)
+            }
+
+            if (content.availableLanguages.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = content.selectedLanguage == null,
+                        onClick = { viewModel.setLanguageFilter(null) },
+                        label = { Text("Tümü") },
+                    )
+                    content.availableLanguages.forEach { language ->
+                        FilterChip(
+                            selected = content.selectedLanguage == language,
+                            onClick = { viewModel.setLanguageFilter(language) },
+                            label = { Text(languageLabel(language)) },
+                        )
+                    }
+                }
             }
 
             if (content.isEmpty && content.hiddenByNsfw > 0) {

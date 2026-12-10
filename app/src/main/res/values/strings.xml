@@ -4,6 +4,8 @@
     <string name="nav_library">Kütüphane</string>
     <string name="nav_history">Geçmiş</string>
     <string name="nav_downloads">İndirmeler</string>
+    <string name="nav_more">Daha fazla</string>
+    <string name="nav_settings_navigation">Gezinme</string>
     <string name="nav_sources">Kaynaklar</string>
     <string name="nav_capture">Yakala</string>
     <string name="nav_settings">Ayarlar</string>
