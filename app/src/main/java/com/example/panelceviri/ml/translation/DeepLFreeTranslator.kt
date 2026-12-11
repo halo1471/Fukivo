@@ -115,12 +115,9 @@ class DeepLFreeTranslator(
                 TranslationErrorKind.BLOCKED,
                 "DeepL için WebView kullanılamıyor. DeepLX adresi girin veya Ayarlar'dan izin verin.",
             )
-        val sourceLang = if (source == "auto") {
-            com.example.panelceviri.domain.translation.DeepLFreeRules.inferSourceLanguage(text)
-        } else {
-            source
-        }
-        return fallback.translate(WebViewSite.DEEPL, text, sourceLang, target)
+        // Kaynak dili istek seviyesinde bırak ("auto" → "auto"); baloncuk başına
+        // dil tahmini sıcak oturum anahtarını değiştirip gereksiz reload yapmasın.
+        return fallback.translate(WebViewSite.DEEPL, text, source, target)
     }
 
     private companion object {

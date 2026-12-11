@@ -9,6 +9,7 @@ import com.example.panelceviri.domain.translation.EngineProfileDraft
 import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.domain.translation.LocalApiMode
 import com.example.panelceviri.domain.translation.TranslationBubble
+import com.example.panelceviri.domain.translation.TranslationElapsed
 import com.example.panelceviri.domain.translation.TranslationEngineType
 import com.example.panelceviri.domain.translation.TranslationRequest
 import com.example.panelceviri.domain.translation.TranslationSettings
@@ -261,6 +262,7 @@ class TranslationEnginesViewModel @Inject constructor(
             ))
         }
         viewModelScope.launch {
+            val startedAt = System.nanoTime()
             val result = runCatching {
                 val profile = resolveEditorProfile(candidate, editor)
                 val translator = translatorFactory.create(profile)
@@ -272,6 +274,7 @@ class TranslationEnginesViewModel @Inject constructor(
                     ),
                 )
             }
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
             val diagnostics = webViewController.diagnosticsSnapshot()
             _state.update { current ->
                 val currentEditor = current.editor ?: return@update current
@@ -283,21 +286,27 @@ class TranslationEnginesViewModel @Inject constructor(
                             TranslationTestValidator.Result.Blank ->
                                 current.copy(editor = currentEditor.copy(
                                     isTesting = false,
-                                    testResult = "Hata: motor boş yanıt döndürdü.",
+                                    testResult = TranslationElapsed.append(
+                                        "Hata: motor boş yanıt döndürdü.",
+                                        elapsedMs,
+                                    ),
                                     testDiagnostics = diagnostics,
                                 ))
 
                             TranslationTestValidator.Result.SourceEcho ->
                                 current.copy(editor = currentEditor.copy(
                                     isTesting = false,
-                                    testResult = "Hata: motor test cümlesini çevirmeden aynen döndürdü.",
+                                    testResult = TranslationElapsed.append(
+                                        "Hata: motor test cümlesini çevirmeden aynen döndürdü.",
+                                        elapsedMs,
+                                    ),
                                     testDiagnostics = diagnostics,
                                 ))
 
                             is TranslationTestValidator.Result.Accepted ->
                                 current.copy(editor = currentEditor.copy(
                                     isTesting = false,
-                                    testResult = successMessage,
+                                    testResult = TranslationElapsed.append(successMessage, elapsedMs),
                                     testTranslation = validation.text,
                                     testDiagnostics = null,
                                 ))
@@ -306,7 +315,10 @@ class TranslationEnginesViewModel @Inject constructor(
                     onFailure = { error ->
                         current.copy(editor = currentEditor.copy(
                             isTesting = false,
-                            testResult = "Hata: ${error.message ?: error.javaClass.simpleName}",
+                            testResult = TranslationElapsed.append(
+                                "Hata: ${error.message ?: error.javaClass.simpleName}",
+                                elapsedMs,
+                            ),
                             testDiagnostics = diagnostics,
                         ))
                     },

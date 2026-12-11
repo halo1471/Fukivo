@@ -1,5 +1,7 @@
 package com.example.panelceviri.domain.translation
 
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
  * DeepL (ücretsiz/WebView) yanıtlarını doğrulama.
  *
@@ -103,6 +105,67 @@ object DeepLFreeRules {
             return el ? 'ready' : 'pending';
         })();
     """.trimIndent()
+
+    /** Sayfa hazır mı? JSON döndürür; challenge/engel durumunu da bildirir. */
+    fun readyScript(): String = """
+        (function(){
+            var el = document.querySelector(
+                '[data-testid="translator-source-input"] [contenteditable="true"]'
+            );
+            if (el) return {status:'ready'};
+            var lower = document.body ? (document.body.innerText || '').toLowerCase() : '';
+            if (lower.indexOf('unusual traffic') >= 0 ||
+                lower.indexOf('verify you are human') >= 0 ||
+                lower.indexOf('captcha') >= 0 ||
+                lower.indexOf('too many requests') >= 0) {
+                return {status:'error', detail:'challenge'};
+            }
+            return {status:'pending'};
+        })();
+    """.trimIndent()
+
+    /**
+     * Yalnızca kaynak kutuyu temizler. Hedef kutudaki eski çıktı, sıcak
+     * oturumda "stale" olarak okunabilsin diye korunur.
+     */
+    fun clearSourceScript(): String = """
+        (function(){
+            var el = document.querySelector(
+                '[data-testid="translator-source-input"] [contenteditable="true"]'
+            );
+            if (!el) return {status:'error', detail:'input-missing'};
+            try { el.focus(); } catch (e) {}
+            try { document.execCommand('selectAll', false, null); } catch (e) {}
+            try { document.execCommand('delete', false, null); } catch (e) {}
+            el.textContent = '';
+            el.dispatchEvent(new Event('input', {bubbles:true}));
+            el.dispatchEvent(new Event('change', {bubbles:true}));
+            return {status:'ok'};
+        })();
+    """.trimIndent()
+
+    /** Kaynak alana metni yazar; doğal paragraf kırılımları korunur. */
+    fun setTextScript(text: String): String {
+        val quoted = JsonPrimitive(text).toString()
+        return """
+            (function(){
+                var value = $quoted;
+                var el = document.querySelector(
+                    '[data-testid="translator-source-input"] [contenteditable="true"]'
+                );
+                if (!el) return {status:'error', detail:'input-missing'};
+                try { el.focus(); } catch (e) {}
+                try { document.execCommand('selectAll', false, null); } catch (e) {}
+                try { document.execCommand('delete', false, null); } catch (e) {}
+                var inserted = false;
+                try { inserted = document.execCommand('insertText', false, value); } catch (e) {}
+                if (!inserted) { el.textContent = value; }
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+                el.dispatchEvent(new Event('change', {bubbles:true}));
+                return {status:'ok'};
+            })();
+        """.trimIndent()
+    }
 
     /** Hedef dilin seçili olup olmadığını bildiren JS; JSON döndürür. */
     fun targetLanguageScript(target: String): String {

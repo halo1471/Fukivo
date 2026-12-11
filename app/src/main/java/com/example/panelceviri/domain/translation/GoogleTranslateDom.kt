@@ -26,8 +26,12 @@ object GoogleTranslateDom {
     const val INPUT_SELECTOR =
         "textarea[jsname=\"BJE2fc\"], textarea[aria-label=\"Kaynak metin\"], textarea.er8xn"
 
-    /** Sonuç bölgesi. */
-    const val RESULT_REGION_SELECTOR = "div[role=\"region\"][jsname=\"e79Xi\"]"
+    /**
+     * Sonuç bölgesi. Google bölgeyi `<c-wiz role="region" jsname="e79Xi">`
+     * olarak render ediyor; etiket adı sürüme göre değişebildiği için yalnızca
+     * `jsname` ile aranır. (Eski `div[role="region"]` seçicisi eşleşmiyordu.)
+     */
+    const val RESULT_REGION_SELECTOR = "[jsname=\"e79Xi\"]"
 
     /** Sonuç parçaları (paragraf kırılımları korunur). */
     const val RESULT_PART_SELECTOR = "span[jsname=\"W297wb\"], .ryNqvb"
@@ -95,7 +99,7 @@ object GoogleTranslateDom {
         })();
     """.trimIndent()
 
-    /** Kaynak ve sonuç alanını temizleyen JS (bayat çıktı koruması). */
+    /** Kaynak alanı temizleyen JS. Hedef kutudaki eski çıktı stale okuması için korunur. */
     fun clearScript(): String = """
         (function(){
             var el = document.querySelector('$INPUT_SELECTOR');
@@ -153,29 +157,22 @@ object GoogleTranslateDom {
      */
     fun outputScript(): String = """
         (function(){
-            var region = document.querySelector('$RESULT_REGION_SELECTOR');
             var text = '';
+            var region = document.querySelector('$RESULT_REGION_SELECTOR');
             if (region) {
-                var parts = region.querySelectorAll('$RESULT_PART_SELECTOR');
-                if (parts.length) {
-                    var lines = [];
-                    for (var i = 0; i < parts.length; i++) {
-                        var value = (parts[i].innerText || parts[i].textContent || '').trim();
-                        if (value) lines.push(value);
-                    }
-                    text = lines.join('\n').trim();
-                }
+                text = readParts(region);
                 if (!text) {
                     var box = region.querySelector('$RESULT_FALLBACK_SELECTOR');
-                    if (box) {
-                        var clone = box.cloneNode(true);
-                        var junk = clone.querySelectorAll('$RESULT_JUNK_SELECTOR');
-                        for (var j = 0; j < junk.length; j++) {
-                            if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
-                        }
-                        text = (clone.innerText || clone.textContent || '').trim();
-                    }
+                    if (box) text = readBox(box);
                 }
+            }
+            // Bölge hiç yoksa veya boşsa sonuç düğümleri global aranır. Google
+            // sonuç bölgesini bazı sürümlerde `div`, bazılarında `c-wiz` olarak
+            // render ediyor; okuma bölgeye bağımlı olmamalı.
+            if (!text) text = readParts(document);
+            if (!text) {
+                var globalBox = document.querySelector('$RESULT_FALLBACK_SELECTOR');
+                if (globalBox) text = readBox(globalBox);
             }
             if (!text) {
                 var legacy = document.querySelector(
@@ -197,6 +194,26 @@ object GoogleTranslateDom {
             if (blocked) return {status:'error', detail:blocked};
             if (text) return {status:'ready', text:text};
             return {status:'pending'};
+
+            function readParts(root) {
+                var parts = root.querySelectorAll('$RESULT_PART_SELECTOR');
+                if (!parts.length) return '';
+                var lines = [];
+                for (var i = 0; i < parts.length; i++) {
+                    var value = (parts[i].innerText || parts[i].textContent || '').trim();
+                    if (value) lines.push(value);
+                }
+                return lines.join('\n').trim();
+            }
+
+            function readBox(box) {
+                var clone = box.cloneNode(true);
+                var junk = clone.querySelectorAll('$RESULT_JUNK_SELECTOR');
+                for (var j = 0; j < junk.length; j++) {
+                    if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
+                }
+                return (clone.innerText || clone.textContent || '').trim();
+            }
         })();
     """.trimIndent()
 }

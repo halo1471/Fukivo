@@ -2,6 +2,7 @@ package com.example.panelceviri.ml.translation
 
 import com.example.panelceviri.domain.translation.EngineProfile
 import com.example.panelceviri.domain.translation.GoogleFreeFallback
+import com.example.panelceviri.domain.translation.GoogleHttpCooldown
 import com.example.panelceviri.domain.translation.TranslationBubbleResult
 import com.example.panelceviri.domain.translation.TranslationErrorKind
 import com.example.panelceviri.domain.translation.TranslationException
@@ -18,14 +19,17 @@ import okhttp3.Request
 /**
  * Google ücretsiz çevirisi.
  *
- * Sırayla `gtx` -> `dict-chrome-ex` -> `tw-ob` denenir; her varyant iki
- * Google ana bilgisayarında denenir. Hepsi başarısızsa WebView yedeği
- * kullanılır. API anahtarı gerekmez.
+ * Sırayla `at` -> `gtx` -> `dict-chrome-ex` -> `tw-ob` -> `webapp` denenir; her
+ * varyant iki Google ana bilgisayarında denenir. Biri başarılı olursa diğerlerine
+ * geçilmez. Tüm uçlar 429/403 dönerse [GoogleHttpCooldown] devreye girer ve
+ * doğrudan WebView yedeği kullanılır.
  */
 class GoogleFreeTranslator(
     private val profile: EngineProfile,
     private val http: OkHttpClient,
     private val webViewFallback: WebViewTranslationEngine? = null,
+    /** Testlerde sahte HTTP için; üretimde [OkHttpClient] kullanılır. */
+    private val executeHttp: suspend (Request) -> String = { http.executeText(it) },
 ) : Translator {
 
     override val engineLabel: String = profile.name
@@ -35,31 +39,51 @@ class GoogleFreeTranslator(
         val bubbles = request.bubbles.filter { request.includeSfx || !it.isSfx }
         if (bubbles.isEmpty()) return TranslationResult(emptyList(), engineLabel)
 
+        // Bir istekte ilk baloncuk HTTP'yi tükettiyse kalanlar boşuna beklemez.
+        var skipHttp = GoogleHttpCooldown.isActive()
         val results = bubbles.map { bubble ->
-            val text = translateOne(
+            val outcome = translateOne(
                 text = bubble.text,
                 source = request.sourceLanguage,
                 target = request.targetLanguage,
+                allowHttp = !skipHttp,
             )
-            TranslationBubbleResult(id = bubble.id, text = text)
+            if (outcome.rateLimited) skipHttp = true
+            TranslationBubbleResult(id = bubble.id, text = outcome.text)
         }
         return TranslationResult(results, engineLabel)
     }
 
-    private suspend fun translateOne(text: String, source: String, target: String): String {
+    private suspend fun translateOne(
+        text: String,
+        source: String,
+        target: String,
+        allowHttp: Boolean,
+    ): Outcome {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val failures = linkedMapOf<String, MutableSet<String>>()
-        val success = GoogleFreeFallback.runFirstSuccess { variant ->
-            tryVariant(variant, encoded, source, target, failures)
-        }
-        success?.let { return it.value }
+        var rateLimited = false
 
-        // Tüm HTTP varyantları başarısız: WebView yedeği.
+        if (allowHttp) {
+            val success = GoogleFreeFallback.runFirstSuccess { variant ->
+                tryVariant(variant, encoded, source, target, failures)
+            }
+            success?.let {
+                GoogleHttpCooldown.clear()
+                return Outcome(it.value, rateLimited = false)
+            }
+            rateLimited = failures.isNotEmpty() && failures.values.all { codes ->
+                codes.isNotEmpty() && codes.all { it == "429" || it == "403" }
+            }
+            if (rateLimited) GoogleHttpCooldown.recordRateLimit()
+        }
+
+        // HTTP yok veya tümü 429/403: doğrudan sıcak WebView.
         val fallback = webViewFallback
             ?: throw TranslationException(
                 TranslationErrorKind.BLOCKED,
                 "Google ücretsiz çevirisi yanıt vermedi; WebView yedeği kullanılamıyor. " +
-                    httpSummary(failures),
+                    httpSummary(failures, allowHttp),
             )
         return try {
             val result = fallback.translate(WebViewSite.GOOGLE, text, source, target)
@@ -69,11 +93,11 @@ class GoogleFreeTranslator(
                     "Google boş yanıt döndürdü.",
                 )
             }
-            result
+            Outcome(result, rateLimited)
         } catch (error: TranslationException) {
             throw TranslationException(
                 error.kind,
-                "${httpSummary(failures)} WebView: ${error.message}",
+                "${httpSummary(failures, allowHttp)} WebView: ${error.message}",
                 error,
             )
         }
@@ -98,7 +122,7 @@ class GoogleFreeTranslator(
                     .header("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8")
                     .header("Referer", "https://translate.google.com/")
                     .build()
-                val text = parseGoogleResponse(http.executeText(request))
+                val text = parseGoogleResponse(executeHttp(request))
                 if (text.isNotBlank()) return text
                 codes += "boş"
             } catch (error: TranslationHttpException) {
@@ -110,15 +134,24 @@ class GoogleFreeTranslator(
         return null
     }
 
-    private fun httpSummary(failures: Map<String, MutableSet<String>>): String =
-        if (failures.isEmpty()) {
-            "Google HTTP: yanıt yok."
-        } else {
-            val parts = failures.map { (variant, codes) ->
-                "$variant=${codes.joinToString("/")}"
+    private fun httpSummary(
+        failures: Map<String, MutableSet<String>>,
+        httpAttempted: Boolean,
+    ): String {
+        if (!httpAttempted) {
+            val remaining = GoogleHttpCooldown.remainingSeconds()
+            return if (remaining > 0) {
+                "Google HTTP: 429 soğuması (kalan ${remaining} sn)."
+            } else {
+                "Google HTTP: 429 soğuması."
             }
-            "Google HTTP: ${parts.joinToString(", ")}."
         }
+        if (failures.isEmpty()) return "Google HTTP: yanıt yok."
+        val parts = failures.map { (variant, codes) ->
+            "$variant=${codes.joinToString("/")}"
+        }
+        return "Google HTTP: ${parts.joinToString(", ")}."
+    }
 
     private fun parseGoogleResponse(raw: String): String {
         val root = Json.parseToJsonElement(requireBody(raw, "Google")).jsonArray
@@ -127,6 +160,8 @@ class GoogleFreeTranslator(
             segment.jsonArray.getOrNull(0)?.jsonPrimitive?.content
         }.joinToString("").trim()
     }
+
+    private data class Outcome(val text: String, val rateLimited: Boolean)
 
     private companion object {
         val HOSTS = listOf(

@@ -14,9 +14,13 @@ class GoogleTranslateDomTest {
     }
 
     @Test
-    fun `cikti betigi sonuc bolgesi ve parca secicilerini kullanir`() {
+    fun `cikti betigi etiketten bagimsiz sonuc bolgesini kullanir`() {
         val script = GoogleTranslateDom.outputScript()
-        assertTrue(script.contains("div[role=\"region\"][jsname=\"e79Xi\"]"))
+        // Google bölgeyi <c-wiz> olarak render ediyor; eski div[...] seçicisi eşleşmiyordu.
+        assertFalse(GoogleTranslateDom.RESULT_REGION_SELECTOR.contains("div["))
+        assertTrue(GoogleTranslateDom.RESULT_REGION_SELECTOR.contains("jsname=\"e79Xi\""))
+        assertFalse(script.contains("div[role=\"region\"][jsname=\"e79Xi\"]"))
+        assertTrue(script.contains("[jsname=\"e79Xi\"]"))
         assertTrue(script.contains("span[jsname=\"W297wb\"]"))
         assertTrue(script.contains(".ryNqvb"))
         assertTrue(script.contains(".usGWQd[jsname=\"r5xl4\"]"))
@@ -24,6 +28,19 @@ class GoogleTranslateDomTest {
         assertTrue(script.contains("lines.join('\\n')"))
         // Eski secici yalnizca yedek olarak denenir.
         assertTrue(script.contains("#result_box"))
+    }
+
+    @Test
+    fun `cikti betigi bolge yoksa global kutuya duser`() {
+        val script = GoogleTranslateDom.outputScript()
+        // Bölge bulunamasa bile sonuç global aranır; "Nasılsın?" gibi hazır
+        // çıktı 25 sn beklenmeden okunur.
+        assertTrue(script.contains("readParts(document)"))
+        assertTrue(
+            script.contains(
+                "document.querySelector('.usGWQd[jsname=\"r5xl4\"], .usGWQd')",
+            ),
+        )
     }
 
     @Test
