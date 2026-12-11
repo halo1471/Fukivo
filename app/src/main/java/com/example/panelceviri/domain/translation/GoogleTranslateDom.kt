@@ -16,6 +16,12 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 object GoogleTranslateDom {
 
+    /**
+     * `text` sorgu parametresinin üst sınırı. Çok uzun toplu metinlerde URL
+     * şişmesini/HTTP 414'ü önlemek için parametre kullanılmaz; metin DOM'a yazılır.
+     */
+    const val TEXT_QUERY_MAX_LENGTH = 1800
+
     /** Kaynak metin alanı; birden çok olası işaret birlikte aranır. */
     const val INPUT_SELECTOR =
         "textarea[jsname=\"BJE2fc\"], textarea[aria-label=\"Kaynak metin\"], textarea.er8xn"
@@ -39,7 +45,6 @@ object GoogleTranslateDom {
         "Çeviri hatası",
         "Tekrar dene",
         "Kaynak metin",
-        "Çeviri",
     )
 
     /** Arayüz metni çeviri sonucu sanılmasın diye temizler. */
@@ -52,6 +57,27 @@ object GoogleTranslateDom {
             .joinToString("\n")
             .trim()
     }
+
+    /**
+     * Google çevirmen URL'si. Metin kısa/orta ise `&text=` parametresiyle
+     * taşınır; sayfa yüklenirken çeviri kendiliğinden tetiklenir. Uzun metin
+     * URL'ye eklenmez, `setTextScript` ile DOM'a yazılır.
+     */
+    fun translatorUrl(source: String, target: String, text: String = ""): String {
+        val base = "https://translate.google.com/?hl=tr&sl=$source&tl=$target&op=translate"
+        if (!shouldUseTextQuery(text)) return base
+        val encoded = encodeQueryText(text)
+        return "$base&text=$encoded"
+    }
+
+    /** [text] `text` sorgu parametresiyle güvenle taşınabilecek uzunlukta mı? */
+    fun shouldUseTextQuery(text: String): Boolean {
+        if (text.isBlank()) return false
+        return encodeQueryText(text).length <= TEXT_QUERY_MAX_LENGTH
+    }
+
+    private fun encodeQueryText(text: String): String =
+        java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 
     /** Sayfanın hazır olup olmadığını bildiren JS; JSON döndürür. */
     fun readyScript(): String = """
@@ -106,12 +132,24 @@ object GoogleTranslateDom {
         """.trimIndent()
     }
 
+    /** Kaynak alanın **mevcut** değerini okuyan JS; JSON döndürür. */
+    fun inputTextScript(): String = """
+        (function(){
+            var el = document.querySelector('$INPUT_SELECTOR');
+            if (!el) return {status:'error', detail:'input-missing'};
+            return {status:'ready', text: (el.value || '') + ''};
+        })();
+    """.trimIndent()
+
     /**
      * Sonucu okuyan JS; JSON döndürür.
      *
      * Önce sonuç bölgesindeki parça span'ları (paragraf kırılımı korunarak),
      * yoksa yedek kabın `innerText`'i okunur. "Çeviri sonuçları", "Çeviri
      * hatası" ve "Tekrar dene" gibi UI metinleri sonuç sayılmaz.
+     *
+     * Engel (captcha/consent/çeviri hatası) kontrolü metin kontrolünden
+     * **önce** yapılır; böylece engel sayfasındaki bir etiket çeviri sanılmaz.
      */
     fun outputScript(): String = """
         (function(){
@@ -151,11 +189,13 @@ object GoogleTranslateDom {
             else if (lower.indexOf('verify you are human') >= 0 ||
                      lower.indexOf('captcha') >= 0) blocked = 'captcha';
             else if (lower.indexOf('before you continue') >= 0) blocked = 'consent';
-            else if (lower.indexOf('çeviri hatası') >= 0 ||
+            // "Çeviri hatası" bloğu normal sayfada gizli bir şablon olarak
+            // bulunabilir; yalnızca sonuç metni yoksa engel say.
+            else if (!text && (lower.indexOf('çeviri hatası') >= 0 ||
                      lower.indexOf('ceviri hatasi') >= 0 ||
-                     lower.indexOf('tekrar dene') >= 0) blocked = 'translate-error';
-            if (text) return {status:'ready', text:text};
+                     lower.indexOf('tekrar dene') >= 0)) blocked = 'translate-error';
             if (blocked) return {status:'error', detail:blocked};
+            if (text) return {status:'ready', text:text};
             return {status:'pending'};
         })();
     """.trimIndent()

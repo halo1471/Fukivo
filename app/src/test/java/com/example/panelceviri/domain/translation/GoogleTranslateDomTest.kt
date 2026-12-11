@@ -1,5 +1,6 @@
 package com.example.panelceviri.domain.translation
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,5 +57,49 @@ class GoogleTranslateDomTest {
         assertTrue(script.contains("unusual traffic"))
         assertTrue(script.contains("before you continue"))
         assertTrue(script.contains("detail:'challenge'"))
+    }
+
+    @Test
+    fun `kisa metin url text parametresiyle tasinir`() {
+        assertTrue(GoogleTranslateDom.shouldUseTextQuery("Hello"))
+        val url = GoogleTranslateDom.translatorUrl("en", "tr", "Hello")
+        assertTrue(url.contains("sl=en"))
+        assertTrue(url.contains("tl=tr"))
+        assertTrue(url.contains("op=translate"))
+        assertTrue(url.contains("&text=Hello"))
+    }
+
+    @Test
+    fun `uzun metin url text parametresine eklenmez`() {
+        val long = "a".repeat(GoogleTranslateDom.TEXT_QUERY_MAX_LENGTH + 10)
+        assertFalse(GoogleTranslateDom.shouldUseTextQuery(long))
+        val url = GoogleTranslateDom.translatorUrl("en", "tr", long)
+        assertFalse(url.contains("&text="))
+    }
+
+    @Test
+    fun `girdi degeri betigi kaynak alani okur`() {
+        val script = GoogleTranslateDom.inputTextScript()
+        assertTrue(script.contains("textarea[jsname=\"BJE2fc\"]"))
+        assertTrue(script.contains("el.value"))
+    }
+
+    @Test
+    fun `engel kontrolu metin kontrolunden once gelir`() {
+        val script = GoogleTranslateDom.outputScript()
+        val blockedAt = script.indexOf("if (blocked)")
+        val textAt = script.indexOf("if (text) return")
+        assertTrue(blockedAt >= 0)
+        assertTrue(textAt > blockedAt)
+    }
+
+    @Test
+    fun `sanitize yalnizca ui etiketlerinden olusan metni bosaltir`() {
+        assertEquals(
+            "",
+            GoogleTranslateDom.sanitize("Çeviri sonuçları\nTekrar dene\nKaynak metin"),
+        )
+        // Gerçek çeviri metni içindeki "Çeviri" kelimesi korunur.
+        assertEquals("Çeviri merkezi", GoogleTranslateDom.sanitize("Çeviri merkezi"))
     }
 }

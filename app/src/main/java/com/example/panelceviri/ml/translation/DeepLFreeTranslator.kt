@@ -67,6 +67,12 @@ class DeepLFreeTranslator(
                 request.sourceLanguage,
                 target,
             )
+            if (text.isBlank()) {
+                throw TranslationException(
+                    TranslationErrorKind.TRANSIENT,
+                    "DeepL boş yanıt döndürdü.",
+                )
+            }
             TranslationBubbleResult(id = bubble.id, text = text)
         }
         return TranslationResult(results, engineLabel)

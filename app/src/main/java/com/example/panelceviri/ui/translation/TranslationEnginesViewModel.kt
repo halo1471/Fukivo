@@ -12,9 +12,11 @@ import com.example.panelceviri.domain.translation.TranslationBubble
 import com.example.panelceviri.domain.translation.TranslationEngineType
 import com.example.panelceviri.domain.translation.TranslationRequest
 import com.example.panelceviri.domain.translation.TranslationSettings
+import com.example.panelceviri.domain.translation.TranslationTestValidator
 import com.example.panelceviri.data.translation.TranslationProfileStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.ml.translation.MlKitLanguageManager
+import com.example.panelceviri.ml.translation.TranslationWebViewController
 import com.example.panelceviri.ml.translation.TranslatorFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -36,6 +38,7 @@ data class EngineEditorState(
     val testResult: String? = null,
     val isTesting: Boolean = false,
     val testTranslation: String? = null,
+    val testDiagnostics: String? = null,
 )
 
 data class TranslationEnginesUiState(
@@ -58,6 +61,7 @@ class TranslationEnginesViewModel @Inject constructor(
     private val settingsStore: TranslationSettingsStore,
     private val translatorFactory: TranslatorFactory,
     private val mlKitLanguageManager: MlKitLanguageManager,
+    private val webViewController: TranslationWebViewController,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TranslationEnginesUiState())
@@ -65,6 +69,7 @@ class TranslationEnginesViewModel @Inject constructor(
 
     private companion object {
         const val STORED_KEY_PLACEHOLDER = "__stored_key__"
+        const val TEST_SENTENCE = "Hello, how are you?"
     }
 
     init {
@@ -246,8 +251,14 @@ class TranslationEnginesViewModel @Inject constructor(
             _state.update { it.copy(editor = editor.copy(errors = errors)) }
             return
         }
+        webViewController.clearDiagnostics()
         _state.update {
-            it.copy(editor = (it.editor ?: editor).copy(isTesting = true, testResult = null, testTranslation = null))
+            it.copy(editor = (it.editor ?: editor).copy(
+                isTesting = true,
+                testResult = null,
+                testTranslation = null,
+                testDiagnostics = null,
+            ))
         }
         viewModelScope.launch {
             val result = runCatching {
@@ -255,32 +266,62 @@ class TranslationEnginesViewModel @Inject constructor(
                 val translator = translatorFactory.create(profile)
                 translator.translate(
                     TranslationRequest(
-                        bubbles = listOf(TranslationBubble(id = 1, text = "Hello, how are you?")),
+                        bubbles = listOf(TranslationBubble(id = 1, text = TEST_SENTENCE)),
                         sourceLanguage = "en",
                         targetLanguage = _state.value.settings.targetLanguage,
                     ),
                 )
             }
+            val diagnostics = webViewController.diagnosticsSnapshot()
             _state.update { current ->
                 val currentEditor = current.editor ?: return@update current
                 result.fold(
                     onSuccess = { translation ->
                         val text = translation.bubbles.firstOrNull()?.text.orEmpty()
-                        current.copy(editor = currentEditor.copy(
-                            isTesting = false,
-                            testResult = successMessage,
-                            testTranslation = text.ifBlank { "(boş yanıt)" },
-                        ))
+                        when (val validation =
+                            TranslationTestValidator.validate(TEST_SENTENCE, text)) {
+                            TranslationTestValidator.Result.Blank ->
+                                current.copy(editor = currentEditor.copy(
+                                    isTesting = false,
+                                    testResult = "Hata: motor boş yanıt döndürdü.",
+                                    testDiagnostics = diagnostics,
+                                ))
+
+                            TranslationTestValidator.Result.SourceEcho ->
+                                current.copy(editor = currentEditor.copy(
+                                    isTesting = false,
+                                    testResult = "Hata: motor test cümlesini çevirmeden aynen döndürdü.",
+                                    testDiagnostics = diagnostics,
+                                ))
+
+                            is TranslationTestValidator.Result.Accepted ->
+                                current.copy(editor = currentEditor.copy(
+                                    isTesting = false,
+                                    testResult = successMessage,
+                                    testTranslation = validation.text,
+                                    testDiagnostics = null,
+                                ))
+                        }
                     },
                     onFailure = { error ->
                         current.copy(editor = currentEditor.copy(
                             isTesting = false,
                             testResult = "Hata: ${error.message ?: error.javaClass.simpleName}",
+                            testDiagnostics = diagnostics,
                         ))
                     },
                 )
             }
         }
+    }
+
+    /** Hata sonrası son WebView sayfasını görünür açar; kullanıcı kontrol edip kapatır. */
+    fun openWebViewForCheck() {
+        val editor = _state.value.editor
+        val detail = editor?.testDiagnostics?.takeIf { it.isNotBlank() }
+        webViewController.showForInspection(
+            message = detail ?: "Son yüklenen çeviri sayfasını inceleyip kapatın.",
+        )
     }
 
     private suspend fun resolveEditorProfile(

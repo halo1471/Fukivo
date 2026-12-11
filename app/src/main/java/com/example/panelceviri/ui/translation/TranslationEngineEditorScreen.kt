@@ -318,6 +318,16 @@ fun TranslationEngineEditorScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            editor.testDiagnostics?.let { diagnostics ->
+                Text(
+                    text = "WebView teşhisi: $diagnostics",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = viewModel::openWebViewForCheck) {
+                    Text("WebView'da aç / doğrula")
+                }
+            }
 
             Button(
                 onClick = { viewModel.save() },

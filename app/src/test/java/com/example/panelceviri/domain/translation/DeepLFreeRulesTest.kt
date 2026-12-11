@@ -70,11 +70,13 @@ class DeepLFreeRulesTest {
     }
 
     @Test
-    fun `test cumlesi hedefe cevrilmeden donerse reddedilir`() {
+    fun `kaynakla ayni kisa metin motor seviyesinde reddedilmez`() {
         assertTrue(DeepLFreeRules.isSampleEcho("Hello, how are you?"))
-        assertFalse(DeepLFreeRules.isAcceptable("Hello, how are you?", "tr"))
-        assertFalse(DeepLFreeRules.isAcceptable("Hello how are you", "de"))
-        // Hedef Ingilizce ise ayni cumle zaten ceviridir.
+        // Gercek baloncuklarda ozel isim/kisa ifade degismeden kalabilir.
+        assertTrue(DeepLFreeRules.isAcceptable("Hello, how are you?", "tr"))
+        assertTrue(DeepLFreeRules.isAcceptable("Hello how are you", "de"))
+        assertTrue(DeepLFreeRules.isAcceptable("OK", "tr"))
+        assertTrue(DeepLFreeRules.isAcceptable("Leon", "tr"))
         assertTrue(DeepLFreeRules.isAcceptable("Hello, how are you?", "en"))
         assertTrue(DeepLFreeRules.isAcceptable("Merhaba, nasılsın?", "tr"))
     }

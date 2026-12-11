@@ -147,7 +147,11 @@ fun TranslationWebViewHost(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Çeviri doğrulaması gerekli",
+                        text = if (state.manualInspection) {
+                            "WebView doğrulama"
+                        } else {
+                            "Çeviri doğrulaması gerekli"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -164,7 +168,13 @@ fun TranslationWebViewHost(
                             Text("İptal")
                         }
                         Button(onClick = controller::completeVerification) {
-                            Text("Doğrulamayı tamamladım")
+                            Text(
+                                if (state.manualInspection) {
+                                    "Kapat"
+                                } else {
+                                    "Doğrulamayı tamamladım"
+                                },
+                            )
                         }
                     }
                 }

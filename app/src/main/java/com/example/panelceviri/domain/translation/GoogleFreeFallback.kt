@@ -3,12 +3,14 @@ package com.example.panelceviri.domain.translation
 /**
  * Google ucretsiz cevirisinde deneme sirasi.
  *
- * Sirayla `gtx` -> `dict-chrome-ex` -> `tw-ob` denenir; biri basarili olursa
- * digerlerine gecilmez. Hepsi basarisizsa WebView yedegine dusulur.
+ * `at` istemcisi bu aglarda 429/403 almayan tek varyant oldugu icin basta
+ * denenir. Ardindan `gtx` -> `dict-chrome-ex` -> `tw-ob` -> `webapp` gelir;
+ * biri basarili olursa digerlerine gecilmez. Hepsi basarisizsa WebView
+ * yedegine dusulur.
  */
 object GoogleFreeFallback {
 
-    val ORDER: List<String> = listOf("gtx", "dict-chrome-ex", "tw-ob", "webapp")
+    val ORDER: List<String> = listOf("at", "gtx", "dict-chrome-ex", "tw-ob", "webapp")
 
     data class Attempt<T>(val variant: String, val value: T)
 

@@ -49,8 +49,9 @@ object DeepLFreeRules {
         if (isBlockText(raw)) return false
         val target = targetLanguage.trim().lowercase()
         if (target == "tr" && isGermanResponse(raw)) return false
-        // Test cümlesi hedefe çevrilmeden aynen döndüyse çeviri sayılmaz.
-        if (target != "en" && isSampleEcho(raw)) return false
+        // Not: kaynakla aynı metin burada reddedilmez. Gerçek baloncuklarda
+        // özel isim/kısa ifade ("OK", "Leon") değişmeden kalabilir; test
+        // cümlesinin aynen dönmesi Deneme Çevirisi doğrulamasında yakalanır.
         return raw.isNotBlank()
     }
 

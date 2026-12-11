@@ -14,7 +14,7 @@ class GoogleFreeFallbackTest {
             attempts += variant
             if (variant == "dict-chrome-ex") "ceviri" else null
         }
-        assertEquals(listOf("gtx", "dict-chrome-ex"), attempts)
+        assertEquals(listOf("at", "gtx", "dict-chrome-ex"), attempts)
         assertEquals("dict-chrome-ex", result?.variant)
         assertEquals("ceviri", result?.value)
     }
@@ -26,10 +26,11 @@ class GoogleFreeFallbackTest {
     }
 
     @Test
-    fun `duzen gtx dict tw ob ve webapp yedegi`() {
+    fun `duzen at ile baslar ve diger yedekler korunur`() {
         assertEquals(
-            listOf("gtx", "dict-chrome-ex", "tw-ob", "webapp"),
+            listOf("at", "gtx", "dict-chrome-ex", "tw-ob", "webapp"),
             GoogleFreeFallback.ORDER,
         )
+        assertEquals("at", GoogleFreeFallback.ORDER.first())
     }
 }

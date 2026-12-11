@@ -62,7 +62,14 @@ class GoogleFreeTranslator(
                     httpSummary(failures),
             )
         return try {
-            fallback.translate(WebViewSite.GOOGLE, text, source, target)
+            val result = fallback.translate(WebViewSite.GOOGLE, text, source, target)
+            if (result.isBlank()) {
+                throw TranslationException(
+                    TranslationErrorKind.TRANSIENT,
+                    "Google boş yanıt döndürdü.",
+                )
+            }
+            result
         } catch (error: TranslationException) {
             throw TranslationException(
                 error.kind,
