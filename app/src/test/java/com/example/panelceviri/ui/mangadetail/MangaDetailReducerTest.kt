@@ -440,4 +440,40 @@ class MangaDetailReducerTest {
         assertEquals("Ara verildi", mangaStatusLabel(SManga.ON_HIATUS))
         assertEquals("Bilinmiyor", mangaStatusLabel(SManga.UNKNOWN))
     }
+
+    @Test
+    fun `indirilmemi sectir indirilmis bolumleri tutmaz`() {
+        val state = MangaDetailReducer.chaptersLoaded(
+            state = MangaDetailState(initialTitle = "Seri"),
+            info = MangaInfoUi(title = "Seri"),
+            chapters = listOf(
+                chapter("https://fake.test/bolum/1", scanlator = "FansubA"),
+                chapter("https://fake.test/bolum/2", scanlator = "FansubA"),
+                chapter("https://fake.test/bolum/3", scanlator = "FansubB"),
+            ),
+            downloadedIndex = DownloadedChapterIndex(
+                listOf(
+                    Chapter(
+                        id = 7L,
+                        folderId = 1L,
+                        title = "Bölüm 2",
+                        sourceUrl = null,
+                        pageCount = 1,
+                        status = "RAW",
+                        createdAt = 0L,
+                        sourceId = "pkg.test",
+                        mangaUrl = "https://fake.test/seri/2",
+                        chapterUrl = "https://fake.test/bolum/2",
+                    ),
+                ),
+            ),
+            sourceId = "pkg.test",
+            canDownload = true,
+        )
+
+        val fansubA = scanlatorKey("FansubA")
+        val filtered = MangaDetailReducer.scanlatorFilterChanged(state, setOf(fansubA))
+        val selected = MangaDetailReducer.selectUndownloaded(filtered)
+        assertEquals(setOf("https://fake.test/bolum/1"), selected.selectedUrls)
+    }
 }

@@ -28,6 +28,7 @@ class LibraryViewModel @Inject constructor(
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
     private val selectedFolderIds = MutableStateFlow<Set<Long>>(emptySet())
+    private val selectedChapterIds = MutableStateFlow<Set<Long>>(emptySet())
     private val notice = MutableStateFlow<LibraryNotice?>(null)
 
     private val chapters = currentFolderId.flatMapLatest { folderId ->
@@ -60,13 +61,20 @@ class LibraryViewModel @Inject constructor(
     }
 
     val uiState = combine(
-        baseUiState,
+        combine(baseUiState, selectedChapterIds) { currentState, chapterIds ->
+            val validIds = chapterIds.filterTo(mutableSetOf()) { id ->
+                currentState.chapters.any { it.id == id }
+            }
+            currentState.copy(selectedChapterIds = validIds)
+        },
         extensionManager.extensions,
         extensionManager.loading,
-    ) { currentState, extensions, loading ->
+        translationQueue.entries,
+    ) { currentState, extensions, loading, entries ->
         currentState.copy(
             installedPackageNames = extensions.mapTo(linkedSetOf()) { it.pkgName },
             sourceScanReady = !loading,
+            queueEntries = entries,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -77,9 +85,11 @@ class LibraryViewModel @Inject constructor(
     fun openFolder(folderId: Long?) {
         currentFolderId.value = folderId
         selectedFolderIds.value = emptySet()
+        selectedChapterIds.value = emptySet()
     }
 
     fun toggleSelection(folderId: Long) {
+        selectedChapterIds.value = emptySet()
         selectedFolderIds.update { selected ->
             if (folderId in selected) selected - folderId else selected + folderId
         }
@@ -87,6 +97,27 @@ class LibraryViewModel @Inject constructor(
 
     fun clearSelection() {
         selectedFolderIds.value = emptySet()
+        selectedChapterIds.value = emptySet()
+    }
+
+    fun toggleChapterSelection(chapterId: Long) {
+        selectedFolderIds.value = emptySet()
+        selectedChapterIds.update { selected ->
+            if (chapterId in selected) selected - chapterId else selected + chapterId
+        }
+    }
+
+    fun clearChapterSelection() {
+        selectedChapterIds.value = emptySet()
+    }
+
+    /** Bölüm listesindeki tüm bölümleri tek tıkla seçer; hepsi seçiliyse kaldırır. */
+    fun toggleSelectAllChapters() {
+        val ids = uiState.value.chapters.mapTo(linkedSetOf()) { it.id }
+        selectedFolderIds.value = emptySet()
+        selectedChapterIds.update { current ->
+            if (ids.isNotEmpty() && current.containsAll(ids)) emptySet() else ids
+        }
     }
 
     fun createFolder(name: String) {
@@ -128,12 +159,42 @@ class LibraryViewModel @Inject constructor(
     fun clearChapterDetection(chapterId: Long) =
         enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
 
+    /** Seçili bölümleri toplu tarar (kuyruk tekilleştirir). */
+    fun bulkScanChapters() =
+        enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN)
+
+    /** Seçili bölümleri toplu çeviri kuyruğuna alır (10-a: analiz aşaması). */
+    fun bulkTranslateChapters() =
+        enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
+
+    fun bulkDeleteChapters() {
+        val ids = selectedChapterIds.value.toSet()
+        if (ids.isEmpty()) return
+        perform {
+            repository.deleteChapters(ids)
+            selectedChapterIds.value = emptySet()
+        }
+    }
+
     private fun enqueueTranslation(
         chapterId: Long,
         mode: com.example.panelceviri.data.analysis.TranslationQueueMode,
     ) {
         viewModelScope.launch {
-            runCatching { translationQueue.enqueue(chapterId, mode) }
+            val added = runCatching { translationQueue.enqueue(chapterId, mode) }.getOrDefault(false)
+            if (!added) notice.value = LibraryNotice.ALREADY_QUEUED
+        }
+    }
+
+    private fun enqueueChapters(
+        chapterIds: Collection<Long>,
+        mode: com.example.panelceviri.data.analysis.TranslationQueueMode,
+    ) {
+        if (chapterIds.isEmpty()) return
+        viewModelScope.launch {
+            chapterIds.forEach { chapterId ->
+                runCatching { translationQueue.enqueue(chapterId, mode) }
+            }
         }
     }
 
@@ -153,6 +214,7 @@ class LibraryViewModel @Inject constructor(
         if (chapterIds.isEmpty()) return
         perform {
             repository.moveChapters(chapterIds, targetParentId)
+            selectedChapterIds.value = emptySet()
         }
     }
 

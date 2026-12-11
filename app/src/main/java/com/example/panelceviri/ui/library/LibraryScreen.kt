@@ -39,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.data.analysis.TranslationQueueEntry
 import com.example.panelceviri.domain.library.LibraryNaming
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.model.Chapter
@@ -87,6 +89,7 @@ fun DownloadsLibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.library_error_generic)
     val invalidMoveError = stringResource(R.string.library_error_invalid_move)
+    val alreadyQueuedError = stringResource(R.string.library_error_already_queued)
 
     var showCreateFolder by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Folder?>(null) }
@@ -94,12 +97,18 @@ fun DownloadsLibraryScreen(
     var deleteTargetIds by remember { mutableStateOf<Set<Long>?>(null) }
     var chapterRenameTarget by remember { mutableStateOf<Chapter?>(null) }
     var chapterMoveTarget by remember { mutableStateOf<Chapter?>(null) }
+    var chapterMoveTargets by remember { mutableStateOf<Set<Long>?>(null) }
     var chapterDeleteTarget by remember { mutableStateOf<Chapter?>(null) }
+    var chapterBulkDeleteOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(
-            if (notice == LibraryNotice.INVALID_MOVE) invalidMoveError else genericError,
+            when (notice) {
+                LibraryNotice.INVALID_MOVE -> invalidMoveError
+                LibraryNotice.ALREADY_QUEUED -> alreadyQueuedError
+                LibraryNotice.OPERATION_FAILED -> genericError
+            },
         )
         viewModel.clearNotice()
     }
@@ -107,10 +116,10 @@ fun DownloadsLibraryScreen(
     BackHandler(
         enabled = state.isSelectionMode || state.currentFolderId != null,
     ) {
-        if (state.isSelectionMode) {
-            viewModel.clearSelection()
-        } else {
-            viewModel.openFolder(state.currentParentId)
+        when {
+            state.isChapterSelectionMode -> viewModel.clearChapterSelection()
+            state.isFolderSelectionMode -> viewModel.clearSelection()
+            else -> viewModel.openFolder(state.currentParentId)
         }
     }
 
@@ -119,8 +128,33 @@ fun DownloadsLibraryScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (state.isSelectionMode) {
-                TopAppBar(
+            when {
+                state.isChapterSelectionMode -> TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.library_selected_count,
+                                state.selectedChapterIds.size,
+                            ),
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = viewModel::clearChapterSelection) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.library_close),
+                            )
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = viewModel::toggleSelectAllChapters) {
+                            Text(if (state.allChaptersSelected) "Kaldır" else "Tümünü seç")
+                        }
+                    },
+                )
+
+                state.isFolderSelectionMode -> TopAppBar(
                     windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Text(
@@ -158,8 +192,8 @@ fun DownloadsLibraryScreen(
                         }
                     },
                 )
-            } else {
-                TopAppBar(
+
+                else -> TopAppBar(
                     windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Breadcrumb(
@@ -219,61 +253,93 @@ fun DownloadsLibraryScreen(
             }
 
             else -> {
-                LazyColumn(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(
-                        items = state.folders,
-                        key = { folder -> "folder-${folder.id}" },
-                    ) { folder ->
-                        FolderRow(
-                            folder = folder,
-                            selected = folder.id in state.selectedFolderIds,
-                            selectionMode = state.isSelectionMode,
-                            onClick = {
-                                if (state.isSelectionMode) {
-                                    viewModel.toggleSelection(folder.id)
-                                } else {
-                                    viewModel.openFolder(folder.id)
-                                }
-                            },
-                            onLongClick = { viewModel.toggleSelection(folder.id) },
-                            onRename = { renameTarget = folder },
-                            onMove = { moveTargetIds = setOf(folder.id) },
-                            onDelete = { deleteTargetIds = setOf(folder.id) },
+                    if (state.isChapterSelectionMode) {
+                        ChapterBulkActionBar(
+                            selectedCount = state.selectedChapterIds.size,
+                            allSelected = state.allChaptersSelected,
+                            onToggleSelectAll = viewModel::toggleSelectAllChapters,
+                            onScan = viewModel::bulkScanChapters,
+                            onTranslate = viewModel::bulkTranslateChapters,
+                            onMove = { chapterMoveTargets = state.selectedChapterIds.toSet() },
+                            onDelete = { chapterBulkDeleteOpen = true },
                         )
                     }
-
-                    if (state.chapters.isNotEmpty()) {
-                        item(key = "chapters-header") {
-                            Text(
-                                text = stringResource(R.string.library_chapters_section),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = state.folders,
+                            key = { folder -> "folder-${folder.id}" },
+                        ) { folder ->
+                            FolderRow(
+                                folder = folder,
+                                selected = folder.id in state.selectedFolderIds,
+                                selectionMode = state.isFolderSelectionMode,
+                                onClick = {
+                                    if (state.isFolderSelectionMode) {
+                                        viewModel.toggleSelection(folder.id)
+                                    } else {
+                                        viewModel.openFolder(folder.id)
+                                    }
+                                },
+                                onLongClick = { viewModel.toggleSelection(folder.id) },
+                                onRename = { renameTarget = folder },
+                                onMove = { moveTargetIds = setOf(folder.id) },
+                                onDelete = { deleteTargetIds = setOf(folder.id) },
                             )
                         }
-                        items(
-                            items = state.chapters,
-                            key = { chapter -> "chapter-${chapter.id}" },
-                        ) { chapter ->
-                            ChapterRow(
-                                chapter = chapter,
-                                installedPackageNames = state.installedPackageNames,
-                                sourceScanReady = state.sourceScanReady,
-                                onOpenChapter = { cleanRead -> onOpenChapter(chapter.id, cleanRead) },
-                                onScanChapter = { viewModel.scanChapter(chapter.id) },
-                                onTranslateChapter = { viewModel.translateChapter(chapter.id) },
-                                onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
-                                onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
-                                onRename = { chapterRenameTarget = chapter },
-                                onMove = { chapterMoveTarget = chapter },
-                                onDelete = { chapterDeleteTarget = chapter },
-                            )
+
+                        if (state.chapters.isNotEmpty()) {
+                            item(key = "chapters-header") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.library_chapters_section),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(top = 8.dp, bottom = 2.dp),
+                                    )
+                                    TextButton(onClick = viewModel::toggleSelectAllChapters) {
+                                        Text(if (state.allChaptersSelected) "Kaldır" else "Tümünü seç")
+                                    }
+                                }
+                            }
+                            items(
+                                items = state.chapters,
+                                key = { chapter -> "chapter-${chapter.id}" },
+                            ) { chapter ->
+                                ChapterRow(
+                                    chapter = chapter,
+                                    queueEntry = state.queueEntries[chapter.id],
+                                    selected = chapter.id in state.selectedChapterIds,
+                                    selectionMode = state.isChapterSelectionMode,
+                                    installedPackageNames = state.installedPackageNames,
+                                    sourceScanReady = state.sourceScanReady,
+                                    onOpenChapter = { cleanRead -> onOpenChapter(chapter.id, cleanRead) },
+                                    onLongClick = { viewModel.toggleChapterSelection(chapter.id) },
+                                    onToggleSelection = { viewModel.toggleChapterSelection(chapter.id) },
+                                    onScanChapter = { viewModel.scanChapter(chapter.id) },
+                                    onTranslateChapter = { viewModel.translateChapter(chapter.id) },
+                                    onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
+                                    onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
+                                    onRename = { chapterRenameTarget = chapter },
+                                    onMove = { chapterMoveTarget = chapter },
+                                    onDelete = { chapterDeleteTarget = chapter },
+                                )
+                            }
                         }
                     }
                 }
@@ -340,6 +406,35 @@ fun DownloadsLibraryScreen(
             onConfirm = {
                 deleteTargetIds = null
                 viewModel.deleteFolders(ids)
+            },
+        )
+    }
+
+    chapterMoveTargets?.let { ids ->
+        FolderPickerDialog(
+            allFolders = state.allFolders,
+            excludedIds = emptySet(),
+            initialTargetId = null,
+            title = stringResource(R.string.chapter_move_title),
+            targetLabel = stringResource(R.string.chapter_move_target),
+            confirmLabel = stringResource(R.string.library_move),
+            onDismiss = { chapterMoveTargets = null },
+            onConfirm = { targetParentId ->
+                chapterMoveTargets = null
+                if (targetParentId != null) {
+                    viewModel.moveChapters(ids, targetParentId)
+                }
+            },
+        )
+    }
+
+    if (chapterBulkDeleteOpen) {
+        ChapterBulkDeleteDialog(
+            count = state.selectedChapterIds.size,
+            onDismiss = { chapterBulkDeleteOpen = false },
+            onConfirm = {
+                chapterBulkDeleteOpen = false
+                viewModel.bulkDeleteChapters()
             },
         )
     }
@@ -573,9 +668,14 @@ private fun FolderRow(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
+    queueEntry: TranslationQueueEntry?,
+    selected: Boolean,
+    selectionMode: Boolean,
     installedPackageNames: Set<String>,
     sourceScanReady: Boolean,
     onOpenChapter: (Boolean) -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelection: () -> Unit,
     onScanChapter: () -> Unit = {},
     onTranslateChapter: () -> Unit = {},
     onClearChapterTranslation: () -> Unit = {},
@@ -588,27 +688,48 @@ private fun ChapterRow(
     var showClearDetectionConfirm by remember { mutableStateOf(false) }
     val availability = chapterAvailability(chapter, installedPackageNames)
     val sourceMissing = sourceScanReady && chapterExtensionSource(chapter) && !availability.canDownload
+    val badge = chapterBadge(chapter.status, queueEntry)
+    val badgeDetail = badge?.detail
+    val badgePercent = badge?.percent
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+        },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .combinedClickable(onClick = { onOpenChapter(false) }),
+                .combinedClickable(
+                    onClick = {
+                        if (selectionMode) onToggleSelection() else onOpenChapter(false)
+                    },
+                    onLongClick = {
+                        if (!selectionMode) onLongClick()
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Kitap ikonu: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
-            // Satır ortası: OCR/baloncuk katmanı açık (cleanRead=false).
-            IconButton(onClick = { onOpenChapter(true) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_chapter),
-                    contentDescription = "Temiz oku",
-                    tint = MaterialTheme.colorScheme.secondary,
+            if (selectionMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelection() },
                 )
+            } else {
+                // Kitap ikonu: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
+                // Satır ortası: OCR/baloncuk katmanı açık (cleanRead=false).
+                IconButton(onClick = { onOpenChapter(true) }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chapter),
+                        contentDescription = "Temiz oku",
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -618,11 +739,34 @@ private fun ChapterRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = stringResource(R.string.library_pages, chapter.pageCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.library_pages, chapter.pageCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    badge?.let { ChapterStatusBadge(it) }
+                }
+                if (badgePercent != null && badge?.tone == ChapterBadgeTone.ACTIVE) {
+                    LinearProgressIndicator(
+                        progress = { badgePercent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                }
+                if (badgeDetail != null) {
+                    Text(
+                        text = badgeDetail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (sourceMissing) {
                     Text(
                         text = "Kaynak eklentisi kurulu değil",
@@ -632,71 +776,73 @@ private fun ChapterRow(
                 }
             }
 
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = null,
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                ) {
-                    ChapterActionsMenuItems(
-                        onScan = {
-                            menuOpen = false
-                            onScanChapter()
-                        },
-                        onTranslate = {
-                            menuOpen = false
-                            onTranslateChapter()
-                        },
-                        onClearTranslation = {
-                            menuOpen = false
-                            onClearChapterTranslation()
-                        },
-                        onClearDetection = {
-                            menuOpen = false
-                            showClearDetectionConfirm = true
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.library_rename)) },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Filled.Edit, contentDescription = null)
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onRename()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.library_move)) },
-                        onClick = {
-                            menuOpen = false
-                            onMove()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.library_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
+            if (!selectionMode) {
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = null,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        ChapterActionsMenuItems(
+                            onScan = {
+                                menuOpen = false
+                                onScanChapter()
+                            },
+                            onTranslate = {
+                                menuOpen = false
+                                onTranslateChapter()
+                            },
+                            onClearTranslation = {
+                                menuOpen = false
+                                onClearChapterTranslation()
+                            },
+                            onClearDetection = {
+                                menuOpen = false
+                                showClearDetectionConfirm = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_rename)) },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Filled.Edit, contentDescription = null)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onRename()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.library_move)) },
+                            onClick = {
+                                menuOpen = false
+                                onMove()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.library_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -727,6 +873,107 @@ private fun ChapterRow(
             },
         )
     }
+}
+
+@Composable
+private fun ChapterStatusBadge(badge: ChapterBadge) {
+    val container = when (badge.tone) {
+        ChapterBadgeTone.ACTIVE -> MaterialTheme.colorScheme.primaryContainer
+        ChapterBadgeTone.DONE -> MaterialTheme.colorScheme.secondaryContainer
+        ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.errorContainer
+        ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when (badge.tone) {
+        ChapterBadgeTone.ACTIVE -> MaterialTheme.colorScheme.onPrimaryContainer
+        ChapterBadgeTone.DONE -> MaterialTheme.colorScheme.onSecondaryContainer
+        ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.onErrorContainer
+        ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(color = container, shape = RoundedCornerShape(6.dp)) {
+        Text(
+            text = buildString {
+                append(badge.label)
+                badge.percent?.let { append(" %").append(it) }
+                badge.pageProgressText?.let { append(" (").append(it).append(")") }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChapterBulkActionBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onToggleSelectAll: () -> Unit,
+    onScan: () -> Unit,
+    onTranslate: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "$selectedCount bölüm",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onToggleSelectAll) {
+                Text(if (allSelected) "Kaldır" else "Tümünü seç")
+            }
+            TextButton(onClick = onScan) { Text("Toplu OCR Tara") }
+            TextButton(onClick = onTranslate) { Text("Toplu Çevir") }
+            TextButton(onClick = onMove) { Text(stringResource(R.string.library_move)) }
+            TextButton(onClick = onDelete) {
+                Text(
+                    text = stringResource(R.string.library_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterBulkDeleteDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.library_delete_title)) },
+        text = {
+            Text(
+                "$count bölüm diskten ve veritabanından silinecek. " +
+                    "Bu işlem geri alınamaz.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(
+                    text = stringResource(R.string.library_delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
 }
 
 @Composable

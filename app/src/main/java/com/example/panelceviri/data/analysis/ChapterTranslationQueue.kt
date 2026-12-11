@@ -1,6 +1,7 @@
 package com.example.panelceviri.data.analysis
 
 import android.content.Context
+import android.util.Log
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.domain.analysis.AnalysisProgress
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -24,11 +25,21 @@ import kotlinx.coroutines.withContext
 /** Kuyruk işi türü. 10-a'da TRANSLATE yalnızca analizi yürütür (çeviri katmanı 10-c). */
 enum class TranslationQueueMode { SCAN, TRANSLATE, CLEAR_TRANSLATION, CLEAR_DETECTION }
 
+/**
+ * Ön plan servisi yalnızca uzun süren işlerde gerekir. Temizleme işleri kısa
+ * DB işlemleridir; servis başlatmadan süreç içinde tamamlanır. Bu, servis
+ * yaşam döngüsüne bağlı çökme riskini temizleme yolundan tamamen çıkarır.
+ */
+fun shouldStartForeground(mode: TranslationQueueMode): Boolean =
+    mode == TranslationQueueMode.SCAN || mode == TranslationQueueMode.TRANSLATE
+
 data class TranslationQueueEntry(
     val chapterId: Long,
     val mode: TranslationQueueMode,
     val stage: String = "Sırada",
     val percent: Int = 0,
+    val completedPages: Int = 0,
+    val totalPages: Int = 0,
     val error: String? = null,
     val active: Boolean = false,
 )
@@ -82,9 +93,11 @@ class ChapterTranslationQueue @Inject constructor(
             }
         }
         if (added) {
-            // Servis yalnızca uygulama ön plandayken başlatılır; başlatılamasa
-            // bile kuyruk süreç içinde işlemeye devam eder.
-            TranslationForegroundService.startIfForeground(context)
+            // Servis yalnızca uzun süren tarama/çeviri işlerinde ve uygulama ön
+            // plandayken başlatılır; temizleme işleri süreç içinde tamamlanır.
+            if (shouldStartForeground(mode)) {
+                TranslationForegroundService.startIfForeground(context)
+            }
             ensureDispatcher()
         }
         return added
@@ -132,26 +145,50 @@ class ChapterTranslationQueue @Inject constructor(
     }
 
     private suspend fun dispatchLoop() {
-        while (true) {
-            val work = mutex.withLock {
-                val next = pending.removeFirstOrNull()
-                if (next != null) {
-                    activeChapterId = next.entry.chapterId
-                    _entries.value = _entries.value + (next.entry.chapterId to
-                        _entries.value[next.entry.chapterId]!!.copy(active = true))
+        try {
+            while (true) {
+                val work = mutex.withLock {
+                    val next = pending.removeFirstOrNull()
+                    if (next != null) {
+                        activeChapterId = next.entry.chapterId
+                        // Giriş iptal ile araya girmiş olabilir; `!!` yerine
+                        // güvenli okuma kullan (korunmasız NPE süreç çökmesi olur).
+                        val current = _entries.value[next.entry.chapterId]
+                        if (current != null) {
+                            _entries.value = _entries.value + (next.entry.chapterId to
+                                current.copy(active = true))
+                        }
+                    }
+                    next
+                } ?: break
+                try {
+                    val job = scope.launch { processWork(work) }
+                    mutex.withLock { jobByChapter[work.entry.chapterId] = job }
+                    job.join()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (throwable: Throwable) {
+                    // Dispatcher döngüsündeki istisna süreç çökmesine dönüşmemeli.
+                    Log.e(TAG, "Kuyruk işi yürütülemedi: ${work.entry.chapterId}", throwable)
+                    runCatching {
+                        mutex.withLock { _entries.value = _entries.value - work.entry.chapterId }
+                    }
+                } finally {
+                    mutex.withLock {
+                        jobByChapter.remove(work.entry.chapterId)
+                        if (activeChapterId == work.entry.chapterId) activeChapterId = null
+                    }
+                    work.completion.complete(Unit)
                 }
-                next
-            } ?: break
-            val job = scope.launch { processWork(work) }
-            mutex.withLock { jobByChapter[work.entry.chapterId] = job }
-            job.join()
-            mutex.withLock {
-                jobByChapter.remove(work.entry.chapterId)
-                if (activeChapterId == work.entry.chapterId) activeChapterId = null
             }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (throwable: Throwable) {
+            Log.e(TAG, "Kuyruk döngüsü beklenmedik şekilde durdu", throwable)
+        } finally {
+            // Kuyruk boşaldı: ön plan servisini durdur.
+            TranslationForegroundService.stop(context)
         }
-        // Kuyruk boşaldı: ön plan servisini durdur.
-        TranslationForegroundService.stop(context)
     }
 
     private suspend fun processWork(work: QueuedWork) {
@@ -185,6 +222,7 @@ class ChapterTranslationQueue @Inject constructor(
             }
             throw cancellation
         } catch (throwable: Throwable) {
+            Log.e(TAG, "Kuyruk işi hatası: $chapterId (${work.entry.mode})", throwable)
             runCatching {
                 mutex.withLock {
                     val current = _entries.value[chapterId]
@@ -217,6 +255,8 @@ class ChapterTranslationQueue @Inject constructor(
                 _entries.value = _entries.value + (progress.chapterId to current.copy(
                     stage = progress.stage,
                     percent = progress.percent.coerceIn(0, 100),
+                    completedPages = progress.pageIndex.coerceAtLeast(0),
+                    totalPages = progress.pageCount.coerceAtLeast(0),
                     active = true,
                 ))
             }
@@ -224,5 +264,9 @@ class ChapterTranslationQueue @Inject constructor(
         TranslationForegroundService.publishStatus(
             text = "${progress.stage} %${progress.percent.coerceIn(0, 100)}",
         )
+    }
+
+    private companion object {
+        const val TAG = "ChapterTranslationQueue"
     }
 }

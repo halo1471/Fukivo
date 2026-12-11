@@ -1,10 +1,12 @@
 package com.example.panelceviri.data.analysis
 
 import android.graphics.Bitmap
+import androidx.room.withTransaction
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.PageReviewDao
+import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.StitchedBubbleDao
 import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.PageReviewEntity
@@ -105,6 +107,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val regionExpander: BubbleRegionExpander,
     private val detectionSettings: DetectionSettingsStore,
     private val translationSettingsStore: TranslationSettingsStore,
+    private val database: PanelCeviriDatabase,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -186,16 +189,20 @@ class ChapterAnalysisRepository @Inject constructor(
 
     /** Çeviriyi temizle: OCR/kutular korunur, bölüm ANALYZED olur. */
     override suspend fun clearTranslations(chapterId: Long) {
-        bubbleDao.clearTranslations(chapterId)
-        chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+        database.withTransaction {
+            bubbleDao.clearTranslations(chapterId)
+            chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+        }
     }
 
     /** Algılamayı temizle (onaylı tam sıfırlama): kutular, dikişler, onaylar gider; bölüm RAW. */
     override suspend fun clearDetection(chapterId: Long) {
-        bubbleDao.deleteByChapter(chapterId)
-        stitchDao.deleteByChapter(chapterId)
-        pageReviewDao.deleteByChapter(chapterId)
-        chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+        database.withTransaction {
+            bubbleDao.deleteByChapter(chapterId)
+            stitchDao.deleteByChapter(chapterId)
+            pageReviewDao.deleteByChapter(chapterId)
+            chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+        }
     }
 
     override suspend fun onCancelled(chapterId: Long) {

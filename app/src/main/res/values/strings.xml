@@ -51,6 +51,7 @@
     <string name="library_invalid_name">Klasör adı geçersiz.</string>
     <string name="library_error_generic">İşlem tamamlanamadı.</string>
     <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
+    <string name="library_error_already_queued">Bölüm zaten kuyrukta.</string>
 
     <string name="capture_url_hint">https://…</string>
     <string name="capture_url_label">Bölüm URL\'si</string>

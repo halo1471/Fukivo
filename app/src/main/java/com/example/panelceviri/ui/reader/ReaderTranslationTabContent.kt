@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +43,7 @@ fun ReaderTranslationTabContent(
     onRemoveGlossary: (String) -> Unit,
     onAnalyzeCurrentPage: (() -> Unit)? = null,
     onOpenBubbleEditor: (() -> Unit)? = null,
+    onOpenPageBoundary: (() -> Unit)? = null,
     analysisInProgress: Boolean = false,
     analysisDetectorName: String? = null,
     analysisDurationMs: Long? = null,
@@ -49,6 +51,31 @@ fun ReaderTranslationTabContent(
     analysisError: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onOpenBubbleEditor != null || onOpenPageBoundary != null) {
+            SectionTitle("Baloncuk düzenleyici")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onOpenBubbleEditor != null) {
+                    Button(
+                        onClick = onOpenBubbleEditor,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Tam ekran düzenleyici")
+                    }
+                }
+                if (onOpenPageBoundary != null) {
+                    OutlinedButton(
+                        onClick = onOpenPageBoundary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Sayfa sınırı")
+                    }
+                }
+            }
+        }
+
         if (onAnalyzeCurrentPage != null) {
             SectionTitle("Baloncuk analizi (debug)")
             BubbleLegend()
@@ -80,11 +107,6 @@ fun ReaderTranslationTabContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-            }
-            if (onOpenBubbleEditor != null) {
-                TextButton(onClick = onOpenBubbleEditor) {
-                    Text("Baloncukları düzenle")
-                }
             }
         }
 

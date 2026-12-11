@@ -61,7 +61,7 @@ enum class PanelCeviriDestination(
         showInBottomBar = false,
     ),
     BUBBLE_EDITOR(
-        route = "bubble_editor/{chapterId}/{pageIndex}?pagePath={pagePath}",
+        route = "bubble_editor/{chapterId}/{pageIndex}?pagePath={pagePath}&openBoundary={openBoundary}",
         labelRes = R.string.nav_reader,
         icon = Icons.AutoMirrored.Filled.List,
         showInBottomBar = false,

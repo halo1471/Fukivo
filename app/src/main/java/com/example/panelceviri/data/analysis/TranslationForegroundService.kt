@@ -10,7 +10,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.panelceviri.MainActivity
 import com.example.panelceviri.R
@@ -44,10 +46,12 @@ class TranslationForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
         val started = runCatching {
+            createChannel()
             startForegroundCompat(buildNotification(latestStatus.value))
             true
+        }.onFailure { throwable ->
+            Log.w(TAG, "Ön plan servisi başlatılamadı", throwable)
         }.getOrDefault(false)
         if (!started) {
             stopSelf()
@@ -89,15 +93,16 @@ class TranslationForegroundService : Service() {
     }
 
     private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            notification,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            },
+        )
     }
 
     private fun createChannel() {
@@ -145,6 +150,7 @@ class TranslationForegroundService : Service() {
         const val CHANNEL_ID = "translation_queue"
         const val NOTIFICATION_ID = 4201
         const val ACTION_CANCEL_ACTIVE = "com.example.panelceviri.action.CANCEL_TRANSLATION"
+        private const val TAG = "TranslationFgService"
         private const val REQUEST_CANCEL = 4301
         private const val REQUEST_OPEN_DOWNLOADS = 4302
 

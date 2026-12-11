@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +29,9 @@ class ChapterTranslationQueueTest {
 
         @Volatile
         var failChapterId: Long? = null
+
+        @Volatile
+        var failClearDetectionId: Long? = null
 
         @Volatile
         var hangChapterId: Long? = null
@@ -78,6 +82,9 @@ class ChapterTranslationQueueTest {
         }
 
         override suspend fun clearDetection(chapterId: Long) {
+            if (chapterId == failClearDetectionId) {
+                throw IllegalStateException("sahte algilama temizleme hatasi")
+            }
             clearedDetections += chapterId
         }
 
@@ -161,5 +168,29 @@ class ChapterTranslationQueueTest {
         assertTrue(queue.retry(5L))
         waitUntil { queue.entries.value.isEmpty() }
         assertEquals(2, engine.analyzed.count { it == 5L })
+    }
+
+    @Test
+    fun `on plan servisi yalnizca tarama ve ceviride baslar`() {
+        assertTrue(shouldStartForeground(TranslationQueueMode.SCAN))
+        assertTrue(shouldStartForeground(TranslationQueueMode.TRANSLATE))
+        assertFalse(shouldStartForeground(TranslationQueueMode.CLEAR_TRANSLATION))
+        assertFalse(shouldStartForeground(TranslationQueueMode.CLEAR_DETECTION))
+    }
+
+    @Test
+    fun `algilama temizleme hatasi kuyrugu ve sonraki islemi bozmez`() = runBlocking {
+        val engine = FakeEngine().apply { failClearDetectionId = 7L }
+        val queue = newQueue(engine)
+
+        assertTrue(queue.enqueue(7L, TranslationQueueMode.CLEAR_DETECTION))
+        waitUntil { queue.entries.value[7L]?.error != null }
+        assertEquals("Hata", queue.entries.value[7L]?.stage)
+
+        engine.failClearDetectionId = null
+        queue.cancel(7L)
+        assertTrue(queue.enqueue(8L, TranslationQueueMode.CLEAR_DETECTION))
+        waitUntil { queue.entries.value[8L]?.error == null && queue.entries.value.isEmpty() }
+        assertEquals(listOf(8L), engine.clearedDetections)
     }
 }

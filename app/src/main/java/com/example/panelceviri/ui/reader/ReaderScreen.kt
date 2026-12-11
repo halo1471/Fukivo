@@ -128,6 +128,7 @@ fun ReaderScreen(
     modifier: Modifier = Modifier,
     cleanRead: Boolean = true,
     onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
+    onOpenPageBoundary: (Long, Int, String) -> Unit = { _, _, _ -> },
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     ReaderScreen(
@@ -137,6 +138,7 @@ fun ReaderScreen(
         modifier = modifier,
         cleanRead = cleanRead,
         onOpenBubbleEditor = onOpenBubbleEditor,
+        onOpenPageBoundary = onOpenPageBoundary,
         viewModel = viewModel,
     )
 }
@@ -150,6 +152,7 @@ fun ReaderScreen(
     modifier: Modifier = Modifier,
     cleanRead: Boolean = true,
     onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
+    onOpenPageBoundary: (Long, Int, String) -> Unit = { _, _, _ -> },
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     if (target == ReaderTarget.SessionExpired) {
@@ -847,6 +850,17 @@ fun ReaderScreen(
                             val activePage = state.pages.getOrNull(position)
                             if (activePage != null) {
                                 onOpenBubbleEditor(
+                                    state.chapterId,
+                                    activePage.index,
+                                    activePage.path,
+                                )
+                            }
+                        },
+                        onOpenPageBoundary = {
+                            val position = resolveActivePagePosition()
+                            val activePage = state.pages.getOrNull(position)
+                            if (activePage != null) {
+                                onOpenPageBoundary(
                                     state.chapterId,
                                     activePage.index,
                                     activePage.path,

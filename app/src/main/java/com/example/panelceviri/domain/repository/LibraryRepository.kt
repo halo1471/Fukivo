@@ -56,6 +56,9 @@ interface LibraryRepository {
     /** Bölümü içerikleriyle birlikte diskten ve veritabanından siler. */
     suspend fun deleteChapter(chapterId: Long)
 
+    /** Birden çok bölümü içerikleriyle birlikte diskten ve veritabanından siler. */
+    suspend fun deleteChapters(chapterIds: Set<Long>)
+
     /** Bölüm(leri) başka klasöre taşır; disk + DB `folderId` + sayfa yolları güncellenir. */
     suspend fun moveChapters(chapterIds: Set<Long>, targetParentId: Long?)
 }

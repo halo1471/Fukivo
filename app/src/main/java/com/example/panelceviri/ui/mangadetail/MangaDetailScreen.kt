@@ -215,6 +215,7 @@ fun MangaDetailScreen(
                 onToggleScanlator = viewModel::toggleScanlator,
                 onClearScanlatorFilter = viewModel::clearScanlatorFilter,
                 onSelectAll = viewModel::selectAll,
+                onSelectUndownloaded = viewModel::selectUndownloaded,
                 onClearSelection = viewModel::clearSelection,
                 onToggleSelection = viewModel::toggleSelection,
                 onOpenStream = { absoluteUrl ->
@@ -348,6 +349,7 @@ private fun DetailContent(
     onToggleScanlator: (String) -> Unit,
     onClearScanlatorFilter: () -> Unit,
     onSelectAll: () -> Unit,
+    onSelectUndownloaded: () -> Unit,
     onClearSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
     onOpenStream: (String) -> Unit,
@@ -402,6 +404,7 @@ private fun DetailContent(
                 onToggleScanlator = onToggleScanlator,
                 onClearScanlatorFilter = onClearScanlatorFilter,
                 onSelectAll = onSelectAll,
+                onSelectUndownloaded = onSelectUndownloaded,
                 onClearSelection = onClearSelection,
                 onMarkRead = onMarkRead,
                 onMarkUnread = onMarkUnread,
@@ -611,6 +614,7 @@ private fun ChapterToolbar(
     onToggleScanlator: (String) -> Unit,
     onClearScanlatorFilter: () -> Unit,
     onSelectAll: () -> Unit,
+    onSelectUndownloaded: () -> Unit,
     onClearSelection: () -> Unit,
     onMarkRead: () -> Unit,
     onMarkUnread: () -> Unit,
@@ -641,6 +645,7 @@ private fun ChapterToolbar(
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onSelectAll) { Text("Tümünü seç") }
+            TextButton(onClick = onSelectUndownloaded) { Text("İndirilmemişleri seç") }
             TextButton(onClick = onClearSelection) { Text("Seçimi temizle") }
         }
 

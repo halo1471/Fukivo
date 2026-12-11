@@ -420,6 +420,8 @@ class MangaDetailViewModel @Inject constructor(
 
     fun selectAll() = _state.update { MangaDetailReducer.selectAll(it) }
 
+    fun selectUndownloaded() = _state.update { MangaDetailReducer.selectUndownloaded(it) }
+
     fun clearSelection() = _state.update { MangaDetailReducer.clearSelection(it) }
 
     /** Indirilmemis bolum icin original SChapter + memo korunarak stream ac. */

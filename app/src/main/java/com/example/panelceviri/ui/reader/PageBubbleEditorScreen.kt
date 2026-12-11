@@ -67,11 +67,12 @@ import java.io.File
 @Composable
 fun PageBubbleEditorScreen(
     onBack: () -> Unit,
+    initialBoundaryOpen: Boolean = false,
     modifier: Modifier = Modifier,
     viewModel: PageBubbleEditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showBoundaryDialog by remember { mutableStateOf(false) }
+    var showBoundaryDialog by remember { mutableStateOf(initialBoundaryOpen) }
     val context = LocalContext.current
 
     Scaffold(

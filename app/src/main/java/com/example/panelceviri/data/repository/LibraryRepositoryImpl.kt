@@ -233,7 +233,15 @@ class LibraryRepositoryImpl(
         }
 
     override suspend fun deleteChapter(chapterId: Long) = withContext(ioDispatcher) {
-        val chapter = chapterDao.getById(chapterId) ?: return@withContext
+        deleteChapterInternal(chapterId)
+    }
+
+    override suspend fun deleteChapters(chapterIds: Set<Long>) = withContext(ioDispatcher) {
+        chapterIds.forEach { chapterId -> deleteChapterInternal(chapterId) }
+    }
+
+    private suspend fun deleteChapterInternal(chapterId: Long) {
+        val chapter = chapterDao.getById(chapterId) ?: return
         val all = foldersById()
         val directory = fileStore.chapterDirectory(chainNames(all, chapter.folderId), chapter.title)
         if (directory.exists()) {

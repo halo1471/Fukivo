@@ -427,6 +427,12 @@ fun PanelCeviriApp(
                                 "?pagePath=${Uri.encode(editorPagePath)}",
                         )
                     },
+                    onOpenPageBoundary = { editorChapterId, editorPageIndex, editorPagePath ->
+                        navController.navigate(
+                            "bubble_editor/$editorChapterId/$editorPageIndex" +
+                                "?pagePath=${Uri.encode(editorPagePath)}&openBoundary=true",
+                        )
+                    },
                 )
             }
             composable(
@@ -451,6 +457,12 @@ fun PanelCeviriApp(
                                 "?pagePath=${Uri.encode(editorPagePath)}",
                         )
                     },
+                    onOpenPageBoundary = { editorChapterId, editorPageIndex, editorPagePath ->
+                        navController.navigate(
+                            "bubble_editor/$editorChapterId/$editorPageIndex" +
+                                "?pagePath=${Uri.encode(editorPagePath)}&openBoundary=true",
+                        )
+                    },
                 )
             }
             composable(
@@ -462,9 +474,15 @@ fun PanelCeviriApp(
                         type = NavType.StringType
                         defaultValue = ""
                     },
+                    navArgument("openBoundary") {
+                        type = NavType.StringType
+                        defaultValue = "false"
+                    },
                 ),
-            ) {
+            ) { backStackEntry ->
                 PageBubbleEditorScreen(
+                    initialBoundaryOpen =
+                        backStackEntry.arguments?.getString("openBoundary") == "true",
                     onBack = { navController.popBackStack() },
                 )
             }

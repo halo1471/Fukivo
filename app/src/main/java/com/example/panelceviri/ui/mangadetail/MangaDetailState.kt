@@ -137,6 +137,13 @@ object MangaDetailReducer {
         selectedUrls = visibleChapters(state).mapTo(linkedSetOf()) { it.absoluteUrl },
     )
 
+    /** Görünen (fansub filtresine uyan) indirilmemiş bölümleri seçer. */
+    fun selectUndownloaded(state: MangaDetailState): MangaDetailState = state.copy(
+        selectedUrls = visibleChapters(state)
+            .filter { it.downloadedChapterId == null }
+            .mapTo(linkedSetOf()) { it.absoluteUrl },
+    )
+
     fun clearSelection(state: MangaDetailState): MangaDetailState =
         state.copy(selectedUrls = emptySet())
 

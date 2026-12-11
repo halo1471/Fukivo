@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.library
 
+import com.example.panelceviri.data.analysis.TranslationQueueEntry
 import com.example.panelceviri.domain.download.ChapterAvailability
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
@@ -12,13 +13,19 @@ data class LibraryUiState(
     val chapters: List<Chapter> = emptyList(),
     val allFolders: List<Folder> = emptyList(),
     val selectedFolderIds: Set<Long> = emptySet(),
+    val selectedChapterIds: Set<Long> = emptySet(),
+    val queueEntries: Map<Long, TranslationQueueEntry> = emptyMap(),
     val notice: LibraryNotice? = null,
     val isLoaded: Boolean = false,
     val installedPackageNames: Set<String> = emptySet(),
     val sourceScanReady: Boolean = false,
 ) {
     val isEmpty: Boolean get() = folders.isEmpty() && chapters.isEmpty()
-    val isSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty()
+    val isFolderSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty()
+    val isChapterSelectionMode: Boolean get() = selectedChapterIds.isNotEmpty()
+    val isSelectionMode: Boolean get() = isFolderSelectionMode || isChapterSelectionMode
+    val allChaptersSelected: Boolean
+        get() = chapters.isNotEmpty() && selectedChapterIds.containsAll(chapters.map { it.id })
 }
 
 fun chapterExtensionSource(chapter: Chapter): Boolean =
@@ -50,4 +57,5 @@ fun chapterAvailability(
 enum class LibraryNotice {
     INVALID_MOVE,
     OPERATION_FAILED,
+    ALREADY_QUEUED,
 }
