@@ -176,6 +176,22 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    /** Toplu çeviri temizleme: OCR/kutular korunur; çeviri + render yamaları gider, bölüm ANALYZED olur. Temizleme sonrası seçim temizlenir. */
+    fun bulkClearTranslations() {
+        val ids = selectedChapterIds.value.toSet()
+        if (ids.isEmpty()) return
+        enqueueChapters(ids, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_TRANSLATION)
+        selectedChapterIds.value = emptySet()
+    }
+
+    /** Toplu algılama (OCR) temizleme: baloncuk/sınır/yama verileri sıfırlanır, bölüm RAW olur. Temizleme sonrası seçim temizlenir. */
+    fun bulkClearDetection() {
+        val ids = selectedChapterIds.value.toSet()
+        if (ids.isEmpty()) return
+        enqueueChapters(ids, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
+        selectedChapterIds.value = emptySet()
+    }
+
     private fun enqueueTranslation(
         chapterId: Long,
         mode: com.example.panelceviri.data.analysis.TranslationQueueMode,

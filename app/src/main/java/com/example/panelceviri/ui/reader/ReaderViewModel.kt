@@ -13,6 +13,9 @@ import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
+import com.example.panelceviri.data.render.RenderPatchGenerator
+import com.example.panelceviri.domain.render.RenderLayerMode
+import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
 import com.example.panelceviri.data.translation.TranslationGlossaryStore
 import com.example.panelceviri.data.translation.TranslationProfileStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
@@ -79,6 +82,7 @@ class ReaderViewModel @Inject constructor(
     private val translationProfileStore: TranslationProfileStore,
     private val translationGlossaryStore: TranslationGlossaryStore,
     private val analysisRepository: ChapterAnalysisRepository? = null,
+    private val renderPatchGenerator: RenderPatchGenerator? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -96,6 +100,7 @@ class ReaderViewModel @Inject constructor(
     private var progressSaveJob: Job? = null
     private var seriesSettingsJob: Job? = null
     private var translationGlossaryJob: Job? = null
+    private var renderItemsJob: Job? = null
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -336,6 +341,9 @@ class ReaderViewModel @Inject constructor(
                         analysisPageIndex = result.pageIndex,
                     )
                 }
+                if (_state.value.renderLayerMode != RenderLayerMode.ORIGINAL) {
+                    ensureRenderItemsForCurrentPage()
+                }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
@@ -369,6 +377,67 @@ class ReaderViewModel @Inject constructor(
                         analysisPagePath = page.path,
                         analysisPageIndex = page.index,
                     )
+                }
+            }
+        }
+    }
+
+    /** Katman anahtarı (10-b): cleanRead'den bağımsız çalışır. */
+    fun setRenderLayerMode(mode: RenderLayerMode) {
+        _state.update { it.copy(renderLayerMode = mode) }
+        if (mode != RenderLayerMode.ORIGINAL) ensureRenderItemsForCurrentPage()
+    }
+
+    /** Basılı tutunca anlık orijinal gösterimi (bırakınca katman geri gelir). */
+    fun setShowOriginalWhilePressed(shown: Boolean) {
+        _state.update { it.copy(showOriginalWhilePressed = shown) }
+    }
+
+    /** Aktif sayfa için render öğelerini üretir/yükler (ağ çağrısı yok). */
+    fun ensureRenderItemsForCurrentPage() {
+        val generator = renderPatchGenerator ?: return
+        val current = _state.value
+        val page = current.pages.getOrNull(current.currentIndex) ?: return
+        if (page.path.isBlank()) return
+        renderItemsJob?.cancel()
+        renderItemsJob = viewModelScope.launch {
+            val bubbles = if (current.analysisPagePath == page.path && current.analysisBubbles.isNotEmpty()) {
+                current.analysisBubbles
+            } else {
+                runCatching { analysisRepository?.getBubblesByPage(page.path) }
+                    .getOrNull().orEmpty()
+            }
+            val settings = _state.value.translationSettings
+            val generated = bubbles
+                .filter { !it.isIgnored }
+                .mapNotNull { bubble ->
+                    runCatching { generator.generate(bubble, settings) }.getOrNull()
+                }
+            val adjustedInners = TypesetLayoutEngine.deoverlapInnerRects(
+                generated.map { it.patch.innerBox },
+            )
+            val items = generated.mapIndexed { index, gen ->
+                val inner = adjustedInners.getOrElse(index) { gen.patch.innerBox }
+                TranslationRenderItem(
+                    patchKey = gen.patch.patchKey,
+                    patchBitmap = gen.patchBitmap,
+                    cropRect = gen.cropRect,
+                    innerRect = inner,
+                    clipRect = gen.typeset?.clipRect ?: inner,
+                    lines = gen.typeset?.lines ?: emptyList(),
+                    fontSizeSp = gen.typeset?.fontSizeSp ?: gen.patch.fontSizeSp,
+                    lineSpacing = gen.typeset?.lineSpacing ?: 1f,
+                    isOverflow = gen.typeset?.isOverflow ?: false,
+                )
+            }
+            val previous = _state.value.renderItems
+            _state.update { state ->
+                state.copy(renderItems = items, renderItemsPagePath = page.path)
+            }
+            val kept = items.map { it.patchBitmap }.toSet()
+            previous.forEach { old ->
+                if (old.patchBitmap !in kept && !old.patchBitmap.isRecycled) {
+                    runCatching { old.patchBitmap.recycle() }
                 }
             }
         }

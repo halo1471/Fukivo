@@ -15,6 +15,7 @@ import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.data.local.entity.PageReviewEntity
 import com.example.panelceviri.data.local.entity.ReadingHistoryEntity
 import com.example.panelceviri.data.local.entity.ReadingProgressEntity
+import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.data.local.entity.SourceChapterEntity
 import com.example.panelceviri.data.local.entity.StreamProgressEntity
 import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
@@ -35,8 +36,9 @@ import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
         DetectedBubbleEntity::class,
         StitchedBubbleEntity::class,
         PageReviewEntity::class,
+        RenderPatchEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -66,6 +68,8 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun stitchedBubbleDao(): StitchedBubbleDao
 
     abstract fun pageReviewDao(): PageReviewDao
+
+    abstract fun renderPatchDao(): RenderPatchDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -462,6 +466,60 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 database.execSQL(
                     "UPDATE `chapters` SET `status` = 'RAW' WHERE `status` NOT IN " +
                         "('RAW', 'ANALYZING', 'ANALYZED', 'TRANSLATING', 'TRANSLATED', 'ERROR')",
+                )
+            }
+        }
+
+        /**
+         * Aşama 10-b: render yamaları + düzenleyici manuel alanları.
+         *
+         * `render_patches` tablosu boş açılır; `detected_bubbles`'a nullable
+         * `manualFontSizeSp` (REAL) ve `manualCleanMethod` (TEXT) eklenir.
+         * v8 verileri (detected_bubbles, stitched_bubbles, page_review_status
+         * dahil) aynen korunur. Yıkıcı göç kullanılmaz.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `render_patches` (
+                        `patchKey` TEXT NOT NULL,
+                        `chapterId` INTEGER,
+                        `pagePath` TEXT NOT NULL,
+                        `pageIndex` INTEGER NOT NULL,
+                        `left` INTEGER NOT NULL,
+                        `top` INTEGER NOT NULL,
+                        `right` INTEGER NOT NULL,
+                        `bottom` INTEGER NOT NULL,
+                        `innerLeft` INTEGER NOT NULL,
+                        `innerTop` INTEGER NOT NULL,
+                        `innerRight` INTEGER NOT NULL,
+                        `innerBottom` INTEGER NOT NULL,
+                        `patchFilePath` TEXT NOT NULL,
+                        `inputHash` TEXT NOT NULL,
+                        `fontSizeSp` REAL NOT NULL,
+                        `isOverflow` INTEGER NOT NULL,
+                        `cleanMethod` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`patchKey`),
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_render_patches_chapterId` " +
+                        "ON `render_patches` (`chapterId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_render_patches_pagePath` " +
+                        "ON `render_patches` (`pagePath`)",
+                )
+                database.execSQL(
+                    "ALTER TABLE `detected_bubbles` ADD COLUMN `manualFontSizeSp` REAL",
+                )
+                database.execSQL(
+                    "ALTER TABLE `detected_bubbles` ADD COLUMN `manualCleanMethod` TEXT",
                 )
             }
         }

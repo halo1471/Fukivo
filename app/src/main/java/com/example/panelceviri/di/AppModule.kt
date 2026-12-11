@@ -27,6 +27,8 @@ import com.example.panelceviri.data.local.PageReviewDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.ReadingHistoryDao
 import com.example.panelceviri.data.local.ReadingProgressDao
+import com.example.panelceviri.data.local.RenderPatchDao
+import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.data.local.SourceChapterDao
 import com.example.panelceviri.data.local.StreamProgressDao
 import com.example.panelceviri.data.local.StitchedBubbleDao
@@ -88,6 +90,7 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_5_6,
             PanelCeviriDatabase.MIGRATION_6_7,
             PanelCeviriDatabase.MIGRATION_7_8,
+            PanelCeviriDatabase.MIGRATION_8_9,
         ).addCallback(defaultCategoryCallback).build()
 
     /**
@@ -167,6 +170,23 @@ object AppModule {
     @Provides
     fun providePageReviewDao(database: PanelCeviriDatabase): PageReviewDao =
         database.pageReviewDao()
+
+    @Provides
+    fun provideRenderPatchDao(database: PanelCeviriDatabase): RenderPatchDao =
+        database.renderPatchDao()
+
+    @Provides
+    @Singleton
+    fun provideRenderPatchCacheManager(@ApplicationContext context: Context): RenderPatchCacheManager =
+        RenderPatchCacheManager(File(context.cacheDir, RenderPatchCacheManager.DIR_NAME))
+
+    @Provides
+    @Singleton
+    fun provideInpainter(impl: com.example.panelceviri.ml.render.OpenCvInpainter): com.example.panelceviri.ml.render.Inpainter = impl
+
+    @Provides
+    @Singleton
+    fun provideTypesetter(impl: com.example.panelceviri.ml.typeset.AndroidTypesetter): com.example.panelceviri.ml.typeset.Typesetter = impl
 
     @Provides
     @Singleton

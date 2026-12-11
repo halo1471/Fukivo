@@ -294,6 +294,15 @@ fun ReaderScreen(
             viewModel.loadAnalysisBubblesForPage(resolveActivePagePosition())
         }
     }
+    // Render katmanı cleanRead'den bağımsız: sayfa/mode değişince öğeleri tazele.
+    LaunchedEffect(state.currentIndex, state.renderLayerMode, state.pageCount) {
+        if (state.renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL &&
+            state.pageCount > 0
+        ) {
+            viewModel.loadAnalysisBubblesForPage(resolveActivePagePosition())
+            viewModel.ensureRenderItemsForCurrentPage()
+        }
+    }
     LaunchedEffect(listState, effectiveMode, state.cleanRead, state.pageCount) {
         if (isPaged || state.cleanRead || state.pageCount == 0) return@LaunchedEffect
         snapshotFlow { resolveActivePagePosition() }
@@ -622,6 +631,10 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
                                             onBubbleClick = { selectedBubble = it },
+                                            renderItems = if (state.renderItemsPagePath == readerPage.path) state.renderItems else emptyList(),
+                                            renderLayerMode = state.renderLayerMode,
+                                            showOriginalWhilePressed = state.showOriginalWhilePressed,
+                                            onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -654,6 +667,10 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
                                             onBubbleClick = { selectedBubble = it },
+                                            renderItems = if (state.renderItemsPagePath == readerPage.path) state.renderItems else emptyList(),
+                                            renderLayerMode = state.renderLayerMode,
+                                            showOriginalWhilePressed = state.showOriginalWhilePressed,
+                                            onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -689,6 +706,10 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == page.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == page.path,
                                             onBubbleClick = { selectedBubble = it },
+                                            renderItems = if (state.renderItemsPagePath == page.path) state.renderItems else emptyList(),
+                                            renderLayerMode = state.renderLayerMode,
+                                            showOriginalWhilePressed = state.showOriginalWhilePressed,
+                                            onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                         )
                                     }
 
@@ -872,6 +893,8 @@ fun ReaderScreen(
                         analysisDurationMs = state.analysisDurationMs,
                         analysisBubbleCount = state.analysisBubbles.size,
                         analysisError = state.analysisError,
+                        renderLayerMode = state.renderLayerMode,
+                        onRenderLayerModeChange = viewModel::setRenderLayerMode,
                     )
                 },
             )
@@ -893,6 +916,11 @@ private fun ZoomablePage(
     bubbles: List<DetectedBubble> = emptyList(),
     showBubbles: Boolean = false,
     onBubbleClick: (DetectedBubble) -> Unit = {},
+    renderItems: List<TranslationRenderItem> = emptyList(),
+    renderLayerMode: com.example.panelceviri.domain.render.RenderLayerMode =
+        com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
+    showOriginalWhilePressed: Boolean = false,
+    onPressChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1018,6 +1046,43 @@ private fun ZoomablePage(
                     } else {
                         Modifier
                     },
+                )
+                .then(
+                    // Basılı tutunca anlık orijinal: olayı tüketmeden yalnızca gözlemler;
+                    // dokunma bölgeleri ve kaydırma etkilenmez.
+                    if (renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL) {
+                        Modifier.pointerInput(page.path) {
+                            awaitEachGesture {
+                                var downTimeNanos = 0L
+                                var downPosition = androidx.compose.ui.geometry.Offset.Zero
+                                var shown = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: break
+                                    if (change.pressed && !change.previousPressed) {
+                                        downTimeNanos = System.nanoTime()
+                                        downPosition = change.position
+                                    } else if (change.pressed && !shown) {
+                                        val elapsedMs = (System.nanoTime() - downTimeNanos) / 1_000_000
+                                        val moved = (change.position - downPosition).getDistance()
+                                        if (elapsedMs > 300 && moved < 24f) {
+                                            shown = true
+                                            onPressChange(true)
+                                        }
+                                    } else if (!change.pressed) {
+                                        if (shown) {
+                                            shown = false
+                                            onPressChange(false)
+                                        }
+                                        break
+                                    }
+                                }
+                                if (shown) onPressChange(false)
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
                 ),
         ) {
             SubcomposeAsyncImage(
@@ -1052,6 +1117,21 @@ private fun ZoomablePage(
                     pageHeight = page.height,
                     pagerFit = pagerFit,
                     onBubbleClick = onBubbleClick,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // Render katmanı cleanRead'den bağımsızdır (#41): yalnızca debug
+            // kutuları kapanır; basılı tutunca anlık orijinal gösterilir.
+            if (renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL &&
+                !showOriginalWhilePressed && renderItems.isNotEmpty()
+            ) {
+                TranslationRenderOverlay(
+                    items = renderItems,
+                    pageWidth = page.width,
+                    pageHeight = page.height,
+                    pagerFit = pagerFit,
+                    showText = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.RENDERED,
+                    showOverflowIndicator = false,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

@@ -1,0 +1,297 @@
+package com.example.panelceviri.ml.typeset
+
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.render.BubbleShapeKind
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** Metin ölçümü soyutlaması: motor Android'e bağımlı olmadan test edilebilir. */
+interface TextMeasurer {
+    fun widthPx(text: String, sizeSp: Float): Float
+    fun lineHeightPx(sizeSp: Float): Float
+}
+
+data class TypesetInput(
+    val text: String,
+    val box: BubbleBox,
+    val shape: BubbleShapeKind = BubbleShapeKind.RECTANGLE,
+    val manualFontSizeSp: Float? = null,
+)
+
+data class TypesetResult(
+    val fontSizeSp: Float,
+    val lines: List<String>,
+    val lineSpacing: Float,
+    val innerBox: BubbleBox,
+    val clipRect: BubbleBox,
+    val isOverflow: Boolean,
+    val usedWordBreak: Boolean,
+)
+
+/**
+ * Saf yerleştirme motoru (layout=v6).
+ *
+ * İki kademeli elips-içi oran (%10 iç pay × 0.7071 ≈ 0.636 × 0.640 merkez alan),
+ * gerçek yExtreme köşe elips doğrulaması, %18 tepe/taban payı, kelime bölmesiz
+ * binary search (allowWordBreak=false; karakter bölme yalnız son çarede),
+ * kademeli satır aralığı sıkıştırma (1.02 adımları), esnek alt taban 5.5sp,
+ * AUTO_MAX_SP = 21f ve clipRect.
+ */
+object TypesetLayoutEngine {
+
+    const val AUTO_MAX_SP = 21f
+    const val MIN_SP = 5.5f
+    const val ELLIPSE_WIDTH_FACTOR = 0.636f
+    const val ELLIPSE_HEIGHT_FACTOR = 0.640f
+    const val INNER_MARGIN_FRACTION = 0.10f
+    const val ELLIPSE_TOP_BOTTOM_MARGIN = 0.18f
+    const val LINE_SPACING_BASE = 1.15f
+    const val LINE_SPACING_STEP = 1.02f
+    const val LINE_SPACING_MIN = 1.0f
+
+    /** Birleşik baloncuk ortak puntusu: min(font1, font2). */
+    fun commonFontSize(first: Float, second: Float): Float = min(first, second)
+
+    /** Basamaklı iç dikdörtgenleri ayır: 2. yama 1. yazıyı silmesin. */
+    fun deoverlapInnerRects(rects: List<BubbleBox>): List<BubbleBox> {
+        if (rects.size < 2) return rects
+        val result = rects.toMutableList()
+        for (i in result.indices) {
+            for (j in i + 1 until result.size) {
+                var a = result[i]
+                var b = result[j]
+                val overlapX = min(a.right, b.right) - max(a.left, b.left)
+                val overlapY = min(a.bottom, b.bottom) - max(a.top, b.top)
+                if (overlapX <= 0 || overlapY <= 0) continue
+                // En küçük nüfuz ekseni boyunca ikinci dikdörtgeni it.
+                b = if (overlapY <= overlapX) {
+                    BubbleBox(b.left, b.top + overlapY, b.right, b.bottom + overlapY)
+                } else {
+                    BubbleBox(b.left + overlapX, b.top, b.right + overlapX, b.bottom)
+                }
+                result[i] = a
+                result[j] = b
+                a = result[i]
+            }
+        }
+        return result
+    }
+
+    /** Elips köşe doğrulaması: dikdörtgenin dört köşesi de elips içinde mi (yExtreme). */
+    fun cornersInsideEllipse(rect: BubbleBox, centerX: Float, centerY: Float, radiusX: Float, radiusY: Float): Boolean {
+        if (radiusX <= 0f || radiusY <= 0f) return false
+        val corners = listOf(
+            rect.left.toFloat() to rect.top.toFloat(),
+            rect.right.toFloat() to rect.top.toFloat(),
+            rect.left.toFloat() to rect.bottom.toFloat(),
+            rect.right.toFloat() to rect.bottom.toFloat(),
+        )
+        return corners.all { (x, y) ->
+            val dx = (x - centerX) / radiusX
+            val dy = (y - centerY) / radiusY
+            dx * dx + dy * dy <= 1.0001f
+        }
+    }
+
+    fun innerBox(box: BubbleBox, shape: BubbleShapeKind): BubbleBox {
+        val cx = (box.left + box.right) / 2f
+        val cy = (box.top + box.bottom) / 2f
+        return when (shape) {
+            BubbleShapeKind.RECTANGLE -> {
+                val dx = (box.width * INNER_MARGIN_FRACTION).toInt()
+                val dy = (box.height * INNER_MARGIN_FRACTION).toInt()
+                BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
+            }
+            BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
+                val w = box.width * ELLIPSE_WIDTH_FACTOR
+                val h = box.height * ELLIPSE_HEIGHT_FACTOR
+                BubbleBox.of(
+                    (cx - w / 2f).toInt(),
+                    (cy - h / 2f).toInt(),
+                    (cx + w / 2f).toInt(),
+                    (cy + h / 2f).toInt(),
+                )
+            }
+        }.let { if (it.width <= 0 || it.height <= 0) box else it }
+    }
+
+    fun layout(input: TypesetInput, measurer: TextMeasurer): TypesetResult {
+        val text = input.text.trim()
+        val inner = innerBox(input.box, input.shape)
+        val textRect = effectiveTextRect(input.box, inner, input.shape)
+        if (text.isEmpty()) {
+            val size = input.manualFontSizeSp ?: AUTO_MAX_SP
+            return TypesetResult(size, emptyList(), LINE_SPACING_MIN, inner, inner, false, false)
+        }
+
+        val manual = input.manualFontSizeSp
+        if (manual != null) {
+            val (lines, spacing, fits, broke) = tryFit(text, textRect, manual, measurer, allowWordBreak = false)
+            if (fits) {
+                return TypesetResult(manual, lines, spacing, inner, inner, false, false)
+            }
+            if (!broke) {
+                val (brokenLines, brokenSpacing, brokenFits, _) =
+                    tryFit(text, textRect, manual, measurer, allowWordBreak = true)
+                return TypesetResult(
+                    manual, brokenLines, brokenSpacing, inner, inner, !brokenFits, true,
+                )
+            }
+            return TypesetResult(manual, lines, spacing, inner, inner, true, false)
+        }
+
+        // Binary search: MIN_SP..AUTO_MAX_SP arasında sığan en büyük punto.
+        var low = MIN_SP
+        var high = AUTO_MAX_SP
+        var bestSize = MIN_SP
+        var bestLines: List<String> = emptyList()
+        var bestSpacing = LINE_SPACING_MIN
+        var found = false
+        repeat(24) {
+            val mid = (low + high) / 2f
+            val (lines, spacing, fits, _) = tryFit(text, textRect, mid, measurer, allowWordBreak = false)
+            if (fits) {
+                found = true
+                bestSize = mid
+                bestLines = lines
+                bestSpacing = spacing
+                low = mid
+            } else {
+                high = mid
+            }
+            if (high - low < 0.05f) return@repeat
+        }
+        if (found) {
+            return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
+        }
+
+        // Son çare: alt tabanda karakter bölme (allowWordBreak=true).
+        val (lines, spacing, fits, _) = tryFit(text, textRect, MIN_SP, measurer, allowWordBreak = true)
+        return TypesetResult(MIN_SP, lines, spacing, inner, inner, !fits, true)
+    }
+
+    private fun effectiveTextRect(box: BubbleBox, inner: BubbleBox, shape: BubbleShapeKind): BubbleBox {
+        var rect = when (shape) {
+            BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
+                val dy = (inner.height * ELLIPSE_TOP_BOTTOM_MARGIN / 2f).toInt()
+                BubbleBox(inner.left, inner.top + dy, inner.right, inner.bottom - dy)
+            }
+            BubbleShapeKind.RECTANGLE -> inner
+        }
+        if (rect.width <= 0 || rect.height <= 0) rect = inner
+        if (shape == BubbleShapeKind.RECTANGLE) return rect
+        // yExtreme: köşeler elips dışındaysa dikdörtgeni merkeze doğru küçült.
+        val cx = (box.left + box.right) / 2f
+        val cy = (box.top + box.bottom) / 2f
+        val rx = box.width / 2f
+        val ry = box.height / 2f
+        if (cornersInsideEllipse(rect, cx, cy, rx, ry)) return rect
+        var scaleLow = 0.40f
+        var scaleHigh = 1.0f
+        repeat(20) {
+            val mid = (scaleLow + scaleHigh) / 2f
+            val candidate = scaledAroundCenter(rect, cx, cy, mid)
+            if (cornersInsideEllipse(candidate, cx, cy, rx, ry)) {
+                scaleLow = mid
+            } else {
+                scaleHigh = mid
+            }
+        }
+        return scaledAroundCenter(rect, cx, cy, scaleLow)
+            .let { if (it.width <= 0 || it.height <= 0) rect else it }
+    }
+
+    private fun scaledAroundCenter(rect: BubbleBox, cx: Float, cy: Float, scale: Float): BubbleBox {
+        val w = rect.width * scale
+        val h = rect.height * scale
+        return BubbleBox.of(
+            (cx - w / 2f).toInt(),
+            (cy - h / 2f).toInt(),
+            (cx + w / 2f).toInt(),
+            (cy + h / 2f).toInt(),
+        )
+    }
+
+    private data class FitAttempt(
+        val lines: List<String>,
+        val spacing: Float,
+        val fits: Boolean,
+        val usedWordBreak: Boolean,
+    )
+
+    private fun tryFit(
+        text: String,
+        textRect: BubbleBox,
+        size: Float,
+        measurer: TextMeasurer,
+        allowWordBreak: Boolean,
+    ): FitAttempt {
+        val lines = wrap(text, textRect.width.toFloat(), size, measurer, allowWordBreak)
+        val widthOk = lines.all { measurer.widthPx(it, size) <= textRect.width + 0.5f }
+        if (!widthOk) {
+            return FitAttempt(lines, LINE_SPACING_MIN, false, allowWordBreak)
+        }
+        var spacing = LINE_SPACING_BASE
+        while (true) {
+            val totalHeight = lines.size * measurer.lineHeightPx(size) * spacing
+            if (totalHeight <= textRect.height + 0.5f) {
+                return FitAttempt(lines, spacing, true, allowWordBreak)
+            }
+            if (spacing <= LINE_SPACING_MIN + 0.001f) break
+            spacing = max(LINE_SPACING_MIN, spacing / LINE_SPACING_STEP)
+        }
+        return FitAttempt(lines, LINE_SPACING_MIN, false, allowWordBreak)
+    }
+
+    /**
+     * Kelime sarmalama. allowWordBreak=false iken kelime ortasından bölünmez;
+     * sığmayan kelime kendi satırında kalır (genişlik denetimi başarısız olur).
+     */
+    fun wrap(
+        text: String,
+        maxWidth: Float,
+        size: Float,
+        measurer: TextMeasurer,
+        allowWordBreak: Boolean,
+    ): List<String> {
+        val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val lines = mutableListOf<String>()
+        var current = ""
+        fun flush() {
+            if (current.isNotEmpty()) {
+                lines += current
+                current = ""
+            }
+        }
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (measurer.widthPx(candidate, size) <= maxWidth) {
+                current = candidate
+                continue
+            }
+            if (current.isNotEmpty()) flush()
+            if (measurer.widthPx(word, size) <= maxWidth) {
+                current = word
+            } else if (allowWordBreak) {
+                // Son çare: kelimeyi karakter karakter kır.
+                var chunk = ""
+                for (ch in word) {
+                    val trial = chunk + ch
+                    if (measurer.widthPx(trial, size) <= maxWidth || chunk.isEmpty()) {
+                        chunk = trial
+                    } else {
+                        lines += chunk
+                        chunk = ch.toString()
+                    }
+                }
+                current = chunk
+            } else {
+                current = word
+            }
+        }
+        flush()
+        return lines
+    }
+}

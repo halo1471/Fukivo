@@ -1,17 +1,22 @@
 package com.example.panelceviri.ui.reader
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
 import com.example.panelceviri.data.local.PageDao
+import com.example.panelceviri.data.render.RenderPatchGenerator
+import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleId
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.domain.render.CleanMethod
+import com.example.panelceviri.domain.translation.TranslationSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +26,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class EditorPreview(
+    val bubbleId: String,
+    val patchBitmap: Bitmap,
+    val maskBitmap: Bitmap,
+    val cropRect: BubbleBox,
+    val innerRect: BubbleBox,
+    val clipRect: BubbleBox,
+    val lines: List<String>,
+    val fontSizeSp: Float,
+    val lineSpacing: Float,
+    val isOverflow: Boolean,
+)
 
 data class PageBubbleEditorUiState(
     val chapterId: Long = 0L,
@@ -34,6 +52,12 @@ data class PageBubbleEditorUiState(
     val selectedId: String? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
+    /** 10-b önizleme durumu (harici API çağrısı olmadan mevcut metinle). */
+    val previewEnabled: Boolean = false,
+    val showMask: Boolean = false,
+    val preview: EditorPreview? = null,
+    val previewInProgress: Boolean = false,
+    val previewError: String? = null,
 ) {
     val selected: DetectedBubble? get() = bubbles.firstOrNull { it.id == selectedId }
 }
@@ -43,6 +67,8 @@ data class PageBubbleEditorUiState(
 class PageBubbleEditorViewModel @Inject constructor(
     private val repository: ChapterAnalysisRepository,
     private val pageDao: PageDao,
+    private val renderPatchGenerator: RenderPatchGenerator? = null,
+    private val translationSettingsStore: TranslationSettingsStore? = null,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -140,7 +166,113 @@ class PageBubbleEditorViewModel @Inject constructor(
     }
 
     fun select(id: String?) {
-        _state.update { it.copy(selectedId = id) }
+        _state.update { it.copy(selectedId = id, preview = null, previewError = null) }
+        if (id != null && _state.value.previewEnabled) refreshPreview()
+    }
+
+    fun setPreviewEnabled(enabled: Boolean) {
+        _state.update { it.copy(previewEnabled = enabled) }
+        if (enabled) refreshPreview()
+    }
+
+    fun setShowMask(show: Boolean) {
+        _state.update { it.copy(showMask = show) }
+    }
+
+    fun setManualFontSize(id: String, sizeSp: Float?) {
+        val bubble = _state.value.bubbles.firstOrNull { it.id == id } ?: return
+        val updated = bubble.copy(manualFontSizeSp = sizeSp?.takeIf { it > 0f }, isManual = true)
+        updateBubbleLocal(updated)
+        persistBubble(updated)
+        if (_state.value.previewEnabled) refreshPreview()
+    }
+
+    fun setCleanMethod(id: String, method: CleanMethod) {
+        val bubble = _state.value.bubbles.firstOrNull { it.id == id } ?: return
+        val updated = bubble.copy(
+            manualCleanMethod = if (method == CleanMethod.AUTO) null else method,
+            isManual = true,
+        )
+        updateBubbleLocal(updated)
+        persistBubble(updated)
+        if (_state.value.previewEnabled) refreshPreview()
+    }
+
+    /** Seçili kutu için temizleme/yerleştirme önizlemesi üretir (ağ çağrısı yok). */
+    fun refreshPreview() {
+        val generator = renderPatchGenerator ?: run {
+            _state.update { it.copy(previewError = "Önizleme hazır değil (render hattı yok).") }
+            return
+        }
+        val bubble = _state.value.selected ?: run {
+            _state.update { it.copy(previewError = "Önce bir kutu seçin.") }
+            return
+        }
+        _state.update { it.copy(previewInProgress = true, previewError = null) }
+        viewModelScope.launch {
+            try {
+                val settings = translationSettingsStore?.current() ?: TranslationSettings.DEFAULTS
+                val text = bubble.translateOverride ?: bubble.translatedText ?: bubble.ocrText ?: "Örnek metin"
+                val generated = generator.generate(bubble, settings, textOverride = text)
+                if (generated == null) {
+                    _state.update {
+                        it.copy(
+                            previewInProgress = false,
+                            preview = null,
+                            previewError = "Bu kutu render hattına girmedi (SFX koruması/yoksayılan).",
+                        )
+                    }
+                    return@launch
+                }
+                _state.update { state ->
+                    if (state.selectedId != bubble.id) {
+                        state.copy(previewInProgress = false)
+                    } else {
+                        state.copy(
+                            previewInProgress = false,
+                            previewError = null,
+                            preview = EditorPreview(
+                                bubbleId = bubble.id,
+                                patchBitmap = generated.patchBitmap,
+                                maskBitmap = generated.maskBitmap,
+                                cropRect = generated.cropRect,
+                                innerRect = generated.patch.innerBox,
+                                clipRect = generated.typeset?.clipRect ?: generated.patch.innerBox,
+                                lines = generated.typeset?.lines ?: emptyList(),
+                                fontSizeSp = generated.typeset?.fontSizeSp ?: generated.patch.fontSizeSp,
+                                lineSpacing = generated.typeset?.lineSpacing ?: 1f,
+                                isOverflow = generated.typeset?.isOverflow ?: false,
+                            ),
+                        )
+                    }
+                }
+            } catch (throwable: Throwable) {
+                _state.update {
+                    it.copy(
+                        previewInProgress = false,
+                        previewError = throwable.message ?: "Önizleme üretilemedi.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Maske bitmap'ini yarı saydam kırmızıya boyar (önizleme gösterimi). */
+    fun tintedMaskBitmap(): Bitmap? {
+        val mask = _state.value.preview?.maskBitmap ?: return null
+        val w = mask.width
+        val h = mask.height
+        val src = IntArray(w * h)
+        mask.getPixels(src, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        for (i in src.indices) {
+            out[i] = if (src[i] == 0xFFFFFFFF.toInt()) {
+                android.graphics.Color.argb(170, 255, 0, 0)
+            } else {
+                0
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
     }
 
     fun updateBubbleLocal(bubble: DetectedBubble) {
@@ -153,6 +285,9 @@ class PageBubbleEditorViewModel @Inject constructor(
 
     fun persistBubble(bubble: DetectedBubble) {
         viewModelScope.launch { runCatching { repository.saveBubble(bubble) } }
+        if (_state.value.previewEnabled && _state.value.selectedId == bubble.id) {
+            refreshPreview()
+        }
     }
 
     fun addBubble() {

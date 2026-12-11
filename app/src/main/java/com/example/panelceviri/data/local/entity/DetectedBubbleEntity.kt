@@ -8,6 +8,7 @@ import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionSource
+import com.example.panelceviri.domain.render.CleanMethod
 
 /**
  * Tespit edilmiş tek baloncuk. Kaynak sayfa görseli asla değiştirilmez;
@@ -56,6 +57,10 @@ data class DetectedBubbleEntity(
     val translateOverride: String?,
     val translatedText: String?,
     val isTranslationManual: Boolean,
+    /** v9: düzenleyici manuel punto zorlaması (sp), null = otomatik. */
+    val manualFontSizeSp: Float? = null,
+    /** v9: düzenleyici temizleme yöntemi zorlaması (AUTO/SOLID/TELEA). */
+    val manualCleanMethod: String? = null,
 ) {
     fun toDomain(): DetectedBubble = DetectedBubble(
         id = id,
@@ -81,6 +86,8 @@ data class DetectedBubbleEntity(
         translateOverride = translateOverride,
         translatedText = translatedText,
         isTranslationManual = isTranslationManual,
+        manualFontSizeSp = manualFontSizeSp,
+        manualCleanMethod = manualCleanMethod?.let { CleanMethod.fromStorage(it) },
     )
 
     companion object {
@@ -111,6 +118,8 @@ data class DetectedBubbleEntity(
             translateOverride = bubble.translateOverride,
             translatedText = bubble.translatedText,
             isTranslationManual = bubble.isTranslationManual,
+            manualFontSizeSp = bubble.manualFontSizeSp,
+            manualCleanMethod = bubble.manualCleanMethod?.name,
         )
     }
 }

@@ -16,6 +16,8 @@ import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.local.PanelCeviriDatabase
+import com.example.panelceviri.data.local.entity.RenderPatchEntity
+import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.ml.detection.BubbleRegionExpander
 import com.example.panelceviri.ml.detection.OnnxBubbleDetector
 import com.example.panelceviri.ml.detection.PageSliceProcessor
@@ -62,6 +64,10 @@ class ChapterAnalysisRepositoryClearTest {
             detectionSettings = detectionSettings,
             translationSettingsStore = translationSettingsStore,
             database = db,
+            renderPatchDao = db.renderPatchDao(),
+            renderPatchCache = RenderPatchCacheManager(
+                java.io.File(context.cacheDir, RenderPatchCacheManager.DIR_NAME),
+            ),
         )
     }
 
@@ -138,5 +144,55 @@ class ChapterAnalysisRepositoryClearTest {
 
         val bubbles = db.detectedBubbleDao().getByChapter(chapterId)
         assertEquals(1, bubbles.size)
+    }
+
+    private suspend fun seedPatch(chapterId: Long): java.io.File {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dir = java.io.File(context.cacheDir, RenderPatchCacheManager.DIR_NAME)
+        dir.mkdirs()
+        val file = java.io.File(dir, "patch-$chapterId.webp").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        db.renderPatchDao().upsert(
+            RenderPatchEntity(
+                patchKey = "bubble:b1",
+                chapterId = chapterId,
+                pagePath = "p.png",
+                pageIndex = 0,
+                left = 0, top = 0, right = 4, bottom = 4,
+                innerLeft = 0, innerTop = 0, innerRight = 4, innerBottom = 4,
+                patchFilePath = file.absolutePath,
+                inputHash = "hash-$chapterId",
+                fontSizeSp = 12f,
+                isOverflow = false,
+                cleanMethod = "AUTO",
+                updatedAt = 0L,
+            ),
+        )
+        return file
+    }
+
+    @Test
+    fun `clearTranslations render satirlarini ve webp dosyalarini siler kutulari korur`() = runBlocking {
+        val chapterId = seedChapter(ChapterStatus.TRANSLATED)
+        val patchFile = seedPatch(chapterId)
+
+        repo.clearTranslations(chapterId)
+
+        assertEquals(ChapterStatus.ANALYZED, db.chapterDao().getById(chapterId)?.status)
+        assertTrue(db.renderPatchDao().getByChapter(chapterId).isEmpty())
+        assertTrue(!patchFile.exists())
+        assertEquals(1, db.detectedBubbleDao().getByChapter(chapterId).size)
+    }
+
+    @Test
+    fun `clearDetection render satirlarini ve webp dosyalarini siler bolumu RAW yapar`() = runBlocking {
+        val chapterId = seedChapter(ChapterStatus.ANALYZED)
+        val patchFile = seedPatch(chapterId)
+
+        repo.clearDetection(chapterId)
+
+        assertEquals(ChapterStatus.RAW, db.chapterDao().getById(chapterId)?.status)
+        assertTrue(db.renderPatchDao().getByChapter(chapterId).isEmpty())
+        assertTrue(!patchFile.exists())
+        assertTrue(db.detectedBubbleDao().getByChapter(chapterId).isEmpty())
     }
 }

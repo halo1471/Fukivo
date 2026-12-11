@@ -7,6 +7,8 @@ import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.PageDao
 import com.example.panelceviri.data.local.PageReviewDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
+import com.example.panelceviri.data.local.RenderPatchDao
+import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.data.local.StitchedBubbleDao
 import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.PageReviewEntity
@@ -108,6 +110,8 @@ class ChapterAnalysisRepository @Inject constructor(
     private val detectionSettings: DetectionSettingsStore,
     private val translationSettingsStore: TranslationSettingsStore,
     private val database: PanelCeviriDatabase,
+    private val renderPatchDao: RenderPatchDao,
+    private val renderPatchCache: RenderPatchCacheManager,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -187,22 +191,38 @@ class ChapterAnalysisRepository @Inject constructor(
 
     // --------------------------------------------------------------- temizleme
 
-    /** Çeviriyi temizle: OCR/kutular korunur, bölüm ANALYZED olur. */
+    /**
+     * Çeviriyi temizle: OCR/kutular korunur, bölüm ANALYZED olur.
+     * Render yama satırları transaction içinde silinir; WebP dosyaları
+     * transaction tamamlandıktan sonra IO'da silinir (orijinallere dokunulmaz).
+     */
     override suspend fun clearTranslations(chapterId: Long) {
+        var patchPaths: List<String> = emptyList()
         database.withTransaction {
+            patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+            renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.clearTranslations(chapterId)
             chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
         }
+        renderPatchCache.deleteFiles(patchPaths)
     }
 
-    /** Algılamayı temizle (onaylı tam sıfırlama): kutular, dikişler, onaylar gider; bölüm RAW. */
+    /**
+     * Algılamayı temizle (onaylı tam sıfırlama): kutular, dikişler, onaylar ve
+     * render yamaları gider; bölüm RAW. Diskteki orijinal sayfa görsellerine
+     * asla dokunulmaz; yalnız önbellek WebP'leri silinir.
+     */
     override suspend fun clearDetection(chapterId: Long) {
+        var patchPaths: List<String> = emptyList()
         database.withTransaction {
+            patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+            renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.deleteByChapter(chapterId)
             stitchDao.deleteByChapter(chapterId)
             pageReviewDao.deleteByChapter(chapterId)
             chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
         }
+        renderPatchCache.deleteFiles(patchPaths)
     }
 
     override suspend fun onCancelled(chapterId: Long) {

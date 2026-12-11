@@ -49,6 +49,9 @@ fun ReaderTranslationTabContent(
     analysisDurationMs: Long? = null,
     analysisBubbleCount: Int = 0,
     analysisError: String? = null,
+    renderLayerMode: com.example.panelceviri.domain.render.RenderLayerMode =
+        com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
+    onRenderLayerModeChange: (com.example.panelceviri.domain.render.RenderLayerMode) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onOpenBubbleEditor != null || onOpenPageBoundary != null) {
@@ -75,6 +78,36 @@ fun ReaderTranslationTabContent(
                 }
             }
         }
+
+        SectionTitle("Katman")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
+                onClick = {
+                    onRenderLayerModeChange(com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL)
+                },
+                label = { Text("Orijinal") },
+            )
+            FilterChip(
+                selected = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.CLEANED,
+                onClick = {
+                    onRenderLayerModeChange(com.example.panelceviri.domain.render.RenderLayerMode.CLEANED)
+                },
+                label = { Text("Temizlenmiş") },
+            )
+            FilterChip(
+                selected = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.RENDERED,
+                onClick = {
+                    onRenderLayerModeChange(com.example.panelceviri.domain.render.RenderLayerMode.RENDERED)
+                },
+                label = { Text("Yerleştirilmiş") },
+            )
+        }
+        Text(
+            text = "Sayfaya basılı tutunca anlık orijinal görünür.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         if (onAnalyzeCurrentPage != null) {
             SectionTitle("Baloncuk analizi (debug)")

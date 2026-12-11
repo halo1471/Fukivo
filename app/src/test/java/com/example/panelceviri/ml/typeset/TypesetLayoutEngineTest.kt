@@ -1,0 +1,119 @@
+package com.example.panelceviri.ml.typeset
+
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.render.BubbleShapeKind
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TypesetLayoutEngineTest {
+
+    private val measurer = object : TextMeasurer {
+        override fun widthPx(text: String, sizeSp: Float): Float = text.length * sizeSp * 0.6f
+        override fun lineHeightPx(sizeSp: Float): Float = sizeSp * 1.2f
+    }
+
+    @Test
+    fun `AUTO_MAX_SP asilmaz ve kucuk metin sığar`() = runBlocking {
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput("Merhaba", BubbleBox(0, 0, 200, 200)),
+            measurer,
+        )
+        assertTrue(result.fontSizeSp <= TypesetLayoutEngine.AUTO_MAX_SP)
+        assertFalse(result.isOverflow)
+        assertEquals(listOf("Merhaba"), result.lines)
+    }
+
+    @Test
+    fun `allowWordBreak false iken uzun kelime bolunmez tasma bildirilir`() {
+        val longWord = "HEYYYYYYYYYYYYYYYYYYYYYYYY" // 26 karakter
+        val box = BubbleBox(0, 0, 60, 60)
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(longWord, box),
+            measurer,
+        )
+        // Kelime ortasından bölünmemeli: tek satır olarak kalmalı (ya da taşma ile).
+        assertTrue(result.lines.none { it.length < longWord.length && it.isNotBlank() && !longWord.contains(it) })
+        assertTrue(result.isOverflow || result.fontSizeSp <= TypesetLayoutEngine.MIN_SP + 0.5f)
+        // Son çare bölme kullanıldıysa bile satırlar birleşince kelimeyi vermeli.
+        assertEquals(longWord, result.lines.joinToString(""))
+    }
+
+    @Test
+    fun `HE Y bolunmesi yok kelimeler butun kalir`() {
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput("HE YARIN GELECEKSIN BILiyorum", BubbleBox(0, 0, 120, 120)),
+            measurer,
+        )
+        val joined = result.lines.joinToString(" ")
+        assertTrue(joined.contains("HE"))
+        assertFalse(result.lines.any { it == "H" || it == "E" })
+    }
+
+    @Test
+    fun `elips koseler yExtreme ile dogrulanir`() {
+        val box = BubbleBox(0, 0, 100, 100)
+        val cx = 50f
+        val cy = 50f
+        assertTrue(TypesetLayoutEngine.cornersInsideEllipse(BubbleBox(40, 40, 60, 60), cx, cy, 50f, 50f))
+        assertFalse(TypesetLayoutEngine.cornersInsideEllipse(BubbleBox(0, 0, 100, 100), cx, cy, 50f, 50f))
+        assertFalse(TypesetLayoutEngine.cornersInsideEllipse(BubbleBox(5, 2, 95, 98), cx, cy, 50f, 50f))
+    }
+
+    @Test
+    fun `elips ic dikdortgeni 0636 0640 faktorleriyle merkezlenir`() {
+        val inner = TypesetLayoutEngine.innerBox(BubbleBox(0, 0, 100, 200), BubbleShapeKind.OVAL_BUBBLE)
+        assertEquals(63, inner.width) // 100*0.636=63.6 -> kenarlara tamsayi
+        assertEquals(128, inner.height) // 200*0.640=128
+        assertEquals(18, inner.left) // (100-64)/2 ~ 18
+        assertEquals(36, inner.top)
+    }
+
+    @Test
+    fun `alt taban 5_5sp ve manual punto korunur`() {
+        val tiny = TypesetLayoutEngine.layout(
+            TypesetInput("cok uzun bir metin burada sigmayacak kadar uzun", BubbleBox(0, 0, 40, 40)),
+            measurer,
+        )
+        assertTrue(tiny.fontSizeSp >= TypesetLayoutEngine.MIN_SP - 0.001f)
+        assertEquals(TypesetLayoutEngine.MIN_SP, 5.5f, 0.0f)
+
+        val manual = TypesetLayoutEngine.layout(
+            TypesetInput("Kısa", BubbleBox(0, 0, 200, 200), manualFontSizeSp = 9f),
+            measurer,
+        )
+        assertEquals(9f, manual.fontSizeSp, 0.001f)
+    }
+
+    @Test
+    fun `ortak punto min olur`() {
+        assertEquals(12f, TypesetLayoutEngine.commonFontSize(12f, 18f), 0.001f)
+        assertEquals(12f, TypesetLayoutEngine.commonFontSize(18f, 12f), 0.001f)
+    }
+
+    @Test
+    fun `deoverlap basamakli kutulari ayirir`() {
+        val a = BubbleBox(0, 0, 10, 10)
+        val b = BubbleBox(5, 5, 15, 15)
+        val c = BubbleBox(100, 100, 110, 110)
+        val result = TypesetLayoutEngine.deoverlapInnerRects(listOf(a, b, c))
+        assertEquals(a, result[0])
+        assertEquals(c, result[2])
+        // b, a ile örtüşmemeli.
+        val overlapX = minOf(a.right, result[1].right) - maxOf(a.left, result[1].left)
+        val overlapY = minOf(a.bottom, result[1].bottom) - maxOf(a.top, result[1].top)
+        assertTrue(overlapX <= 0 || overlapY <= 0)
+    }
+
+    @Test
+    fun `turkce glif dogrulayici eksikleri listeler`() {
+        val hasGlyph: (Char) -> Boolean = { ch -> ch !in setOf('ğ', 'Ğ', 'ı', 'İ') }
+        assertFalse(TurkishGlyphValidator.supports("ağır", hasGlyph))
+        assertEquals(listOf('ğ', 'ı'), TurkishGlyphValidator.missingGlyphs("ağır", hasGlyph))
+        assertTrue(TurkishGlyphValidator.supports("sade metin", { true }))
+        assertTrue(TurkishGlyphValidator.supportsFullTurkish { true })
+        assertFalse(TurkishGlyphValidator.supportsFullTurkish { ch -> ch != 'ş' })
+    }
+}

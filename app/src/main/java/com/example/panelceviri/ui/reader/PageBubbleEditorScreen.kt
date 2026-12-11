@@ -34,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -56,6 +57,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.render.CleanMethod
 import java.io.File
 
 /**
@@ -187,6 +189,35 @@ fun PageBubbleEditorScreen(
                         onDragEnd = { finished -> viewModel.persistBubble(finished) },
                     )
                 }
+                // 10-b önizleme: temizlenmiş yama (+metin) ya da maske gösterimi.
+                val preview = state.preview
+                if (state.previewEnabled && preview != null && preview.bubbleId == state.selectedId) {
+                    val previewBitmap = remember(preview, state.showMask) {
+                        if (state.showMask) viewModel.tintedMaskBitmap() ?: preview.patchBitmap
+                        else preview.patchBitmap
+                    }
+                    TranslationRenderOverlay(
+                        items = listOf(
+                            TranslationRenderItem(
+                                patchKey = "preview:${preview.bubbleId}",
+                                patchBitmap = previewBitmap,
+                                cropRect = preview.cropRect,
+                                innerRect = preview.innerRect,
+                                clipRect = preview.clipRect,
+                                lines = if (state.showMask) emptyList() else preview.lines,
+                                fontSizeSp = preview.fontSizeSp,
+                                lineSpacing = preview.lineSpacing,
+                                isOverflow = preview.isOverflow,
+                            ),
+                        ),
+                        pageWidth = state.pageWidth,
+                        pageHeight = state.pageHeight,
+                        pagerFit = true,
+                        showText = !state.showMask,
+                        showOverflowIndicator = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             state.selected?.let { bubble ->
@@ -209,6 +240,15 @@ fun PageBubbleEditorScreen(
                     },
                     onDelete = { viewModel.deleteBubble(bubble.id) },
                     onToggleIgnored = { viewModel.setIgnored(bubble.id, !bubble.isIgnored) },
+                    previewEnabled = state.previewEnabled,
+                    showMask = state.showMask,
+                    previewInProgress = state.previewInProgress,
+                    previewError = state.previewError,
+                    onPreviewEnabledChange = viewModel::setPreviewEnabled,
+                    onShowMaskChange = { show -> viewModel.setShowMask(show) },
+                    onRefreshPreview = viewModel::refreshPreview,
+                    onManualFontSizeSave = { size -> viewModel.setManualFontSize(bubble.id, size) },
+                    onCleanMethodChange = { method -> viewModel.setCleanMethod(bubble.id, method) },
                 )
             }
         }
@@ -303,12 +343,24 @@ private fun BubbleEditorPanel(
     onSaveOverride: (String) -> Unit,
     onDelete: () -> Unit,
     onToggleIgnored: () -> Unit,
+    previewEnabled: Boolean = false,
+    showMask: Boolean = false,
+    previewInProgress: Boolean = false,
+    previewError: String? = null,
+    onPreviewEnabledChange: (Boolean) -> Unit = {},
+    onShowMaskChange: (Boolean) -> Unit = {},
+    onRefreshPreview: () -> Unit = {},
+    onManualFontSizeSave: (Float?) -> Unit = {},
+    onCleanMethodChange: (CleanMethod) -> Unit = {},
 ) {
     var ocrText by remember(bubble.id, bubble.ocrRawText) {
         mutableStateOf(bubble.ocrText.orEmpty())
     }
     var overrideText by remember(bubble.id) {
         mutableStateOf(bubble.translateOverride.orEmpty())
+    }
+    var manualFontText by remember(bubble.id) {
+        mutableStateOf(bubble.manualFontSizeSp?.toString().orEmpty())
     }
     Column(
         modifier = Modifier
@@ -357,6 +409,64 @@ private fun BubbleEditorPanel(
             maxLines = 3,
         )
         Button(onClick = { onSaveOverride(overrideText) }) { Text("Düzeltmeyi kaydet") }
+
+        Text(
+            text = "Temizleme / Yerleştirme önizlemesi",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = previewEnabled, onCheckedChange = onPreviewEnabledChange)
+            Text("Önizlemeyi göster", modifier = Modifier.padding(start = 8.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = showMask, onCheckedChange = onShowMaskChange)
+            Text("Maskeyi göster", modifier = Modifier.padding(start = 8.dp))
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(onClick = onRefreshPreview, enabled = !previewInProgress) {
+                Text("Önizlemeyi yenile")
+            }
+            if (previewInProgress) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            }
+        }
+        if (previewError != null) {
+            Text(
+                text = previewError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        OutlinedTextField(
+            value = manualFontText,
+            onValueChange = { manualFontText = it },
+            label = { Text("Manuel punto (sp, boş = otomatik)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        TextButton(
+            onClick = {
+                onManualFontSizeSave(manualFontText.trim().toFloatOrNull())
+            },
+        ) { Text("Puntoyu kaydet") }
+        Text(
+            text = "Temizleme yöntemi",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CleanMethod.entries.forEach { method ->
+                FilterChip(
+                    selected = (bubble.manualCleanMethod ?: CleanMethod.AUTO) == method,
+                    onClick = { onCleanMethodChange(method) },
+                    label = { Text(method.name) },
+                )
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onToggleIgnored) {
                 Text(if (bubble.isIgnored) "Yoksaymayı kaldır" else "Yoksay")

@@ -131,6 +131,10 @@ data class DetectedBubble(
     val translateOverride: String? = null,
     val translatedText: String? = null,
     val isTranslationManual: Boolean = false,
+    /** Düzenleyici manuel punto zorlaması (sp); null = otomatik. */
+    val manualFontSizeSp: Float? = null,
+    /** Düzenleyici temizleme yöntemi zorlaması (AUTO/SOLID/TELEA); null = AUTO. */
+    val manualCleanMethod: com.example.panelceviri.domain.render.CleanMethod? = null,
     val bubbleRegionPoints: List<Pair<Int, Int>>? = null,
 ) {
     val effectiveType: BubbleType get() = manualType ?: type

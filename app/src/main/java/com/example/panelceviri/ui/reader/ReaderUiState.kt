@@ -5,6 +5,7 @@ import com.example.panelceviri.domain.reader.ReaderSeriesKey
 import com.example.panelceviri.domain.reader.ReaderSettings
 import com.example.panelceviri.domain.reader.ReaderSettingsOverride
 import com.example.panelceviri.domain.reader.ReaderThemeMode
+import com.example.panelceviri.domain.render.RenderLayerMode
 import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.domain.translation.TranslationSettings
 
@@ -66,6 +67,17 @@ data class ReaderUiState(
     val analysisDurationMs: Long? = null,
     val analysisInProgress: Boolean = false,
     val analysisError: String? = null,
+    /**
+     * Render katman anahtarı (10-b). cleanRead=true iken de çalışır:
+     * yalnızca debug `BubbleOverlay` kutuları kapanır; bu katman ve basılı tutma
+     * her iki modda da etkindir.
+     */
+    val renderLayerMode: RenderLayerMode = RenderLayerMode.ORIGINAL,
+    /** Basılı tutulurken anlık orijinal gösteriliyor mu? */
+    val showOriginalWhilePressed: Boolean = false,
+    /** Aktif sayfa için üretilmiş render öğeleri. */
+    val renderItems: List<TranslationRenderItem> = emptyList(),
+    val renderItemsPagePath: String? = null,
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String

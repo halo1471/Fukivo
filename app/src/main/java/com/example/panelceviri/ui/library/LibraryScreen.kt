@@ -100,6 +100,8 @@ fun DownloadsLibraryScreen(
     var chapterMoveTargets by remember { mutableStateOf<Set<Long>?>(null) }
     var chapterDeleteTarget by remember { mutableStateOf<Chapter?>(null) }
     var chapterBulkDeleteOpen by remember { mutableStateOf(false) }
+    var chapterBulkClearTranslationsOpen by remember { mutableStateOf(false) }
+    var chapterBulkClearDetectionOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
@@ -267,6 +269,8 @@ fun DownloadsLibraryScreen(
                             onTranslate = viewModel::bulkTranslateChapters,
                             onMove = { chapterMoveTargets = state.selectedChapterIds.toSet() },
                             onDelete = { chapterBulkDeleteOpen = true },
+                            onClearTranslations = { chapterBulkClearTranslationsOpen = true },
+                            onClearDetection = { chapterBulkClearDetectionOpen = true },
                         )
                     }
                     LazyColumn(
@@ -435,6 +439,32 @@ fun DownloadsLibraryScreen(
             onConfirm = {
                 chapterBulkDeleteOpen = false
                 viewModel.bulkDeleteChapters()
+            },
+        )
+    }
+
+    if (chapterBulkClearTranslationsOpen) {
+        ChapterBulkClearDialog(
+            title = "Toplu çeviri temizlensin mi?",
+            message = "${state.selectedChapterIds.size} bölümün çevirisi ve render yamaları " +
+                "temizlenecek. OCR ve kutular korunur; bölümler ANALYZED olur.",
+            onDismiss = { chapterBulkClearTranslationsOpen = false },
+            onConfirm = {
+                chapterBulkClearTranslationsOpen = false
+                viewModel.bulkClearTranslations()
+            },
+        )
+    }
+
+    if (chapterBulkClearDetectionOpen) {
+        ChapterBulkClearDialog(
+            title = "Toplu algılama (OCR) temizlensin mi?",
+            message = "${state.selectedChapterIds.size} bölümün baloncuk, sınır ve yama verileri " +
+                "sıfırlanacak. Orijinal sayfa görselleri değişmez; bölümler RAW olur.",
+            onDismiss = { chapterBulkClearDetectionOpen = false },
+            onConfirm = {
+                chapterBulkClearDetectionOpen = false
+                viewModel.bulkClearDetection()
             },
         )
     }
@@ -914,7 +944,10 @@ private fun ChapterBulkActionBar(
     onTranslate: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onClearTranslations: () -> Unit = {},
+    onClearDetection: () -> Unit = {},
 ) {
+    var extraMenuOpen by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)) {
         Row(
             modifier = Modifier
@@ -941,8 +974,57 @@ private fun ChapterBulkActionBar(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            Box {
+                IconButton(onClick = { extraMenuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Ekstra işlemler",
+                    )
+                }
+                DropdownMenu(
+                    expanded = extraMenuOpen,
+                    onDismissRequest = { extraMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Toplu çeviriyi temizle") },
+                        onClick = {
+                            extraMenuOpen = false
+                            onClearTranslations()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Toplu algılamayı (OCR) temizle") },
+                        onClick = {
+                            extraMenuOpen = false
+                            onClearDetection()
+                        },
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun ChapterBulkClearDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Temizle") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
 }
 
 @Composable
