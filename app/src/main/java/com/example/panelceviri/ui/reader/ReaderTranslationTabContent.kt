@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.CircularProgressIndicator
 import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.ui.translation.SectionTitle
@@ -38,8 +40,54 @@ fun ReaderTranslationTabContent(
     onActivateProfile: (String) -> Unit,
     onAddGlossary: (String, String) -> Unit,
     onRemoveGlossary: (String) -> Unit,
+    onAnalyzeCurrentPage: (() -> Unit)? = null,
+    onOpenBubbleEditor: (() -> Unit)? = null,
+    analysisInProgress: Boolean = false,
+    analysisDetectorName: String? = null,
+    analysisDurationMs: Long? = null,
+    analysisBubbleCount: Int = 0,
+    analysisError: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onAnalyzeCurrentPage != null) {
+            SectionTitle("Baloncuk analizi (debug)")
+            BubbleLegend()
+            Button(
+                onClick = onAnalyzeCurrentPage,
+                enabled = !analysisInProgress,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (analysisInProgress) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(end = 8.dp).size(16.dp),
+                    )
+                    Text("Analiz ediliyor...")
+                } else {
+                    Text("Bu sayfayı analiz et (debug)")
+                }
+            }
+            if (analysisDetectorName != null || analysisDurationMs != null) {
+                Text(
+                    text = "Dedektör: ${analysisDetectorName ?: "—"} · " +
+                        "Süre: ${analysisDurationMs ?: 0} ms · $analysisBubbleCount baloncuk",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (analysisError != null) {
+                Text(
+                    text = analysisError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (onOpenBubbleEditor != null) {
+                TextButton(onClick = onOpenBubbleEditor) {
+                    Text("Baloncukları düzenle")
+                }
+            }
+        }
+
         SectionTitle("Aktif çeviri motoru")
         if (profiles.isEmpty()) {
             Text(

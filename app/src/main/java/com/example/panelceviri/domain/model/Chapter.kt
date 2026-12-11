@@ -21,7 +21,10 @@ object ChapterStatus {
     /** Ham sayfalar indirildi, henüz OCR/çeviri yapılmadı. */
     const val RAW = "RAW"
     const val CAPTURED = "captured"
-    const val TRANSLATING = "translating"
-    const val TRANSLATED = "translated"
+    const val ANALYZING = "ANALYZING"
+    const val ANALYZED = "ANALYZED"
+    const val TRANSLATING = "TRANSLATING"
+    const val TRANSLATED = "TRANSLATED"
+    const val ERROR = "ERROR"
     const val FAILED = "failed"
 }

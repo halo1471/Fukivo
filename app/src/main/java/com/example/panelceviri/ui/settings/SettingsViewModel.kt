@@ -33,7 +33,27 @@ class SettingsViewModel @Inject constructor(
     private val libraryUpdateScheduler: LibraryUpdateScheduler,
     private val readerSettingsStore: ReaderSettingsStore,
     private val downloadSettingsStore: DownloadSettingsStore,
+    private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
+    private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
 ) : ViewModel() {
+
+    /** "Yedek dedektörü kullan" zorlama anahtarı; varsayılan false. */
+    val useFallbackDetector: StateFlow<Boolean> = detectionSettingsStore.useFallbackDetector
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setUseFallbackDetector(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setUseFallbackDetector(enabled) } }
+    }
+
+    private val _detectorInfo = MutableStateFlow<com.example.panelceviri.ml.detection.DetectorInfo?>(null)
+    val detectorInfo: StateFlow<com.example.panelceviri.ml.detection.DetectorInfo?> =
+        _detectorInfo.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            _detectorInfo.value = runCatching { onnxBubbleDetector.info() }.getOrNull()
+        }
+    }
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(
         scope = viewModelScope,

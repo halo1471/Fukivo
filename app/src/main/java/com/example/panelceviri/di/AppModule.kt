@@ -17,16 +17,19 @@ import com.example.panelceviri.data.files.ChapterStaging
 import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.local.ChapterDao
+import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.DownloadQueueDao
 import com.example.panelceviri.data.local.FolderDao
 import com.example.panelceviri.data.local.LibraryCategoryDao
 import com.example.panelceviri.data.local.LibraryMangaDao
 import com.example.panelceviri.data.local.PageDao
+import com.example.panelceviri.data.local.PageReviewDao
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.ReadingHistoryDao
 import com.example.panelceviri.data.local.ReadingProgressDao
 import com.example.panelceviri.data.local.SourceChapterDao
 import com.example.panelceviri.data.local.StreamProgressDao
+import com.example.panelceviri.data.local.StitchedBubbleDao
 import com.example.panelceviri.data.reader.RoomReadingProgressStore
 import com.example.panelceviri.data.reader.RoomStreamProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
@@ -84,6 +87,7 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_4_5,
             PanelCeviriDatabase.MIGRATION_5_6,
             PanelCeviriDatabase.MIGRATION_6_7,
+            PanelCeviriDatabase.MIGRATION_7_8,
         ).addCallback(defaultCategoryCallback).build()
 
     /**
@@ -146,6 +150,23 @@ object AppModule {
     @Provides
     fun provideDownloadQueueDao(database: PanelCeviriDatabase): DownloadQueueDao =
         database.downloadQueueDao()
+
+    @Provides
+    fun provideChapterAnalysisEngine(
+        repository: com.example.panelceviri.data.analysis.ChapterAnalysisRepository,
+    ): com.example.panelceviri.data.analysis.ChapterAnalysisEngine = repository
+
+    @Provides
+    fun provideDetectedBubbleDao(database: PanelCeviriDatabase): DetectedBubbleDao =
+        database.detectedBubbleDao()
+
+    @Provides
+    fun provideStitchedBubbleDao(database: PanelCeviriDatabase): StitchedBubbleDao =
+        database.stitchedBubbleDao()
+
+    @Provides
+    fun providePageReviewDao(database: PanelCeviriDatabase): PageReviewDao =
+        database.pageReviewDao()
 
     @Provides
     @Singleton

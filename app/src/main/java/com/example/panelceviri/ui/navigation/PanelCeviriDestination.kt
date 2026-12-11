@@ -55,7 +55,13 @@ enum class PanelCeviriDestination(
         mainTab = MainTab.SETTINGS,
     ),
     READER(
-        route = "reader/{chapterId}",
+        route = "reader/{chapterId}?cleanRead={cleanRead}",
+        labelRes = R.string.nav_reader,
+        icon = Icons.AutoMirrored.Filled.List,
+        showInBottomBar = false,
+    ),
+    BUBBLE_EDITOR(
+        route = "bubble_editor/{chapterId}/{pageIndex}?pagePath={pagePath}",
         labelRes = R.string.nav_reader,
         icon = Icons.AutoMirrored.Filled.List,
         showInBottomBar = false,

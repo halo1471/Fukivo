@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.reader
 
+import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.reader.ReaderSeriesKey
 import com.example.panelceviri.domain.reader.ReaderSettings
 import com.example.panelceviri.domain.reader.ReaderSettingsOverride
@@ -52,6 +53,19 @@ data class ReaderUiState(
     val translationSettings: TranslationSettings = TranslationSettings.DEFAULTS,
     val translationProfiles: List<EngineProfileSummary> = emptyList(),
     val translationGlossary: Map<String, String> = emptyMap(),
+    /**
+     * true: temiz okuma (baloncuk katmanı kapalı, Kitap ikonu).
+     * false: OCR/baloncuk katmanı açık (satır ortası tıklaması / analiz sonrası).
+     */
+    val cleanRead: Boolean = true,
+    /** Debug analizi yapılan sayfanın baloncukları (sayfa başına). */
+    val analysisBubbles: List<DetectedBubble> = emptyList(),
+    val analysisPagePath: String? = null,
+    val analysisPageIndex: Int? = null,
+    val analysisDetectorName: String? = null,
+    val analysisDurationMs: Long? = null,
+    val analysisInProgress: Boolean = false,
+    val analysisError: String? = null,
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String

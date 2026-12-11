@@ -1,0 +1,113 @@
+package com.example.panelceviri.domain.analysis
+
+import java.util.Locale
+
+/** Çift eşik ve MLKIT_RESCUE kapıları. */
+object DetectionPolicy {
+    const val PRIMARY_CONFIDENCE = 0.40f
+    const val RESCUE_CONFIDENCE = 0.20f
+
+    const val RESCUE_REDUNDANT_COVERAGE = 0.55f
+    const val RESCUE_REDUNDANT_IOA = 0.40f
+
+    /** Latin harf oranı eşiği (harf+rakam karakterleri içinden). */
+    const val LATIN_LETTER_RATIO_THRESHOLD = 0.50f
+
+    /** Genel harf oranı eşiği (CJK dahil tüm harfler). */
+    const val LETTER_RATIO_THRESHOLD = 0.50f
+
+    enum class Acceptance { PRIMARY, RESCUE, REJECT }
+
+    fun acceptanceForScore(score: Float): Acceptance = when {
+        score >= PRIMARY_CONFIDENCE -> Acceptance.PRIMARY
+        score >= RESCUE_CONFIDENCE -> Acceptance.RESCUE
+        else -> Acceptance.REJECT
+    }
+
+    /** Yedek dedektör aktifse kurtarma çalışmaz. */
+    fun shouldRunMlKitRescue(fallbackActive: Boolean): Boolean = !fallbackActive
+
+    /**
+     * Kurtarma kutusu mevcut kutularla zaten kapsanıyorsa gereksizdir:
+     * kapsama ≥ %55 veya IoA ≥ 0.40 ise kurtarma yok.
+     */
+    fun isRescueRedundantWithExisting(candidate: BubbleBox, existing: List<BubbleBox>): Boolean =
+        existing.any { other ->
+            candidate.coverageBy(other) >= RESCUE_REDUNDANT_COVERAGE ||
+                candidate.intersectionOverSmallerArea(other) >= RESCUE_REDUNDANT_IOA
+        }
+
+    fun latinLetterRatio(text: String): Float {
+        var latin = 0
+        var total = 0
+        for (ch in text) {
+            if (ch.isLetterOrDigit()) {
+                total++
+                if (ch in 'A'..'Z' || ch in 'a'..'z' ||
+                    (ch.code in 0x00C0..0x024F)
+                ) {
+                    latin++
+                }
+            }
+        }
+        return if (total == 0) 0f else latin.toFloat() / total.toFloat()
+    }
+
+    fun letterRatio(text: String): Float {
+        var letters = 0
+        var total = 0
+        for (ch in text) {
+            if (ch.isLetterOrDigit()) {
+                total++
+                if (ch.isLetter()) letters++
+            }
+        }
+        return if (total == 0) 0f else letters.toFloat() / total.toFloat()
+    }
+
+    /** Kurtarma metni yeterince harf içeriyor mu? Latin modunda Latin oranı zorunlu. */
+    fun isRescueTextPlausible(text: String?, sourceLang: SourceLang): Boolean {
+        if (text.isNullOrBlank()) return false
+        return if (sourceLang == SourceLang.LATIN) {
+            latinLetterRatio(text) >= LATIN_LETTER_RATIO_THRESHOLD
+        } else {
+            letterRatio(text) >= LETTER_RATIO_THRESHOLD
+        }
+    }
+
+    /** Öncelik sırası: MANUAL > ONNX BUBBLE > FREE_TEXT > MLKIT_RESCUE. */
+    fun priorityRank(source: DetectionSource, type: BubbleType, isManual: Boolean, manualType: BubbleType?): Int =
+        when {
+            isManual || source == DetectionSource.MANUAL || manualType != null -> 5
+            source == DetectionSource.ONNX && type == BubbleType.BUBBLE -> 4
+            source == DetectionSource.ONNX && type == BubbleType.FREE_TEXT -> 3
+            type == BubbleType.FREE_TEXT && source != DetectionSource.MLKIT_RESCUE -> 3
+            source == DetectionSource.MLKIT_RESCUE -> 1
+            else -> 2
+        }
+
+    fun priorityRank(bubble: DetectedBubble): Int =
+        priorityRank(bubble.detectionSource, bubble.effectiveType, bubble.isManual, bubble.manualType)
+}
+
+/**
+ * Tire birleştirmeli kompakt alfanümerik normalizasyon:
+ * küçük harf, tire ve diğer işaretler kaldırılır ("hello-world" ≈ "helloworld").
+ */
+object BubbleNormalizer {
+    fun compact(text: String?): String {
+        if (text.isNullOrBlank()) return ""
+        return text.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+    }
+
+    /** İki metin iç içe eleme için aynı sayılır mı? */
+    fun isNestedTextMatch(a: String?, b: String?): Boolean {
+        val ca = compact(a)
+        val cb = compact(b)
+        if (ca.isEmpty() || cb.isEmpty()) return false
+        if (ca == cb) return true
+        val shorter = minOf(ca.length, cb.length)
+        if (shorter < 3) return false
+        return ca.contains(cb) || cb.contains(ca)
+    }
+}

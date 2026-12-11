@@ -46,7 +46,7 @@ internal fun DownloadsBadgeIcon(count: Int, onClick: () -> Unit) {
  */
 @Composable
 fun LibraryScreen(
-    onOpenChapter: (Long) -> Unit = {},
+    onOpenChapter: (Long, Boolean) -> Unit = { _, _ -> },
     onOpenTrackedManga: (LibraryMangaCard) -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,

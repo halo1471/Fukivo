@@ -1,0 +1,90 @@
+package com.example.panelceviri.ml.detection
+
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DetectionPostProcessorTest {
+
+    private fun bubble(
+        id: String,
+        box: BubbleBox,
+        type: BubbleType = BubbleType.BUBBLE,
+        source: DetectionSource = DetectionSource.ONNX,
+        score: Float = 0.9f,
+        text: String? = null,
+        manual: Boolean = false,
+    ) = DetectedBubble(
+        id = id,
+        chapterId = 1L,
+        pagePath = "/tmp/page.jpg",
+        pageIndex = 1,
+        box = box,
+        type = type,
+        detectionSource = source,
+        score = score,
+        ocrText = text,
+        isManual = manual,
+    )
+
+    @Test
+    fun `NMS yuksek oncelikli ve skorlu kutuyu korur`() {
+        val kept = bubble("kept", BubbleBox(0, 0, 100, 100), score = 0.95f)
+        val suppressed = bubble("gone", BubbleBox(5, 5, 105, 105), score = 0.80f)
+        val result = DetectionPostProcessor.applyNms(listOf(suppressed, kept))
+        assertEquals(listOf("kept"), result.map { it.id })
+    }
+
+    @Test
+    fun `ic ice eleme IoA 0_70 ve tire normalizasyonu ile calisir`() {
+        // Küçük kutu büyük kutunun %80'inden fazlasını kapsar (IoA 0.80).
+        val large = bubble(
+            id = "large",
+            box = BubbleBox(0, 0, 200, 200),
+            manual = true,
+            source = DetectionSource.MANUAL,
+            text = "hello-world",
+        )
+        val nested = bubble(
+            id = "nested",
+            box = BubbleBox(50, 50, 150, 130),
+            text = "helloworld",
+        )
+        assertTrue(nested.box.intersectionOverSmallerArea(large.box) >= 0.70f)
+        val result = DetectionPostProcessor.eliminateNested(listOf(nested, large))
+        assertEquals(listOf("large"), result.map { it.id })
+    }
+
+    @Test
+    fun `oncelik MANUAL sonra ONNX BUBBLE sonra FREE_TEXT sonra MLKIT_RESCUE`() {
+        val manual = bubble("m", BubbleBox(0, 0, 100, 100), source = DetectionSource.MANUAL, manual = true, text = "same")
+        val onnxBubble = bubble("b", BubbleBox(10, 10, 90, 90), text = "same")
+        val free = bubble(
+            "f", BubbleBox(20, 20, 80, 80),
+            type = BubbleType.FREE_TEXT, text = "same",
+        )
+        val rescue = bubble(
+            "r", BubbleBox(30, 30, 70, 70),
+            type = BubbleType.FREE_TEXT, source = DetectionSource.MLKIT_RESCUE, text = "same",
+        )
+        val result = DetectionPostProcessor.eliminateNested(listOf(rescue, free, onnxBubble, manual))
+        assertEquals(listOf("m"), result.map { it.id })
+
+        val withoutManual = DetectionPostProcessor.eliminateNested(listOf(rescue, free, onnxBubble))
+        assertEquals(listOf("b"), withoutManual.map { it.id })
+    }
+
+    @Test
+    fun `okuma sirasi satir toleransi icinde sol sag ve ust alt`() {
+        val lower = bubble("lower", BubbleBox(300, 400, 500, 500))
+        val right = bubble("right", BubbleBox(400, 110, 600, 210))
+        val left = bubble("left", BubbleBox(50, 100, 250, 200))
+        val result = DetectionPostProcessor.assignReadingOrder(listOf(lower, right, left))
+        assertEquals(listOf("left", "right", "lower"), result.map { it.id })
+        assertEquals(listOf(1, 2, 3), result.map { it.readingOrder })
+    }
+}

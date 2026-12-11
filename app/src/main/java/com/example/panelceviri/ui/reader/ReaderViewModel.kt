@@ -12,6 +12,7 @@ import com.example.panelceviri.data.download.syntheticCachedPageList
 import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
 import com.example.panelceviri.data.translation.TranslationGlossaryStore
 import com.example.panelceviri.data.translation.TranslationProfileStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
@@ -77,6 +78,7 @@ class ReaderViewModel @Inject constructor(
     private val translationSettingsStore: TranslationSettingsStore,
     private val translationProfileStore: TranslationProfileStore,
     private val translationGlossaryStore: TranslationGlossaryStore,
+    private val analysisRepository: ChapterAnalysisRepository? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -276,6 +278,119 @@ class ReaderViewModel @Inject constructor(
 
     fun setActiveTranslationProfile(profileId: String) {
         updateTranslationSettings { it.copy(activeProfileId = profileId) }
+    }
+
+    /** Temiz okuma ayrımı: Kitap ikonu true, satır ortası/analiz false gönderir. */
+    fun setCleanRead(clean: Boolean) {
+        _state.update { it.copy(cleanRead = clean) }
+    }
+
+    /**
+     * "Bu sayfayı analiz et (debug)": [position] ekranda en çok yer kaplayan
+     * sayfanın konumu olmalıdır (bkz. resolveMostVisiblePageIndex). Hem yerel
+     * hem stream (yerel önbellek dosya yolu) sayfalarında çalışır; chapterId
+     * stream'de null'dır.
+     */
+    fun analyzePageAt(position: Int) {
+        val current = _state.value
+        val page = current.pages.getOrNull(position)
+            ?: current.pages.getOrNull(current.currentIndex)
+            ?: return
+        if (page.path.isBlank() || page.pageState != ReaderPageState.READY) {
+            _state.update {
+                it.copy(analysisError = "Sayfa henüz hazır değil; analiz edilemez.")
+            }
+            return
+        }
+        val repository = analysisRepository
+        if (repository == null) {
+            _state.update { it.copy(analysisError = "Sayfa analiz edilemedi (analiz hazır değil).") }
+            return
+        }
+        val chapterId = current.chapterId.takeIf { it > 0 }
+        _state.update {
+            it.copy(
+                cleanRead = false,
+                analysisInProgress = true,
+                analysisError = null,
+                analysisPagePath = page.path,
+                analysisPageIndex = page.index,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val result = repository.analyzePage(
+                    chapterId = chapterId,
+                    pagePath = page.path,
+                    pageIndex = page.index,
+                    pageWidth = page.width,
+                    pageHeight = page.height,
+                )
+                _state.update {
+                    it.copy(
+                        analysisInProgress = false,
+                        analysisBubbles = result.bubbles.filter { bubble -> !bubble.isIgnored },
+                        analysisDetectorName = result.detectorName,
+                        analysisDurationMs = result.durationMs,
+                        analysisPagePath = result.pagePath,
+                        analysisPageIndex = result.pageIndex,
+                    )
+                }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _state.update {
+                    it.copy(
+                        analysisInProgress = false,
+                        analysisError = throwable.message ?: "Sayfa analiz edilemedi.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Katman açıkken daha önce analiz edilmiş sayfanın kutularını yükler. */
+    fun loadAnalysisBubblesForPage(position: Int) {
+        val repository = analysisRepository ?: return
+        val current = _state.value
+        val page = current.pages.getOrNull(position) ?: return
+        if (page.path.isBlank() || current.analysisPagePath == page.path) return
+        viewModelScope.launch {
+            val bubbles = runCatching { repository.getBubblesByPage(page.path) }
+                .getOrDefault(emptyList())
+            _state.update { state ->
+                if (state.analysisPagePath == page.path && !state.cleanRead) {
+                    state
+                } else if (bubbles.isEmpty()) {
+                    state.copy(analysisBubbles = emptyList(), analysisPagePath = page.path)
+                } else {
+                    state.copy(
+                        analysisBubbles = bubbles.filter { it -> !it.isIgnored },
+                        analysisPagePath = page.path,
+                        analysisPageIndex = page.index,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Tek diyalogdan yapılan baloncuk düzenlemesini kaydeder. */
+    fun saveBubbleEdit(bubble: com.example.panelceviri.domain.analysis.DetectedBubble) {
+        val repository = analysisRepository ?: return
+        viewModelScope.launch {
+            runCatching { repository.saveBubble(bubble) }
+            _state.update { state ->
+                state.copy(
+                    analysisBubbles = state.analysisBubbles.map { existing ->
+                        if (existing.id == bubble.id) bubble else existing
+                    },
+                )
+            }
+        }
+    }
+
+    fun clearAnalysisError() {
+        _state.update { it.copy(analysisError = null) }
     }
 
     /** Seri sozlugune yeni terim ekler. */

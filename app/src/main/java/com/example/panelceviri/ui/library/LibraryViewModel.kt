@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
     private val extensionManager: ExtensionManager,
+    private val translationQueue: com.example.panelceviri.data.analysis.ChapterTranslationQueue,
 ) : ViewModel() {
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
@@ -113,6 +114,26 @@ class LibraryViewModel @Inject constructor(
         perform {
             repository.deleteFolders(folderIds)
             selectedFolderIds.value = selectedFolderIds.value - folderIds
+        }
+    }
+
+    /** Bölüm aksiyonları: analiz/çeviri kuyruğuna gönderir (10-a: çeviri yalnızca analiz). */
+    fun scanChapter(chapterId: Long) = enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN)
+
+    fun translateChapter(chapterId: Long) = enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
+
+    fun clearChapterTranslation(chapterId: Long) =
+        enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_TRANSLATION)
+
+    fun clearChapterDetection(chapterId: Long) =
+        enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
+
+    private fun enqueueTranslation(
+        chapterId: Long,
+        mode: com.example.panelceviri.data.analysis.TranslationQueueMode,
+    ) {
+        viewModelScope.launch {
+            runCatching { translationQueue.enqueue(chapterId, mode) }
         }
     }
 

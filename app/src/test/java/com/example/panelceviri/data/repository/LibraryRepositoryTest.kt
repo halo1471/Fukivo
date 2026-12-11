@@ -283,5 +283,13 @@ class LibraryRepositoryTest {
             chapters.values.removeAll { it.folderId == folderId }
             revision.value++
         }
+
+        override fun observeById(id: Long): Flow<ChapterEntity?> =
+            revision.map { chapters[id] }
+
+        override suspend fun updateStatus(id: Long, status: String) {
+            chapters[id]?.let { chapters[id] = it.copy(status = status) }
+            revision.value++
+        }
     }
 }

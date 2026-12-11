@@ -5,16 +5,19 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.DownloadQueueEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.LibraryCategoryEntity
 import com.example.panelceviri.data.local.entity.LibraryMangaCategoryEntity
 import com.example.panelceviri.data.local.entity.LibraryMangaEntity
 import com.example.panelceviri.data.local.entity.PageEntity
+import com.example.panelceviri.data.local.entity.PageReviewEntity
 import com.example.panelceviri.data.local.entity.ReadingHistoryEntity
 import com.example.panelceviri.data.local.entity.ReadingProgressEntity
 import com.example.panelceviri.data.local.entity.SourceChapterEntity
 import com.example.panelceviri.data.local.entity.StreamProgressEntity
+import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
 
 @Database(
     entities = [
@@ -29,8 +32,11 @@ import com.example.panelceviri.data.local.entity.StreamProgressEntity
         SourceChapterEntity::class,
         ReadingHistoryEntity::class,
         DownloadQueueEntity::class,
+        DetectedBubbleEntity::class,
+        StitchedBubbleEntity::class,
+        PageReviewEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -54,6 +60,12 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun readingHistoryDao(): ReadingHistoryDao
 
     abstract fun downloadQueueDao(): DownloadQueueDao
+
+    abstract fun detectedBubbleDao(): DetectedBubbleDao
+
+    abstract fun stitchedBubbleDao(): StitchedBubbleDao
+
+    abstract fun pageReviewDao(): PageReviewDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -340,6 +352,116 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_download_queue_items_folderId` " +
                         "ON `download_queue_items` (`folderId`)",
+                )
+            }
+        }
+
+        /**
+         * Aşama 10-a: baloncuk algılama/OCR katmanı.
+         *
+         * `detected_bubbles`, `stitched_bubbles` ve `page_review_status` tabloları
+         * boş olarak açılır; mevcut v7 tablolarına dokunulmaz. Bölüm durumları yeni
+         * sözlüğe güvenle eşlenir: pending/captured/translating -> RAW,
+         * translated -> TRANSLATED, failed -> ERROR; bilinmeyen her değer RAW.
+         * Yıkıcı göç kullanılmaz.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `detected_bubbles` (
+                        `id` TEXT NOT NULL,
+                        `chapterId` INTEGER,
+                        `pagePath` TEXT NOT NULL,
+                        `pageIndex` INTEGER NOT NULL,
+                        `left` INTEGER NOT NULL,
+                        `top` INTEGER NOT NULL,
+                        `right` INTEGER NOT NULL,
+                        `bottom` INTEGER NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `manualType` TEXT,
+                        `detectionSource` TEXT NOT NULL,
+                        `score` REAL NOT NULL,
+                        `ocrText` TEXT,
+                        `ocrRawText` TEXT,
+                        `ocrConfidence` REAL,
+                        `lowConfidence` INTEGER NOT NULL,
+                        `readingOrder` INTEGER NOT NULL,
+                        `touchesTop` INTEGER NOT NULL,
+                        `touchesBottom` INTEGER NOT NULL,
+                        `touchesInternalEdge` INTEGER NOT NULL,
+                        `hasBubbleRegion` INTEGER NOT NULL,
+                        `isIgnored` INTEGER NOT NULL,
+                        `isManual` INTEGER NOT NULL,
+                        `translateOverride` TEXT,
+                        `translatedText` TEXT,
+                        `isTranslationManual` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_detected_bubbles_chapterId` " +
+                        "ON `detected_bubbles` (`chapterId`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_detected_bubbles_pagePath_readingOrder` " +
+                        "ON `detected_bubbles` (`pagePath`, `readingOrder`)",
+                )
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stitched_bubbles` (
+                        `groupId` TEXT NOT NULL,
+                        `chapterId` INTEGER,
+                        `partsJson` TEXT NOT NULL,
+                        `combinedOcrText` TEXT,
+                        `ocrRawText` TEXT,
+                        `isApproved` INTEGER NOT NULL,
+                        `isManual` INTEGER NOT NULL,
+                        PRIMARY KEY(`groupId`),
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_stitched_bubbles_chapterId` " +
+                        "ON `stitched_bubbles` (`chapterId`)",
+                )
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `page_review_status` (
+                        `pagePath` TEXT NOT NULL,
+                        `chapterId` INTEGER,
+                        `isApproved` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`pagePath`),
+                        FOREIGN KEY(`chapterId`) REFERENCES `chapters`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_page_review_status_chapterId` " +
+                        "ON `page_review_status` (`chapterId`)",
+                )
+
+                // Bölüm durumu eşlemesi: bilinen eski değerler korunur, bilinmeyen RAW.
+                database.execSQL(
+                    "UPDATE `chapters` SET `status` = 'RAW' WHERE `status` IN " +
+                        "('pending', 'captured', 'translating')",
+                )
+                database.execSQL(
+                    "UPDATE `chapters` SET `status` = 'TRANSLATED' WHERE `status` = 'translated'",
+                )
+                database.execSQL(
+                    "UPDATE `chapters` SET `status` = 'ERROR' WHERE `status` = 'failed'",
+                )
+                database.execSQL(
+                    "UPDATE `chapters` SET `status` = 'RAW' WHERE `status` NOT IN " +
+                        "('RAW', 'ANALYZING', 'ANALYZED', 'TRANSLATING', 'TRANSLATED', 'ERROR')",
                 )
             }
         }

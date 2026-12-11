@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 
 data class DownloadsUiState(
     val items: List<DownloadQueueItem> = emptyList(),
+    val translations: List<com.example.panelceviri.data.analysis.TranslationQueueEntry> = emptyList(),
     val wifiOnly: Boolean = false,
     val maxConcurrentChapters: Int = DownloadSettingsStore.DEFAULT_MAX_CONCURRENT_CHAPTERS,
 ) {
@@ -37,19 +38,33 @@ data class DownloadsUiState(
 class DownloadsViewModel @Inject constructor(
     private val coordinator: DownloadCoordinator,
     private val downloadSettingsStore: DownloadSettingsStore,
+    private val translationQueue: com.example.panelceviri.data.analysis.ChapterTranslationQueue,
 ) : ViewModel() {
 
     val uiState: StateFlow<DownloadsUiState> = combine(
         coordinator.items,
-        downloadSettingsStore.wifiOnly,
-        downloadSettingsStore.maxConcurrentChapters,
-    ) { items, wifiOnly, maxConcurrent ->
+        combine(
+            downloadSettingsStore.wifiOnly,
+            downloadSettingsStore.maxConcurrentChapters,
+            translationQueue.entries,
+        ) { wifiOnly, maxConcurrent, translations ->
+            Triple(wifiOnly, maxConcurrent, translations)
+        },
+    ) { items, settingsAndTranslations ->
+        val (wifiOnly, maxConcurrent, translations) = settingsAndTranslations
         DownloadsUiState(
             items = items,
+            translations = translations.values.sortedBy { it.chapterId },
             wifiOnly = wifiOnly,
             maxConcurrentChapters = maxConcurrent,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
+
+    fun cancelTranslation(chapterId: Long) =
+        viewModelScope.launch { runCatching { translationQueue.cancel(chapterId) } }
+
+    fun retryTranslation(chapterId: Long) =
+        viewModelScope.launch { runCatching { translationQueue.retry(chapterId) } }
 
     fun pauseAll() = viewModelScope.launch { runCatching { coordinator.pauseAll() } }
 

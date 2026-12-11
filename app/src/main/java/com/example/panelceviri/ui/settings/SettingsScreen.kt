@@ -63,6 +63,8 @@ fun SettingsScreen(
     val readerSettings by viewModel.readerSettings.collectAsStateWithLifecycle()
     val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsStateWithLifecycle()
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
+    val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
+    val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -101,6 +103,72 @@ fun SettingsScreen(
             subtitle = "Çeviri motorlarını ekleyin, düzenleyin ve gizlilik tercihlerini yönetin.",
             onClick = onOpenTranslationEngines,
         )
+        HorizontalDivider()
+
+        // Ayarlar > Çeviri > Algılama
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Çeviri > Algılama",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            val info = detectorInfo
+            if (info == null) {
+                Text(
+                    text = "ONNX bilgisi yükleniyor...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = "ONNX modeli: " +
+                        if (info.modelAvailable) {
+                            "bulundu (assets/bubble_detector.onnx)"
+                        } else {
+                            "bulunamadı (assets/bubble_detector.onnx)"
+                        },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Sınıflar: ${info.classLabels.joinToString(", ").ifBlank { "—" }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Girdi boyutu: " +
+                        if (info.modelAvailable) {
+                            "${info.inputWidth}×${info.inputHeight}"
+                        } else {
+                            "—"
+                        },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (!info.modelAvailable && !useFallbackDetector) {
+                    Text(
+                        text = "Model yokken ML Kit yedeği otomatik çalışır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Yedek dedektörü kullan", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = useFallbackDetector,
+                    onCheckedChange = viewModel::setUseFallbackDetector,
+                )
+            }
+            Text(
+                text = "Kapalıyken ONNX modeli varsa ONNX çalışır, yoksa ML Kit yedeği " +
+                    "otomatik kullanılır. Açıkken ONNX varken de yedek dedektör zorlanır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         HorizontalDivider()
 
         Column(

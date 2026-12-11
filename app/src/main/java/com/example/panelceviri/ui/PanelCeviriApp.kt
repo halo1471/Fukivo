@@ -59,6 +59,7 @@ import com.example.panelceviri.ui.mangadetail.MangaDetailScreen
 import com.example.panelceviri.ui.navigation.MainTabIcon
 import com.example.panelceviri.ui.navigation.NavigationSettingsViewModel
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
+import com.example.panelceviri.ui.reader.PageBubbleEditorScreen
 import com.example.panelceviri.ui.reader.ReaderScreen
 import com.example.panelceviri.ui.reader.ReaderTarget
 import com.example.panelceviri.ui.reader.StreamChapterHandoff
@@ -96,6 +97,7 @@ fun PanelCeviriApp(
     val currentMainTab = PanelCeviriDestination.entries
         .firstOrNull { it.route == currentRoute }?.mainTab
     val isReader = currentRoute == PanelCeviriDestination.READER.route
+    val isBubbleEditor = currentRoute == PanelCeviriDestination.BUBBLE_EDITOR.route
     val isSourceBrowse = currentRoute == PanelCeviriDestination.SOURCE_BROWSE.route
     val isMangaDetail = currentRoute == PanelCeviriDestination.MANGA_DETAIL.route
 
@@ -134,7 +136,7 @@ fun PanelCeviriApp(
 
     Scaffold(
         bottomBar = {
-            if (!isReader && !isSourceBrowse && !isMangaDetail) {
+            if (!isReader && !isBubbleEditor && !isSourceBrowse && !isMangaDetail) {
                 NavigationBar {
                     bottomBarLayout.slots.forEach { slot ->
                         when (slot) {
@@ -201,8 +203,8 @@ fun PanelCeviriApp(
                             launchSingleTop = true
                         }
                     },
-                    onOpenChapter = { chapterId ->
-                        navController.navigate("reader/$chapterId")
+                    onOpenChapter = { chapterId, cleanRead ->
+                        navController.navigate("reader/$chapterId?cleanRead=$cleanRead")
                     },
                     onOpenTrackedManga = { card ->
                         val encodedUrl = Uri.encode(card.manga.mangaUrl)
@@ -406,13 +408,25 @@ fun PanelCeviriApp(
                 route = PanelCeviriDestination.READER.route,
                 arguments = listOf(
                     navArgument("chapterId") { type = NavType.LongType },
+                    navArgument("cleanRead") {
+                        type = NavType.StringType
+                        defaultValue = "true"
+                    },
                 ),
             ) { backStackEntry ->
                 val chapterId = backStackEntry.arguments?.getLong("chapterId") ?: 0L
+                val cleanRead = backStackEntry.arguments?.getString("cleanRead") != "false"
                 ReaderScreen(
                     chapterId = chapterId,
+                    cleanRead = cleanRead,
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { id -> navController.navigate("reader/$id") },
+                    onOpenBubbleEditor = { editorChapterId, editorPageIndex, editorPagePath ->
+                        navController.navigate(
+                            "bubble_editor/$editorChapterId/$editorPageIndex" +
+                                "?pagePath=${Uri.encode(editorPagePath)}",
+                        )
+                    },
                 )
             }
             composable(
@@ -431,6 +445,27 @@ fun PanelCeviriApp(
                     },
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { id -> navController.navigate("reader/$id") },
+                    onOpenBubbleEditor = { editorChapterId, editorPageIndex, editorPagePath ->
+                        navController.navigate(
+                            "bubble_editor/$editorChapterId/$editorPageIndex" +
+                                "?pagePath=${Uri.encode(editorPagePath)}",
+                        )
+                    },
+                )
+            }
+            composable(
+                route = PanelCeviriDestination.BUBBLE_EDITOR.route,
+                arguments = listOf(
+                    navArgument("chapterId") { type = NavType.LongType },
+                    navArgument("pageIndex") { type = NavType.IntType },
+                    navArgument("pagePath") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) {
+                PageBubbleEditorScreen(
+                    onBack = { navController.popBackStack() },
                 )
             }
         }

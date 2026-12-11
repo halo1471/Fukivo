@@ -1,0 +1,62 @@
+package com.example.panelceviri.ml.ocr
+
+import android.graphics.Bitmap
+import com.example.panelceviri.domain.analysis.SourceLang
+
+/** Tek OCR sonucu. [confidence] ML Kit güven vermezse null olabilir. */
+data class OcrResult(
+    val text: String,
+    val confidence: Float?,
+    val maxLineAngleDeg: Float = 0f,
+    val maxLineHeightPx: Int = 0,
+) {
+    val isLowConfidence: Boolean get() = confidence != null && confidence < LOW_CONFIDENCE_THRESHOLD
+    val isEffectivelyEmpty: Boolean get() = text.isBlank() || (confidence != null && confidence < 0.35f)
+
+    companion object {
+        const val LOW_CONFIDENCE_THRESHOLD = 0.60f
+    }
+}
+
+interface OcrEngine {
+    suspend fun recognize(bitmap: Bitmap, sourceLang: SourceLang): OcrResult
+}
+
+/**
+ * AUTO dil seçimi saf mantığı: Latin baskınken düşük güvenli CJK kayması engellenir.
+ * Latin oranı yüksekse (≥0.35) veya metin Latin harf içerip güven düşükse Latin korunur;
+ * aksi halde CJK adayı denenebilir.
+ */
+object ScriptDetector {
+
+    const val LATIN_DOMINANT_RATIO = 0.35f
+
+    fun shouldKeepLatin(text: String, confidence: Float?): Boolean {
+        if (text.isBlank()) return false
+        val latinRatio = com.example.panelceviri.domain.analysis.DetectionPolicy.latinLetterRatio(text)
+        if (latinRatio >= LATIN_DOMINANT_RATIO) return true
+        // Düşük güvenli ama Latin içeren sonuç CJK'ya kaydırılmaz.
+        val lowConfidence = confidence == null || confidence < 0.40f
+        return lowConfidence && latinRatio > 0.15f
+    }
+
+    fun resolveAutoScript(text: String, confidence: Float?): SourceLang =
+        if (shouldKeepLatin(text, confidence)) SourceLang.LATIN else SourceLang.KOREAN
+}
+
+/** İkinci geçiş OCR aday seçimi: metin uzunluğu + harf oranı + güven. */
+object OcrSecondPassSelector {
+
+    fun score(result: OcrResult): Float {
+        val letterRatio = com.example.panelceviri.domain.analysis.DetectionPolicy.letterRatio(result.text)
+        val length = result.text.trim().length.toFloat()
+        val confidence = result.confidence ?: 0.5f
+        return length * letterRatio * (0.5f + confidence)
+    }
+
+    fun chooseBest(candidates: List<OcrResult>): OcrResult? =
+        candidates.maxByOrNull { score(it) }?.takeIf { it.text.isNotBlank() }
+
+    fun needsSecondPass(result: OcrResult): Boolean =
+        result.isEffectivelyEmpty || result.isLowConfidence
+}

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -54,6 +55,7 @@ import com.example.panelceviri.domain.download.formatDownloadSpeed
  */
 enum class DownloadsTab(val label: String) {
     DOWNLOADS("İndirmeler"),
+    TRANSLATIONS("Çeviriler"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,7 +94,7 @@ fun DownloadsScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("İndirmeler") },
+                title = { Text(selectedTab.label) },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
@@ -123,6 +125,7 @@ fun DownloadsScreen(
                 }
             }
 
+            if (selectedTab == DownloadsTab.DOWNLOADS) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -153,8 +156,15 @@ fun DownloadsScreen(
                 }
                 HorizontalDivider()
             }
+            }
 
-            if (state.items.isEmpty()) {
+            if (selectedTab == DownloadsTab.TRANSLATIONS) {
+                TranslationQueueList(
+                    entries = state.translations,
+                    onCancel = viewModel::cancelTranslation,
+                    onRetry = viewModel::retryTranslation,
+                )
+            } else if (state.items.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -197,6 +207,67 @@ fun DownloadsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TranslationQueueList(
+    entries: List<com.example.panelceviri.data.analysis.TranslationQueueEntry>,
+    onCancel: (Long) -> Unit,
+    onRetry: (Long) -> Unit,
+) {
+    if (entries.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "Çeviri/analiz kuyruğu boş",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(entries, key = { it.chapterId }) { entry ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Bölüm #${entry.chapterId}",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "${entry.stage} %${entry.percent}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { entry.percent.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (entry.error != null) {
+                    Text(
+                        text = entry.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onRetry(entry.chapterId) }) {
+                            Text("Tekrar dene")
+                        }
+                        TextButton(onClick = { onCancel(entry.chapterId) }) {
+                            Text("Kapat")
+                        }
+                    }
+                } else {
+                    TextButton(onClick = { onCancel(entry.chapterId) }) {
+                        Text("İptal")
+                    }
+                }
+            }
+            HorizontalDivider()
         }
     }
 }

@@ -91,6 +91,7 @@ import coil.request.ImageRequest
 import com.example.panelceviri.R
 import com.example.panelceviri.data.download.ChapterDownloadService
 import com.example.panelceviri.data.download.ForegroundTracker
+import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.reader.ReaderBackgroundMode
 import com.example.panelceviri.domain.reader.ReaderReadingMode
 import com.example.panelceviri.domain.reader.ReaderSettings
@@ -125,6 +126,8 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    cleanRead: Boolean = true,
+    onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     ReaderScreen(
@@ -132,6 +135,8 @@ fun ReaderScreen(
         onBack = onBack,
         onOpenChapter = onOpenChapter,
         modifier = modifier,
+        cleanRead = cleanRead,
+        onOpenBubbleEditor = onOpenBubbleEditor,
         viewModel = viewModel,
     )
 }
@@ -143,6 +148,8 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    cleanRead: Boolean = true,
+    onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     if (target == ReaderTarget.SessionExpired) {
@@ -205,6 +212,9 @@ fun ReaderScreen(
     var showSettingsSheet by remember(target) { mutableStateOf(false) }
     var settingsScope by remember(target) { mutableStateOf(ReaderSettingsScope.SERIES) }
     var pendingChapterAction by remember(target) { mutableStateOf<ReaderTapAction?>(null) }
+    var selectedBubble by remember(target) { mutableStateOf<DetectedBubble?>(null) }
+
+    LaunchedEffect(cleanRead) { viewModel.setCleanRead(cleanRead) }
 
     val cloudflareLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -257,6 +267,36 @@ fun ReaderScreen(
         currentPageCount.coerceAtLeast(1)
     }
     var activePagerScale by remember(target, effectiveMode) { mutableFloatStateOf(1f) }
+
+    /**
+     * Aktif sayfa konumu. Webtoon/şerit modunda firstVisibleItemIndex yerine
+     * ekranda en çok yer kaplayan sayfa (resolveMostVisiblePageIndex) kullanılır.
+     */
+    fun resolveActivePagePosition(): Int {
+        if (isPagedHorizontal) return horizontalPagerState.currentPage
+        if (isPagedVertical) return verticalPagerState.currentPage
+        val info = listState.layoutInfo
+        val spans = info.visibleItemsInfo
+            .filter { it.index < state.pageCount }
+            .map { VisiblePageSpan(position = it.index, offset = it.offset, size = it.size) }
+        return ReaderPageVisibility.resolveMostVisiblePageIndex(
+            spans = spans,
+            viewportHeight = info.viewportSize.height,
+            fallbackPosition = state.currentIndex,
+        )
+    }
+
+    LaunchedEffect(state.cleanRead, state.currentIndex, state.pageCount) {
+        if (!state.cleanRead && state.pageCount > 0) {
+            viewModel.loadAnalysisBubblesForPage(resolveActivePagePosition())
+        }
+    }
+    LaunchedEffect(listState, effectiveMode, state.cleanRead, state.pageCount) {
+        if (isPaged || state.cleanRead || state.pageCount == 0) return@LaunchedEffect
+        snapshotFlow { resolveActivePagePosition() }
+            .distinctUntilChanged()
+            .collect { position -> viewModel.loadAnalysisBubblesForPage(position) }
+    }
     // Kaydedilen konuma kaydırma bitmeden ilerlemeyi yazma; aksi hâlde
     // ilk karedeki 0. index kayıtlı ilerlemenin üzerine yazılabilir.
     // Mod değişiminde de aynı koruma geçerlidir; pager da restore edilir.
@@ -576,6 +616,9 @@ fun ReaderScreen(
                                             onVerify = { verifyCloudflare(readerPage.position) },
                                             modifier = Modifier.fillMaxSize(),
                                             pagerFit = true,
+                                            bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
+                                            showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
+                                            onBubbleClick = { selectedBubble = it },
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -605,6 +648,9 @@ fun ReaderScreen(
                                             onVerify = { verifyCloudflare(readerPage.position) },
                                             modifier = Modifier.fillMaxSize(),
                                             pagerFit = true,
+                                            bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
+                                            showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
+                                            onBubbleClick = { selectedBubble = it },
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -637,6 +683,9 @@ fun ReaderScreen(
                                             onVerify = { verifyCloudflare(page.position) },
                                             modifier = Modifier.fillMaxWidth(),
                                             pagerFit = false,
+                                            bubbles = state.analysisBubbles.filter { it.pagePath == page.path },
+                                            showBubbles = !state.cleanRead && state.analysisPagePath == page.path,
+                                            onBubbleClick = { selectedBubble = it },
                                         )
                                     }
 
@@ -725,6 +774,14 @@ fun ReaderScreen(
             )
         }
 
+        selectedBubble?.let { bubble ->
+            BubbleDetailDialog(
+                bubble = bubble,
+                onDismiss = { selectedBubble = null },
+                onSave = viewModel::saveBubbleEdit,
+            )
+        }
+
         pendingChapterAction?.let { action ->
             val isNext = action == ReaderTapAction.CONFIRM_NEXT_CHAPTER
             AlertDialog(
@@ -782,6 +839,25 @@ fun ReaderScreen(
                         onActivateProfile = viewModel::setActiveTranslationProfile,
                         onAddGlossary = viewModel::addGlossaryTerm,
                         onRemoveGlossary = viewModel::removeGlossaryTerm,
+                        onAnalyzeCurrentPage = {
+                            viewModel.analyzePageAt(resolveActivePagePosition())
+                        },
+                        onOpenBubbleEditor = {
+                            val position = resolveActivePagePosition()
+                            val activePage = state.pages.getOrNull(position)
+                            if (activePage != null) {
+                                onOpenBubbleEditor(
+                                    state.chapterId,
+                                    activePage.index,
+                                    activePage.path,
+                                )
+                            }
+                        },
+                        analysisInProgress = state.analysisInProgress,
+                        analysisDetectorName = state.analysisDetectorName,
+                        analysisDurationMs = state.analysisDurationMs,
+                        analysisBubbleCount = state.analysisBubbles.size,
+                        analysisError = state.analysisError,
                     )
                 },
             )
@@ -800,6 +876,9 @@ private fun ZoomablePage(
     modifier: Modifier = Modifier,
     pagerFit: Boolean = false,
     onScaleChanged: (Float) -> Unit = {},
+    bubbles: List<DetectedBubble> = emptyList(),
+    showBubbles: Boolean = false,
+    onBubbleClick: (DetectedBubble) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -952,6 +1031,16 @@ private fun ZoomablePage(
                     )
                 },
             )
+            if (showBubbles && bubbles.isNotEmpty()) {
+                BubbleOverlay(
+                    bubbles = bubbles,
+                    pageWidth = page.width,
+                    pageHeight = page.height,
+                    pagerFit = pagerFit,
+                    onBubbleClick = onBubbleClick,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

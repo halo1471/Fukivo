@@ -50,4 +50,10 @@ interface ChapterDao {
 
     @Query("DELETE FROM chapters WHERE folderId = :folderId")
     suspend fun deleteByFolder(folderId: Long)
+
+    @Query("SELECT * FROM chapters WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<ChapterEntity?>
+
+    @Query("UPDATE chapters SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
 }

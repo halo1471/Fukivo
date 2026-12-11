@@ -1,0 +1,784 @@
+package com.example.panelceviri.data.analysis
+
+import android.graphics.Bitmap
+import com.example.panelceviri.data.local.ChapterDao
+import com.example.panelceviri.data.local.DetectedBubbleDao
+import com.example.panelceviri.data.local.PageDao
+import com.example.panelceviri.data.local.PageReviewDao
+import com.example.panelceviri.data.local.StitchedBubbleDao
+import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
+import com.example.panelceviri.data.local.entity.PageReviewEntity
+import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
+import com.example.panelceviri.data.translation.TranslationSettingsStore
+import com.example.panelceviri.domain.analysis.AnalysisProgress
+import com.example.panelceviri.domain.analysis.BoundaryStitchScorer
+import com.example.panelceviri.domain.analysis.BubbleId
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionPolicy
+import com.example.panelceviri.domain.analysis.DetectionSource
+import com.example.panelceviri.domain.analysis.PageAnalysisResult
+import com.example.panelceviri.domain.analysis.SourceLang
+import com.example.panelceviri.domain.analysis.StitchPart
+import com.example.panelceviri.domain.model.ChapterStatus
+import com.example.panelceviri.ml.detection.BubbleContourMask
+import com.example.panelceviri.ml.detection.BubbleLeakGuard
+import com.example.panelceviri.ml.detection.BubbleRegionExpander
+import com.example.panelceviri.ml.detection.BubbleDetector
+import com.example.panelceviri.ml.detection.DetectionPostProcessor
+import com.example.panelceviri.ml.detection.MlKitBlockDetector
+import com.example.panelceviri.ml.detection.OnnxBubbleDetector
+import com.example.panelceviri.ml.detection.PageSlicePlanner
+import com.example.panelceviri.ml.detection.PageSliceProcessor
+import com.example.panelceviri.ml.detection.RawDetection
+import com.example.panelceviri.ml.detection.SfxClassifier
+import com.example.panelceviri.ml.detection.SfxEvidence
+import com.example.panelceviri.ml.ocr.MlKitOcrEngine
+import com.example.panelceviri.ml.ocr.OcrResult
+import com.example.panelceviri.ml.ocr.OcrSecondPassSelector
+import com.example.panelceviri.ml.ocr.OcrTextCleaner
+import com.example.panelceviri.ml.ocr.OcrVariants
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** Kuyruk tarafından kullanılan analiz motoru sözleşmesi. */
+interface ChapterAnalysisEngine {
+    suspend fun analyzeChapter(chapterId: Long, onProgress: suspend (AnalysisProgress) -> Unit)
+    suspend fun analyzePage(
+        chapterId: Long?,
+        pagePath: String,
+        pageIndex: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): PageAnalysisResult
+
+    suspend fun clearTranslations(chapterId: Long)
+    suspend fun clearDetection(chapterId: Long)
+    suspend fun onCancelled(chapterId: Long)
+}
+
+@Serializable
+private data class StitchPartDto(
+    val bubbleId: String,
+    val pageIndex: Int,
+    val pagePath: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
+/**
+ * Cihaz içi analiz deposu: sayfa dilimleme → algılama (ONNX/ML Kit yedeği) →
+ * dilim içi birleştirme → OCR (+ SFX, sızıntı korumaları, 2. geçiş) → sayfa
+ * sınırı birleştirme (stitch). Orijinal sayfa görseline asla dokunulmaz;
+ * tüm iş `Dispatchers.Default`/`IO` üzerindedir.
+ *
+ * Yedek dedektör kuralı ([DetectionSettingsStore.useFallbackDetector]):
+ * varsayılan false iken ONNX modeli varsa ONNX çalışır, yoksa otomatik
+ * MlKitBlockDetector yedeğine düşülür; anahtar true ise ONNX varken bile
+ * yedek dedektör zorlanır (ve kurtarma çalışmaz).
+ */
+@Singleton
+class ChapterAnalysisRepository @Inject constructor(
+    private val chapterDao: ChapterDao,
+    private val pageDao: PageDao,
+    private val bubbleDao: DetectedBubbleDao,
+    private val stitchDao: StitchedBubbleDao,
+    private val pageReviewDao: PageReviewDao,
+    private val onnxDetector: OnnxBubbleDetector,
+    private val ocrEngine: MlKitOcrEngine,
+    private val sliceProcessor: PageSliceProcessor,
+    private val regionExpander: BubbleRegionExpander,
+    private val detectionSettings: DetectionSettingsStore,
+    private val translationSettingsStore: TranslationSettingsStore,
+) : ChapterAnalysisEngine {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    // ------------------------------------------------------------------ gözlem
+
+    fun observeBubblesByPage(pagePath: String): Flow<List<DetectedBubble>> =
+        bubbleDao.observeByPage(pagePath).map { entities -> entities.map { it.toDomain() } }
+
+    fun observeBubblesByChapter(chapterId: Long): Flow<List<DetectedBubble>> =
+        bubbleDao.observeByChapter(chapterId).map { entities -> entities.map { it.toDomain() } }
+
+    suspend fun getBubblesByPage(pagePath: String): List<DetectedBubble> =
+        bubbleDao.getByPage(pagePath).map { it.toDomain() }
+
+    suspend fun getStitches(chapterId: Long): List<StitchedBubbleEntity> =
+        stitchDao.getByChapter(chapterId)
+
+    fun decodeStitchParts(entity: StitchedBubbleEntity): List<StitchPart> = runCatching {
+        json.decodeFromString<List<StitchPartDto>>(entity.partsJson).map { dto ->
+            StitchPart(
+                bubbleId = dto.bubbleId,
+                pageIndex = dto.pageIndex,
+                pagePath = dto.pagePath,
+                box = com.example.panelceviri.domain.analysis.BubbleBox(
+                    dto.left, dto.top, dto.right, dto.bottom,
+                ),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    suspend fun isPageApproved(pagePath: String): Boolean =
+        pageReviewDao.get(pagePath)?.isApproved == true
+
+    // ------------------------------------------------------------- düzenleyici
+
+    suspend fun saveBubble(bubble: DetectedBubble) {
+        val stored = if (bubble.id.isBlank()) {
+            bubble.copy(id = BubbleId.stableId(bubble.pagePath, bubble.box))
+        } else {
+            bubble
+        }
+        bubbleDao.upsert(DetectedBubbleEntity.fromDomain(stored))
+    }
+
+    suspend fun deleteBubble(id: String) = bubbleDao.deleteById(id)
+
+    suspend fun setBubbleManualType(id: String, type: BubbleType?) {
+        bubbleDao.updateType(id, type?.name)
+        val existing = bubbleDao.getById(id) ?: return
+        bubbleDao.update(existing.copy(isManual = type != null || existing.isManual))
+    }
+
+    suspend fun setBubbleIgnored(id: String, ignored: Boolean) = bubbleDao.setIgnored(id, ignored)
+
+    suspend fun setTranslateOverride(id: String, text: String?) =
+        bubbleDao.updateTranslationOverride(id, text?.trim()?.takeIf { it.isNotEmpty() },
+            manual = !text.isNullOrBlank())
+
+    suspend fun approveStitch(groupId: String, approved: Boolean) {
+        val existing = stitchDao.getById(groupId) ?: return
+        stitchDao.update(existing.copy(isApproved = approved))
+    }
+
+    suspend fun deleteStitch(groupId: String) = stitchDao.delete(groupId)
+
+    suspend fun setPageApproved(pagePath: String, chapterId: Long?, approved: Boolean) {
+        pageReviewDao.upsert(
+            PageReviewEntity(
+                pagePath = pagePath,
+                chapterId = chapterId,
+                isApproved = approved,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    // --------------------------------------------------------------- temizleme
+
+    /** Çeviriyi temizle: OCR/kutular korunur, bölüm ANALYZED olur. */
+    override suspend fun clearTranslations(chapterId: Long) {
+        bubbleDao.clearTranslations(chapterId)
+        chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+    }
+
+    /** Algılamayı temizle (onaylı tam sıfırlama): kutular, dikişler, onaylar gider; bölüm RAW. */
+    override suspend fun clearDetection(chapterId: Long) {
+        bubbleDao.deleteByChapter(chapterId)
+        stitchDao.deleteByChapter(chapterId)
+        pageReviewDao.deleteByChapter(chapterId)
+        chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+    }
+
+    override suspend fun onCancelled(chapterId: Long) {
+        withContext(NonCancellable) {
+            val current = chapterDao.getById(chapterId)?.status
+            if (current == ChapterStatus.ANALYZING || current == ChapterStatus.TRANSLATING) {
+                chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ analiz
+
+    override suspend fun analyzeChapter(
+        chapterId: Long,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ) {
+        val pages = pageDao.getByChapter(chapterId)
+        if (pages.isEmpty()) {
+            chapterDao.updateStatus(chapterId, ChapterStatus.ERROR)
+            onProgress(AnalysisProgress(chapterId, STAGE_ERROR, 0))
+            return
+        }
+        chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZING)
+        var completedPages = 0
+        try {
+            onProgress(AnalysisProgress(chapterId, STAGE_ANALYZING, 0, 0, pages.size))
+            for (page in pages) {
+                currentCoroutineContext().ensureActive()
+                analyzePageInternal(
+                    chapterId = chapterId,
+                    pagePath = page.originalPath,
+                    pageIndex = page.index,
+                    pageWidthInput = page.width,
+                    pageHeightInput = page.height,
+                )
+                completedPages += 1
+                val percent = (completedPages * 100 / pages.size).coerceIn(0, 100)
+                onProgress(
+                    AnalysisProgress(chapterId, STAGE_ANALYZING, percent, completedPages, pages.size),
+                )
+            }
+            stitchChapter(chapterId, pages.associate { it.index to it.height })
+            chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+            onProgress(
+                AnalysisProgress(chapterId, STAGE_DONE, 100, pages.size, pages.size),
+            )
+        } catch (cancellation: CancellationException) {
+            withContext(NonCancellable) {
+                chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+            }
+            throw cancellation
+        } catch (throwable: Throwable) {
+            withContext(NonCancellable) {
+                chapterDao.updateStatus(chapterId, ChapterStatus.ERROR)
+            }
+            onProgress(
+                AnalysisProgress(
+                    chapterId,
+                    STAGE_ERROR,
+                    (completedPages * 100 / pages.size).coerceIn(0, 100),
+                    completedPages,
+                    pages.size,
+                ),
+            )
+            throw throwable
+        }
+    }
+
+    override suspend fun analyzePage(
+        chapterId: Long?,
+        pagePath: String,
+        pageIndex: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): PageAnalysisResult = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight)
+
+    private suspend fun analyzePageInternal(
+        chapterId: Long?,
+        pagePath: String,
+        pageIndex: Int,
+        pageWidthInput: Int,
+        pageHeightInput: Int,
+    ): PageAnalysisResult = withContext(Dispatchers.Default) {
+        val startedAt = System.currentTimeMillis()
+        val (pageWidth, pageHeight) = resolveDimensions(pagePath, pageWidthInput, pageHeightInput)
+
+        val existing = bubbleDao.getByPage(pagePath).map { it.toDomain() }
+        val review = chapterId?.let { pageReviewDao.get(pagePath) }
+        if (review?.isApproved == true) {
+            return@withContext PageAnalysisResult(
+                chapterId = chapterId,
+                pagePath = pagePath,
+                pageIndex = pageIndex,
+                detectorName = "Atlandı (sayfa onaylı)",
+                durationMs = System.currentTimeMillis() - startedAt,
+                bubbles = existing.sortedBy { it.readingOrder },
+            )
+        }
+
+        val manualPreserved = existing.filter { it.isManual }
+        val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
+        val sourceLang = resolveSourceLang()
+
+        val forceFallback = detectionSettings.useFallbackDetectorNow()
+        val onnxAvailable = onnxDetector.isModelAvailable()
+        val useOnnx = !forceFallback && onnxAvailable
+        val fallbackActive = !useOnnx
+        val detectorName = if (useOnnx) OnnxBubbleDetector.DETECTOR_NAME else "ML Kit (yedek)"
+
+        val fallbackDetector = if (fallbackActive) {
+            MlKitBlockDetector(sourceLang, DetectionSource.FALLBACK)
+        } else {
+            null
+        }
+        val rescueDetector = if (DetectionPolicy.shouldRunMlKitRescue(fallbackActive)) {
+            MlKitBlockDetector(
+                sourceLang,
+                DetectionSource.MLKIT_RESCUE,
+                MlKitBlockDetector.RESCUE_SCORE,
+            )
+        } else {
+            null
+        }
+        val primaryDetector: BubbleDetector = if (useOnnx) onnxDetector else fallbackDetector!!
+
+        val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
+        try {
+            val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
+            try {
+                for (slice in slices) {
+                    currentCoroutineContext().ensureActive()
+                    val primaryRaws = primaryDetector.detect(slice.bitmap)
+                        .filter { !useOnnx || it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
+                    val slicePrimaryPageBoxes = primaryRaws.map { raw ->
+                        raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
+                    }
+                    for ((raw, pageBox) in primaryRaws.zip(slicePrimaryPageBoxes)) {
+                        val bubble = raw.toBubble(
+                            pageBox, slice, pageWidth, pageHeight, chapterId, pagePath, pageIndex,
+                        )
+                        collected += bubble to raw
+                    }
+                    // MLKIT_RESCUE: çift eşik altında kalan/metin tabanlı kurtarma.
+                    if (rescueDetector != null) {
+                        val rescueRaws = rescueDetector.detect(slice.bitmap)
+                        for (raw in rescueRaws) {
+                            val rescuePageBox = raw.toPageBox(
+                                slice.plan.originY, slice.sampleSize, pageWidth, pageHeight,
+                            )
+                            val existingBoxes = collected.map { it.first.box } + slicePrimaryPageBoxes
+                            if (DetectionPolicy.isRescueRedundantWithExisting(rescuePageBox, existingBoxes)) {
+                                continue
+                            }
+                            if (!DetectionPolicy.isRescueTextPlausible(raw.textHint, sourceLang)) {
+                                continue
+                            }
+                            val bubble = raw.toBubble(
+                                rescuePageBox, slice, pageWidth, pageHeight,
+                                chapterId, pagePath, pageIndex,
+                            )
+                            collected += bubble to raw
+                        }
+                    }
+                }
+            } finally {
+                sliceProcessor.recycleAll(slices)
+            }
+        } finally {
+            fallbackDetector?.close()
+            rescueDetector?.close()
+        }
+
+        // Aynı sayfa içi dilim dikişi: üst üste binen dilimlerdeki aynı kutu
+        // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
+        val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
+        val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
+        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks)
+
+        val withoutManualOverlaps = postProcessed.filter { candidate ->
+            manualPreserved.none { manual ->
+                manual.box.intersectionOverSmallerArea(candidate.box) >= MANUAL_OVERLAP_IOA
+            }
+        }.map { candidate ->
+            val previouslyIgnored = ignoredExisting.firstOrNull { ignored ->
+                ignored.box.intersectionOverSmallerArea(candidate.box) >= MANUAL_OVERLAP_IOA
+            }
+            if (previouslyIgnored != null && !candidate.isIgnored) {
+                candidate.copy(
+                    isIgnored = true,
+                    ocrText = previouslyIgnored.ocrText,
+                    ocrRawText = previouslyIgnored.ocrRawText,
+                    ocrConfidence = previouslyIgnored.ocrConfidence,
+                )
+            } else {
+                candidate
+            }
+        }
+
+        val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
+        val ocrResults = mutableListOf<DetectedBubble>()
+        val deadline = startedAt + PAGE_OCR_BUDGET_MS
+        for (candidate in withoutManualOverlaps) {
+            currentCoroutineContext().ensureActive()
+            val hint = hintByBox[candidate.box] ?: hintByBox.entries
+                .firstOrNull { (box, _) -> box.iouWith(candidate.box) >= 0.5f }?.value
+            val finished = recognizeCandidate(
+                candidate = candidate,
+                hint = hint,
+                pagePath = pagePath,
+                pageWidth = pageWidth,
+                pageHeight = pageHeight,
+                sourceLang = sourceLang,
+                allBoxes = withoutManualOverlaps.map { it.box },
+                withinBudget = System.currentTimeMillis() < deadline,
+            )
+            if (finished == null) continue // kurtarma metni yetersiz: kutu atılır
+            ocrResults += finished
+        }
+
+        val combined = DetectionPostProcessor.assignReadingOrder(ocrResults + manualPreserved)
+        val entities = combined.map { DetectedBubbleEntity.fromDomain(it) }
+        bubbleDao.deleteAutoByPage(pagePath)
+        if (entities.isNotEmpty()) bubbleDao.insertAll(entities)
+
+        PageAnalysisResult(
+            chapterId = chapterId,
+            pagePath = pagePath,
+            pageIndex = pageIndex,
+            detectorName = detectorName,
+            durationMs = System.currentTimeMillis() - startedAt,
+            bubbles = combined.sortedBy { it.readingOrder },
+        )
+    }
+
+    /** Tek adayın OCR'ı (gerekirse 2. geçiş) + SFX sınıflandırması. Kurtarma elenirse null. */
+    private suspend fun recognizeCandidate(
+        candidate: DetectedBubble,
+        hint: RawDetection?,
+        pagePath: String,
+        pageWidth: Int,
+        pageHeight: Int,
+        sourceLang: SourceLang,
+        allBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
+        withinBudget: Boolean,
+    ): DetectedBubble? {
+        val rawText: String
+        val confidence: Float?
+        var maxAngle = hint?.maxLineAngleDeg ?: 0f
+        var maxLineHeight = hint?.maxLineHeightPx ?: 0
+        var regionPresent = candidate.hasBubbleRegion || hint?.bubbleRegionPresent == true
+        val regionPoints: List<Pair<Int, Int>>?
+
+        if (hint?.textHint != null && candidate.detectionSource != DetectionSource.ONNX) {
+            rawText = hint.textHint
+            confidence = null
+            regionPoints = null
+        } else {
+            val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
+                candidate.box, allBoxes, pageWidth, pageHeight,
+            )
+            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            try {
+                val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
+                val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
+                val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                    ((candidate.box.left - padded.left) * scaleX).toInt(),
+                    ((candidate.box.top - padded.top) * scaleY).toInt(),
+                    ((candidate.box.right - padded.left) * scaleX).toInt(),
+                    ((candidate.box.bottom - padded.top) * scaleY).toInt(),
+                ).clampTo(crop.width, crop.height)
+
+                var regionPagePoints: List<Pair<Int, Int>>? = null
+                if (candidate.effectiveType == BubbleType.BUBBLE) {
+                    val region = regionExpander.expand(crop, localBox)
+                    if (region != null) {
+                        regionPresent = true
+                        regionPagePoints = region.points.map { (x, y) ->
+                            (padded.left + if (scaleX > 0f) x / scaleX else x.toFloat()).toInt() to
+                                (padded.top + if (scaleY > 0f) y / scaleY else y.toFloat()).toInt()
+                        }
+                    }
+                }
+                regionPoints = regionPagePoints
+
+                val ocrBitmap = if (regionPagePoints != null) {
+                    val localPoints = regionPagePoints.map { (x, y) ->
+                        ((x - padded.left) * scaleX).toInt() to ((y - padded.top) * scaleY).toInt()
+                    }
+                    BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints)
+                } else {
+                    crop
+                }
+                try {
+                    var result = ocrEngine.recognize(ocrBitmap, sourceLang)
+                    if (OcrSecondPassSelector.needsSecondPass(result) && withinBudget) {
+                        result = secondPass(ocrBitmap, sourceLang, result)
+                    }
+                    rawText = result.text
+                    confidence = result.confidence
+                    maxAngle = maxOf(maxAngle, result.maxLineAngleDeg)
+                    maxLineHeight = maxOf(maxLineHeight, result.maxLineHeightPx)
+                } finally {
+                    if (ocrBitmap !== crop) ocrBitmap.recycle()
+                }
+            } finally {
+                crop.recycle()
+            }
+        }
+
+        val cleaned = OcrTextCleaner.clean(rawText)
+        if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
+            !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
+        ) {
+            return null
+        }
+
+        val evidence = SfxEvidence(
+            text = cleaned,
+            detectionSource = candidate.detectionSource,
+            bubbleRegionPresent = regionPresent,
+            maxLineAngleDeg = maxAngle,
+            maxLineHeightPx = maxLineHeight,
+            pageWidth = pageWidth,
+        )
+        val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
+        val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
+
+        return candidate.copy(
+            id = BubbleId.stableId(pagePath, candidate.box),
+            type = if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
+            manualType = candidate.manualType,
+            ocrText = cleaned.ifBlank { null },
+            ocrRawText = rawText.ifBlank { null },
+            ocrConfidence = confidence,
+            lowConfidence = lowConfidence,
+            hasBubbleRegion = regionPresent,
+            bubbleRegionPoints = regionPoints,
+        )
+    }
+
+    /** Beyaz padding + ikili eşik + invert varyantlarıyla ikinci geçiş OCR. */
+    private suspend fun secondPass(
+        source: Bitmap,
+        sourceLang: SourceLang,
+        first: OcrResult,
+    ): OcrResult {
+        val candidates = mutableListOf(first)
+        val pad = (minOf(source.width, source.height) * 0.18f).toInt().coerceAtLeast(8)
+        val padded = OcrVariants.paddedWhite(source, pad)
+        val variants = mutableListOf<Bitmap>()
+        try {
+            variants += padded
+            variants += OcrVariants.binaryThreshold(padded)
+            variants += OcrVariants.inverted(variants[1])
+            for (variant in variants) {
+                candidates += ocrEngine.recognize(variant, sourceLang)
+            }
+        } finally {
+            variants.forEach { runCatching { it.recycle() } }
+        }
+        return OcrSecondPassSelector.chooseBest(candidates) ?: first
+    }
+
+    // ----------------------------------------------------------- dilim birleştirme
+
+    /**
+     * Aynı sayfanın 1500/500 dilimleri arasında kesilen kutular tek kutu olur:
+     * bindirme bölgesindeki yinelenen kutular IoU/IoA ile, dikiş penceresindeki
+     * (±400 px) tamamlayıcı yarımlar yatay örtüşmeyle birleştirilir.
+     */
+    private fun mergeSliceDuplicates(
+        bubbles: List<DetectedBubble>,
+        pageHeight: Int,
+    ): List<DetectedBubble> {
+        val seams = PageSlicePlanner.internalSeams(pageHeight)
+        val result = mutableListOf<DetectedBubble>()
+        val sorted = bubbles.sortedWith(
+            compareByDescending<DetectedBubble> { DetectionPolicy.priorityRank(it) }
+                .thenByDescending { it.score }
+                .thenByDescending { it.box.area },
+        )
+        for (candidate in sorted) {
+            val mergeIndex = result.indexOfFirst { existing ->
+                existing.box.iouWith(candidate.box) >= 0.5f ||
+                    existing.box.intersectionOverSmallerArea(candidate.box) >= 0.70f ||
+                    isCrossSeamPair(existing, candidate, seams)
+            }
+            if (mergeIndex < 0) {
+                result += candidate
+                continue
+            }
+            val existing = result[mergeIndex]
+            val union = existing.box.unionWith(candidate.box)
+            val winner = if (DetectionPolicy.priorityRank(candidate) > DetectionPolicy.priorityRank(existing)) {
+                candidate
+            } else {
+                existing
+            }
+            result[mergeIndex] = winner.copy(
+                box = union,
+                score = maxOf(existing.score, candidate.score),
+                ocrText = existing.ocrText ?: candidate.ocrText,
+                ocrRawText = existing.ocrRawText ?: candidate.ocrRawText,
+                touchesTop = union.top <= EDGE_TOLERANCE_PX,
+                touchesBottom = union.bottom >= pageHeight - EDGE_TOLERANCE_PX,
+                touchesInternalEdge = existing.touchesInternalEdge || candidate.touchesInternalEdge,
+                hasBubbleRegion = existing.hasBubbleRegion || candidate.hasBubbleRegion,
+            )
+        }
+        return result
+    }
+
+    private fun isCrossSeamPair(
+        a: DetectedBubble,
+        b: DetectedBubble,
+        seams: List<Int>,
+    ): Boolean {
+        if (!(a.touchesInternalEdge || b.touchesInternalEdge)) return false
+        val minWidth = minOf(a.box.width, b.box.width).coerceAtLeast(1)
+        if (a.box.horizontalOverlapWith(b.box).toFloat() / minWidth.toFloat() < 0.35f) return false
+        return seams.any { seam ->
+            PageSlicePlanner.intersectsSeamWindow(a.box.top, a.box.bottom, seam) &&
+                PageSlicePlanner.intersectsSeamWindow(b.box.top, b.box.bottom, seam)
+        }
+    }
+
+    private fun RawDetection.toPageBox(
+        sliceOriginY: Int,
+        sampleSize: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): com.example.panelceviri.domain.analysis.BubbleBox {
+        val pageBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
+            box.left * sampleSize,
+            sliceOriginY + box.top * sampleSize,
+            box.right * sampleSize,
+            sliceOriginY + box.bottom * sampleSize,
+        )
+        return pageBox.clampTo(pageWidth, pageHeight)
+    }
+
+    private fun RawDetection.toBubble(
+        pageBox: com.example.panelceviri.domain.analysis.BubbleBox,
+        slice: com.example.panelceviri.ml.detection.LoadedPageSlice,
+        pageWidth: Int,
+        pageHeight: Int,
+        chapterId: Long?,
+        pagePath: String,
+        pageIndex: Int,
+    ): DetectedBubble {
+        val raw = this
+        val touchesSliceTop = raw.box.top <= EDGE_TOLERANCE_PX
+        val touchesSliceBottom = raw.box.bottom >= slice.bitmap.height - EDGE_TOLERANCE_PX
+        return DetectedBubble(
+            id = "",
+            chapterId = chapterId,
+            pagePath = pagePath,
+            pageIndex = pageIndex,
+            box = pageBox,
+            type = raw.type,
+            detectionSource = raw.detectionSource,
+            score = raw.score,
+            ocrText = raw.textHint?.let { OcrTextCleaner.clean(it) },
+            ocrRawText = raw.textHint,
+            touchesTop = pageBox.top <= EDGE_TOLERANCE_PX,
+            touchesBottom = pageBox.bottom >= pageHeight - EDGE_TOLERANCE_PX,
+            touchesInternalEdge = (slice.plan.touchesInternalTop && touchesSliceTop) ||
+                (slice.plan.touchesInternalBottom && touchesSliceBottom),
+            hasBubbleRegion = raw.bubbleRegionPresent,
+        )
+    }
+
+    // ------------------------------------------------------------------- stitch
+
+    /**
+     * Sayfalar arası sınır birleştirme: ardışık iki sayfanın birleşik şeridinde
+     * seam-first crossing keşfiyle eşleşen kutular `stitched_bubbles` olur ve
+     * yarımlar pasife alınır. Yeniden taramada manuel/onaylı dikişler korunur,
+     * diğerleri mükerrerlik temizliğiyle yenilenir.
+     */
+    suspend fun stitchChapter(chapterId: Long, pageHeights: Map<Int, Int>) {
+        val bubbles = bubbleDao.getByChapter(chapterId).map { it.toDomain() }
+        val existingStitches = stitchDao.getByChapter(chapterId)
+            .map { entity -> entity to decodeStitchParts(entity) }
+
+        // cleanupDuplicateStitches(!isManual): manuel dikişler korunur.
+        for ((entity, _) in existingStitches) {
+            if (!entity.isManual && !entity.isApproved) {
+                stitchDao.delete(entity.groupId)
+            }
+        }
+        val preservedPartIds = existingStitches
+            .filter { (entity, _) -> entity.isManual || entity.isApproved }
+            .flatMap { (_, parts) -> parts.map { it.bubbleId } }
+            .toSet()
+
+        val candidates = BoundaryStitchScorer.findPairs(bubbles, pageHeights)
+            .filter { candidate ->
+                candidate.lower.id !in preservedPartIds && candidate.upper.id !in preservedPartIds
+            }
+
+        val passiveIds = mutableSetOf<String>()
+        for (candidate in candidates) {
+            val parts = listOf(candidate.lower, candidate.upper)
+            passiveIds += BoundaryStitchScorer.passiveBubbleIds(parts, bubbles)
+            val groupId = stitchGroupId(candidate.lower.id, candidate.upper.id)
+            val rawCombined = listOfNotNull(candidate.lower.ocrRawText, candidate.upper.ocrRawText)
+                .joinToString("\n")
+            val entity = StitchedBubbleEntity(
+                groupId = groupId,
+                chapterId = chapterId,
+                partsJson = json.encodeToString(
+                    parts.map { part ->
+                        StitchPartDto(
+                            bubbleId = part.id,
+                            pageIndex = part.pageIndex,
+                            pagePath = part.pagePath,
+                            left = part.box.left,
+                            top = part.box.top,
+                            right = part.box.right,
+                            bottom = part.box.bottom,
+                        )
+                    },
+                ),
+                combinedOcrText = OcrTextCleaner.clean(rawCombined).ifBlank { null },
+                ocrRawText = rawCombined.ifBlank { null },
+                isApproved = false,
+                isManual = false,
+            )
+            stitchDao.upsert(entity)
+        }
+        if (passiveIds.isNotEmpty()) {
+            val byId = bubbles.associateBy { it.id }
+            for (id in passiveIds) {
+                val bubble = byId[id] ?: continue
+                if (!bubble.isIgnored && !bubble.isManual) {
+                    bubbleDao.update(DetectedBubbleEntity.fromDomain(bubble.copy(isIgnored = true)))
+                }
+            }
+        }
+    }
+
+    private fun stitchGroupId(lowerId: String, upperId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$lowerId:$upperId".toByteArray(Charsets.UTF_8))
+        return "stitch-" + digest.joinToString("") { "%02x".format(it) }.substring(0, 20)
+    }
+
+    // -------------------------------------------------------------------- yardımcı
+
+    private suspend fun resolveSourceLang(): SourceLang {
+        val raw = translationSettingsStore.settings.first().sourceLanguage
+        return when (raw.trim().lowercase()) {
+            "ko", "kor", "korean", "한국어" -> SourceLang.KOREAN
+            "ja", "jpn", "japanese", "日本語" -> SourceLang.JAPANESE
+            "zh", "chi", "chinese", "中文" -> SourceLang.CHINESE
+            "en", "latin", "eng" -> SourceLang.LATIN
+            else -> SourceLang.AUTO
+        }
+    }
+
+    private suspend fun resolveDimensions(
+        pagePath: String,
+        width: Int,
+        height: Int,
+    ): Pair<Int, Int> {
+        if (width > 0 && height > 0) return width to height
+        val bounds = withContext(Dispatchers.IO) {
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(pagePath, options)
+            options.outWidth to options.outHeight
+        }
+        return bounds.first.coerceAtLeast(1) to bounds.second.coerceAtLeast(1)
+    }
+
+    companion object {
+        const val STAGE_ANALYZING = "Analiz ediliyor"
+        const val STAGE_DONE = "Analiz tamamlandı"
+        const val STAGE_ERROR = "Hata"
+
+        const val PAGE_OCR_BUDGET_MS = 45_000L
+        const val EDGE_TOLERANCE_PX = 2
+        const val MANUAL_OVERLAP_IOA = 0.70f
+    }
+}

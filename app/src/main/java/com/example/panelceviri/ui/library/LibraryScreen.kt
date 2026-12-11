@@ -79,7 +79,7 @@ import com.example.panelceviri.domain.model.Folder
 fun DownloadsLibraryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
-    onOpenChapter: (Long) -> Unit = {},
+    onOpenChapter: (Long, Boolean) -> Unit = { _, _ -> },
     downloadBadgeCount: Int = 0,
     onOpenDownloads: () -> Unit = {},
 ) {
@@ -265,7 +265,11 @@ fun DownloadsLibraryScreen(
                                 chapter = chapter,
                                 installedPackageNames = state.installedPackageNames,
                                 sourceScanReady = state.sourceScanReady,
-                                onOpenChapter = { onOpenChapter(chapter.id) },
+                                onOpenChapter = { cleanRead -> onOpenChapter(chapter.id, cleanRead) },
+                                onScanChapter = { viewModel.scanChapter(chapter.id) },
+                                onTranslateChapter = { viewModel.translateChapter(chapter.id) },
+                                onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
+                                onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
                                 onRename = { chapterRenameTarget = chapter },
                                 onMove = { chapterMoveTarget = chapter },
                                 onDelete = { chapterDeleteTarget = chapter },
@@ -571,12 +575,17 @@ private fun ChapterRow(
     chapter: Chapter,
     installedPackageNames: Set<String>,
     sourceScanReady: Boolean,
-    onOpenChapter: () -> Unit,
+    onOpenChapter: (Boolean) -> Unit,
+    onScanChapter: () -> Unit = {},
+    onTranslateChapter: () -> Unit = {},
+    onClearChapterTranslation: () -> Unit = {},
+    onClearChapterDetection: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var showClearDetectionConfirm by remember { mutableStateOf(false) }
     val availability = chapterAvailability(chapter, installedPackageNames)
     val sourceMissing = sourceScanReady && chapterExtensionSource(chapter) && !availability.canDownload
 
@@ -589,14 +598,18 @@ private fun ChapterRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .combinedClickable(onClick = onOpenChapter),
+                .combinedClickable(onClick = { onOpenChapter(false) }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_chapter),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-            )
+            // Kitap ikonu: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
+            // Satır ortası: OCR/baloncuk katmanı açık (cleanRead=false).
+            IconButton(onClick = { onOpenChapter(true) }) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chapter),
+                    contentDescription = "Temiz oku",
+                    tint = MaterialTheme.colorScheme.secondary,
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -630,6 +643,24 @@ private fun ChapterRow(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
+                    ChapterActionsMenuItems(
+                        onScan = {
+                            menuOpen = false
+                            onScanChapter()
+                        },
+                        onTranslate = {
+                            menuOpen = false
+                            onTranslateChapter()
+                        },
+                        onClearTranslation = {
+                            menuOpen = false
+                            onClearChapterTranslation()
+                        },
+                        onClearDetection = {
+                            menuOpen = false
+                            showClearDetectionConfirm = true
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.library_rename)) },
                         leadingIcon = {
@@ -669,6 +700,32 @@ private fun ChapterRow(
                 }
             }
         }
+    }
+
+    if (showClearDetectionConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearDetectionConfirm = false },
+            title = { Text("Algılama temizlensin mi?") },
+            text = {
+                Text(
+                    "OCR metinleri, baloncuklar, sayfa sınırı birleştirmeleri ve " +
+                        "sayfa onayları silinir. Bölüm RAW durumuna döner.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDetectionConfirm = false
+                        onClearChapterDetection()
+                    },
+                ) { Text("Temizle") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDetectionConfirm = false }) {
+                    Text("Vazgeç")
+                }
+            },
+        )
     }
 }
 

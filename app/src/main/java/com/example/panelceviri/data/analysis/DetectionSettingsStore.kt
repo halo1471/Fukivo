@@ -1,0 +1,53 @@
+package com.example.panelceviri.data.analysis
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.preferencesDataStore
+
+private val USE_FALLBACK_DETECTOR = booleanPreferencesKey("use_fallback_detector")
+
+val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "detection_settings",
+)
+
+/**
+ * Algılama ayarları.
+ *
+ * `useFallbackDetector` varsayılanı **false**'tur:
+ * - false iken `assets/bubble_detector.onnx` mevcutsa ONNX çalışır;
+ *   model dosyası yoksa otomatik olarak ML Kit yedeğine (MlKitBlockDetector) düşülür.
+ * - true iken kullanıcı yedeği zorlamıştır; ONNX varken bile yedek dedektör çalışır.
+ */
+@Singleton
+class DetectionSettingsStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+
+    val useFallbackDetector: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[USE_FALLBACK_DETECTOR] ?: DEFAULT_USE_FALLBACK }
+        .catch { emit(DEFAULT_USE_FALLBACK) }
+
+    suspend fun useFallbackDetectorNow(): Boolean = useFallbackDetector.first()
+
+    suspend fun setUseFallbackDetector(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[USE_FALLBACK_DETECTOR] = enabled
+        }
+    }
+
+    companion object {
+        const val DEFAULT_USE_FALLBACK = false
+    }
+}
