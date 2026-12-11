@@ -25,15 +25,11 @@ class AndroidTypesetter @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : Typesetter {
 
-    @Volatile
-    private var resolvedTypeface: Typeface? = null
-
-    @Volatile
-    private var resolvedSupportsTurkish: Boolean = false
+    private val resolvedByFont = mutableMapOf<com.example.panelceviri.domain.translation.TranslationFont, Typeface>()
 
     override suspend fun layout(input: TypesetInput): TypesetResult = withContext(Dispatchers.Default) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val primary = resolveTypeface()
+        val primary = resolveTypeface(input.font)
         paint.typeface = if (supportsText(primary, input.text)) primary else fallbackTypeface()
         val androidMeasurer = object : TextMeasurer {
             override fun widthPx(text: String, sizeSp: Float): Float {
@@ -57,12 +53,25 @@ class AndroidTypesetter @Inject constructor(
 
     private fun fallbackTypeface(): Typeface = Typeface.create("sans-serif", Typeface.BOLD)
 
-    private fun resolveTypeface(): Typeface {
-        resolvedTypeface?.let { return it }
-        val resolved = tryResolvePatrickHand() ?: fallbackTypeface()
-        resolvedTypeface = resolved
-        resolvedSupportsTurkish = supportsText(resolved, TurkishGlyphValidator.TEST_CHARS)
-        return resolved
+    /** Seçili yazı stiline göre font çözer; Patrick Hand asset'i yoksa/eksik glifliyse kalın sans. */
+    private fun resolveTypeface(font: com.example.panelceviri.domain.translation.TranslationFont): Typeface {
+        synchronized(resolvedByFont) {
+            resolvedByFont[font]?.let { return it }
+            val resolved = when (font) {
+                com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND ->
+                    tryResolvePatrickHand() ?: fallbackTypeface()
+                com.example.panelceviri.domain.translation.TranslationFont.DEFAULT ->
+                    fallbackTypeface()
+                com.example.panelceviri.domain.translation.TranslationFont.SANS_SERIF ->
+                    Typeface.create("sans-serif", Typeface.BOLD)
+                com.example.panelceviri.domain.translation.TranslationFont.SERIF ->
+                    Typeface.create("serif", Typeface.BOLD)
+                com.example.panelceviri.domain.translation.TranslationFont.MONOSPACE ->
+                    Typeface.create("monospace", Typeface.BOLD)
+            }
+            resolvedByFont[font] = resolved
+            return resolved
+        }
     }
 
     private fun tryResolvePatrickHand(): Typeface? {

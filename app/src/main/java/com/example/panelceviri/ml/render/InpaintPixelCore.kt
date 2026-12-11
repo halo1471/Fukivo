@@ -86,41 +86,61 @@ object InpaintPixelCore {
         require(width > 0 && height > 0 && pixels.size >= width * height) { "Geçersiz kırpım" }
         val n = width * height
         val rect = params.bubbleRect
-        fun idx(x: Int, y: Int) = y * width + x
-        fun inRect(x: Int, y: Int) = x in rect.left until rect.right && y in rect.top until rect.bottom
 
         // 1) Exterior flood: kırpım sınırlarından komşu-benzerlik ile yayılır.
         val exterior = floodFromBorders(pixels, width, height, exteriorTolerance(params.fallbackLike))
         val interior = BooleanArray(n) { !exterior[it] }
 
-        // 2) Baskın arka plan rengi: 5x5 tohum ızgarasında en sık kuantize renk.
-        val dominantBg = dominantBackground(pixels, width, height, rect)
+        // Çalışma alanı: FALLBACK benzeri kutularda sıkı kutu yerine genişletilmiş
+        // kırpım bağlamı (harf taşmaları da temizlensin); ONNX'te baloncuk kutusu.
+        val workRect = if (params.fallbackLike) BubbleBox(0, 0, width, height) else rect
+        fun inWork(x: Int, y: Int) =
+            x in workRect.left until workRect.right && y in workRect.top until workRect.bottom
 
-        // 3) bgFlood: tohumlardan baskın renge yakın piksellere yayılma.
-        val bgFlood = floodSeeds(pixels, width, height, rect, dominantBg)
+        // 2) Baskın arka plan rengi: interior çoğunluk rengi (tohum çoğunluğu
+        //    sıkı/çerçeveli kutularda harf+çerçeveye kayabilir, interior güvenilirdir).
+        val dominantBg = dominantFromInterior(pixels, width, height, interior, workRect)
+
+        // 3) bgFlood: tohumlardan baskın renge yakın piksellere yayılma (çalışma alanı içinde).
+        val bgFlood = floodSeeds(pixels, width, height, rect, workRect, dominantBg)
 
         // 4) Glif kümesi: interior içinde baskın renkten uzak pikseller (harfler + çerçeve).
         val glyph = BooleanArray(n) { i ->
             val x = i % width
             val y = i / width
-            interior[i] && inRect(x, y) && colorDistance(pixels[i], dominantBg) > GLYPH_TOLERANCE
+            interior[i] && inWork(x, y) && colorDistance(pixels[i], dominantBg) > GLYPH_TOLERANCE
         }
 
-        // 5) 2px dengeli erozyon (açma): ince köprüler kırılır; kesik kenarda istisna (#21).
+        // 5) Erozyon yalnızca bileşen sınıflandırmasında köprü kırıcıdır (kesik kenar
+        //    istisnası dahil); nihai maske aşındırılmamış orijinal bileşenlerden gelir,
+        //    böylece ince (2-3px) harf gövdeleri de %100 silinir.
         val eroded = erode(glyph, width, height, rect, params.touchesTop, params.touchesBottom, radius = 2)
 
-        // 6) Bileşenler: kutu kenarına bağlı bileşen = duvar/çerçeve (korunur);
-        //    diğerleri izole iç harf/nokta bileşenleridir (maskelenir).
-        val maskedSeeds = extractIsolatedComponents(eroded, width, height, rect)
-        val opened = dilate(maskedSeeds, width, height, radius = 2)
-        val mask = BooleanArray(n) { i ->
+        // 6) Bileşen sınıflandırması: duvar = exterior'a bitişik bileşenler ve
+        //    (yalnızca ONNX/doğrulanmış konturda) kutu kenarına değenler. Sıkı
+        //    FREE_TEXT kutusunda kenara değen harfler duvar sayılmaz.
+        val (letterGlyph, wallMask) = classifyGlyphMask(
+            glyph = glyph,
+            eroded = eroded,
+            interior = interior,
+            width = width,
+            height = height,
+            rect = rect,
+            frameLike = params.onnxBubble || params.contourVerified,
+        )
+
+        // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
+        //    2px büyüt (gri hale kalsın diye); renkli harflerde 3px. Çerçeve aşınmaz.
+        val mask = letterGlyph.copyOf()
+        val allowedPlain = BooleanArray(n) { i -> interior[i] && !wallMask[i] && !bgFlood[i] }
+        dilateInto(mask, allowedPlain, width, height, radius = 2)
+        val allowedColored = BooleanArray(n) { i -> interior[i] && !wallMask[i] }
+        dilateColoredInto(pixels, mask, allowedColored, width, height, radius = 3)
+        for (i in 0 until n) {
             val x = i % width
             val y = i / width
-            ((opened[i] && glyph[i]) || maskedSeeds[i]) && !bgFlood[i] && interior[i] && inRect(x, y)
+            mask[i] = mask[i] && interior[i] && inWork(x, y) && !wallMask[i]
         }
-
-        // 7) 3px renkli harf dilatasyonu: mavi/mor vb. renkli harf saçaklarını da kapsa.
-        dilateColored(pixels, mask, width, height, rect)
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
         val method = resolveMethod(params.forcedMethod, pixels, width, height, rect, dominantBg)
@@ -240,10 +260,10 @@ object InpaintPixelCore {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    private fun floodSeeds(pixels: IntArray, width: Int, height: Int, rect: BubbleBox, dominantBg: Int): BooleanArray {
+    private fun floodSeeds(pixels: IntArray, width: Int, height: Int, seedRect: BubbleBox, bounds: BubbleBox, dominantBg: Int): BooleanArray {
         val visited = BooleanArray(width * height)
         val queue = ArrayDeque<Int>()
-        for ((x, y) in seedPoints(rect)) {
+        for ((x, y) in seedPoints(seedRect)) {
             if (x !in 0 until width || y !in 0 until height) continue
             val i = y * width + x
             if (!visited[i] && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) {
@@ -265,7 +285,7 @@ object InpaintPixelCore {
                 if (nb < 0 || visited[nb]) continue
                 val nx = nb % width
                 val ny = nb / width
-                if (nx in rect.left until rect.right && ny in rect.top until rect.bottom &&
+                if (nx in bounds.left until bounds.right && ny in bounds.top until bounds.bottom &&
                     colorDistance(pixels[nb], dominantBg) <= BG_TOLERANCE
                 ) {
                     visited[nb] = true
@@ -274,6 +294,33 @@ object InpaintPixelCore {
             }
         }
         return visited
+    }
+
+    /** Interior çoğunluk rengi (FALLBACK sıkı kutularında tohumlar harfe denk gelebilir). */
+    private fun dominantFromInterior(pixels: IntArray, width: Int, height: Int, interior: BooleanArray, workRect: BubbleBox): Int {
+        val counts = HashMap<Int, Int>()
+        val sums = HashMap<Int, LongArray>()
+        for (y in workRect.top until workRect.bottom) {
+            for (x in workRect.left until workRect.right) {
+                val i = y * width + x
+                if (!interior[i]) continue
+                val c = pixels[i]
+                val key = ((c shr 16) and 0xF0) shl 20 or (((c shr 8) and 0xF0) shl 12) or ((c and 0xF0) shl 4)
+                counts[key] = (counts[key] ?: 0) + 1
+                val acc = sums.getOrPut(key) { LongArray(3) }
+                acc[0] += (c shr 16) and 0xFF
+                acc[1] += (c shr 8) and 0xFF
+                acc[2] += c and 0xFF
+            }
+        }
+        val bestKey = counts.maxByOrNull { it.value }?.key
+            ?: return dominantBackground(pixels, width, height, workRect)
+        val acc = sums.getValue(bestKey)
+        val count = counts.getValue(bestKey).toLong()
+        val r = (acc[0] / count).toInt().coerceIn(0, 255)
+        val g = (acc[1] / count).toInt().coerceIn(0, 255)
+        val b = (acc[2] / count).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun erode(source: BooleanArray, width: Int, height: Int, rect: BubbleBox, touchesTop: Boolean, touchesBottom: Boolean, radius: Int): BooleanArray {
@@ -309,34 +356,13 @@ object InpaintPixelCore {
         return out
     }
 
-    private fun dilate(source: BooleanArray, width: Int, height: Int, radius: Int): BooleanArray {
-        val out = source.copyOf()
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                if (!source[y * width + x]) continue
-                for (dy in -radius..radius) {
-                    for (dx in -radius..radius) {
-                        val nx = x + dx
-                        val ny = y + dy
-                        if (nx in 0 until width && ny in 0 until height) {
-                            out[ny * width + nx] = true
-                        }
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    /** Kenar-bağlı bileşenleri çıkar; izole bileşenlerin piksellerini döndürür. */
-    private fun extractIsolatedComponents(source: BooleanArray, width: Int, height: Int, rect: BubbleBox): BooleanArray {
-        val result = BooleanArray(source.size)
+    private fun componentsOf(source: BooleanArray, width: Int, height: Int): List<List<Int>> {
         val seen = BooleanArray(source.size)
+        val result = mutableListOf<List<Int>>()
         val stack = ArrayDeque<Int>()
         for (start in source.indices) {
             if (!source[start] || seen[start]) continue
             val component = mutableListOf<Int>()
-            var touchesBorder = false
             seen[start] = true
             stack.addLast(start)
             while (stack.isNotEmpty()) {
@@ -344,10 +370,6 @@ object InpaintPixelCore {
                 component += i
                 val x = i % width
                 val y = i / width
-                // Kutunun 2px kenar bandına değen bileşen = duvar/çerçeve (borderConnectedWallMask).
-                if (x < rect.left + 2 || x >= rect.right - 2 || y < rect.top + 2 || y >= rect.bottom - 2) {
-                    touchesBorder = true
-                }
                 val neighbors = intArrayOf(
                     if (x > 0) i - 1 else -1,
                     if (x < width - 1) i + 1 else -1,
@@ -361,24 +383,160 @@ object InpaintPixelCore {
                     }
                 }
             }
-            if (!touchesBorder) {
-                for (i in component) result[i] = true
-            }
+            result += component
         }
         return result
     }
 
-    private fun dilateColored(pixels: IntArray, mask: BooleanArray, width: Int, height: Int, rect: BubbleBox) {
+    /**
+     * Glif bileşenlerini duvar/harf diye sınıflandırır.
+     *
+     * Duvar = exterior'a bitişik bileşen (gerçek balon çerçevesi) veya yalnızca
+     * çerçeve benzeri kutularda (ONNX BUBBLE / doğrulanmış kontur) kutu kenar
+     * bandına değen bileşen. Erozyon çekirdekleri sınıflandırmada köprü kırıcıdır;
+     * ince gövdeler orijinal bileşen üzerinden harf sayılır.
+     */
+    private fun classifyGlyphMask(
+        glyph: BooleanArray,
+        eroded: BooleanArray,
+        interior: BooleanArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        frameLike: Boolean,
+    ): Pair<BooleanArray, BooleanArray> {
+        fun adjacentToExterior(component: List<Int>): Boolean {
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                val neighbors = intArrayOf(
+                    if (x > 0) i - 1 else -1,
+                    if (x < width - 1) i + 1 else -1,
+                    if (y > 0) i - width else -1,
+                    if (y < height - 1) i + width else -1,
+                )
+                for (nb in neighbors) {
+                    // Crop kenar pikselleri flood tohumu gereği exterior sayılır; kesik
+                    // baloncukta kenara yakın harfler bu yüzden duvar sanılmamalı.
+                    if (nb < 0) continue
+                    val nx = nb % width
+                    val ny = nb / width
+                    val onCropBorder = nx == 0 || ny == 0 || nx == width - 1 || ny == height - 1
+                    if (!onCropBorder && !interior[nb]) return true
+                }
+            }
+            return false
+        }
+
+        // Erozyon bileşeni orijinalden 2px içerdedir; duvar testi 2px dilate edilmiş
+        // komşulukla yapılır ki çerçeve exterior bitişikliğini kaybetmesin.
+        fun adjacentToExteriorDilated(component: List<Int>, radius: Int = 3): Boolean {
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                for (dy in -radius..radius) {
+                    for (dx in -radius..radius) {
+                        val nx = x + dx
+                        val ny = y + dy
+                        if (nx !in 1 until width - 1 || ny !in 1 until height - 1) continue
+                        if (!interior[ny * width + nx]) return true
+                    }
+                }
+            }
+            return false
+        }
+
+        fun touchesRectBand(component: List<Int>): Boolean {
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                if (x < rect.left + 2 || x >= rect.right - 2 || y < rect.top + 2 || y >= rect.bottom - 2) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun isWall(component: List<Int>): Boolean =
+            adjacentToExterior(component) || (frameLike && touchesRectBand(component))
+
+        fun isWallEroded(component: List<Int>): Boolean =
+            adjacentToExteriorDilated(component) || (frameLike && touchesRectBand(component))
+
+        val erodedComps = componentsOf(eroded, width, height)
+        val erodedIsWall = erodedComps.map { isWallEroded(it) }
+        val erodedIndexByPixel = IntArray(glyph.size) { -1 }
+        erodedComps.forEachIndexed { index, comp ->
+            for (p in comp) erodedIndexByPixel[p] = index
+        }
+
+        val letterGlyph = BooleanArray(glyph.size)
+        val wallMask = BooleanArray(glyph.size)
+        for (comp in componentsOf(glyph, width, height)) {
+            var hasWallSeed = false
+            var hasLetterSeed = false
+            for (p in comp) {
+                val ei = erodedIndexByPixel[p]
+                if (ei >= 0) {
+                    if (erodedIsWall[ei]) hasWallSeed = true else hasLetterSeed = true
+                }
+            }
+            val wall = when {
+                hasWallSeed -> true
+                hasLetterSeed -> false
+                else -> isWall(comp)
+            }
+            for (p in comp) {
+                if (wall) wallMask[p] = true else letterGlyph[p] = true
+            }
+        }
+        return letterGlyph to wallMask
+    }
+
+    /** Maskeyi yalnızca [allowed] piksellere yayarak [radius] derinliğe kadar büyütür. */
+    private fun dilateInto(mask: BooleanArray, allowed: BooleanArray, width: Int, height: Int, radius: Int) {
+        if (radius <= 0) return
+        val distance = IntArray(mask.size) { -1 }
+        val queue = ArrayDeque<Int>()
+        for (i in mask.indices) {
+            if (mask[i]) {
+                distance[i] = 0
+                queue.addLast(i)
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val i = queue.removeFirst()
+            val d = distance[i]
+            if (d >= radius) continue
+            val x = i % width
+            val y = i / width
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 0 until width || ny !in 0 until height) continue
+                    val nb = ny * width + nx
+                    if (distance[nb] >= 0 || !allowed[nb]) continue
+                    distance[nb] = d + 1
+                    mask[nb] = true
+                    queue.addLast(nb)
+                }
+            }
+        }
+    }
+
+    /** Renkli (yüksek kroma) piksellere maskeyi [radius] kadar yaklaştırır; [allowed] dışına çıkmaz. */
+    private fun dilateColoredInto(pixels: IntArray, mask: BooleanArray, allowed: BooleanArray, width: Int, height: Int, radius: Int) {
         val additions = BooleanArray(mask.size)
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val i = y * width + x
-                if (mask[i]) continue
-                if (x !in rect.left until rect.right || y !in rect.top until rect.bottom) continue
+                if (mask[i] || !allowed[i]) continue
                 if (chroma(pixels[i]) < COLORED_CHROMA) continue
                 var near = false
-                for (dy in -3..3) {
-                    for (dx in -3..3) {
+                for (dy in -radius..radius) {
+                    for (dx in -radius..radius) {
                         val nx = x + dx
                         val ny = y + dy
                         if (nx in 0 until width && ny in 0 until height && mask[ny * width + nx]) {

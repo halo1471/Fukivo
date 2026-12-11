@@ -215,6 +215,7 @@ fun PageBubbleEditorScreen(
                         pagerFit = true,
                         showText = !state.showMask,
                         showOverflowIndicator = true,
+                        font = state.overlayFont,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

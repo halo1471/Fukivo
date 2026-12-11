@@ -3,6 +3,8 @@ package com.example.panelceviri.ml.render
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
+import kotlin.math.pow
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -104,7 +106,7 @@ class InpaintPixelCoreTest {
     }
 
     @Test
-    fun `kesik kenar istisnasi ust satirlari korur`() {
+    fun `kesik kenardaki ince harf cizgisi de temizlenir`() {
         val w = 40
         val h = 40
         val pixels = canvas(w, h)
@@ -123,8 +125,11 @@ class InpaintPixelCoreTest {
             InpaintCoreParams(bubbleRect = box, touchesTop = false),
         )
 
-        assertTrue("ust satir harfi istisna ile maskeli kalmali", masked(withException, w, 20, 2))
-        assertFalse("istisnasiz ust satir asindirilmalidir", masked(withoutException, w, 20, 2))
+        // İnce gövdeler erozyonda kaybolsa da orijinal bileşen harf sayılır.
+        assertTrue("ust satir harfi temizlenmeli", masked(withException, w, 20, 2))
+        assertTrue("istisnasiz da ust satir harfi temizlenmeli", masked(withoutException, w, 20, 2))
+        assertTrue(masked(withException, w, 20, 20))
+        assertFalse("cerceve korunmali", masked(withException, w, 20, 0))
     }
 
     @Test
@@ -233,5 +238,110 @@ class InpaintPixelCoreTest {
             InpaintCoreParams(bubbleRect = box, forcedMethod = CleanMethod.TELEA),
         )
         assertEquals(CleanMethod.TELEA, forced.method)
+    }
+
+    // ---- Regresyon: beyaz oval + siyah cerceve + siki kutu icinde kenarlara degen ince harfler ----
+
+    private data class OvalFixture(
+        val pixels: IntArray,
+        val width: Int,
+        val height: Int,
+        val letterPixels: Set<Int>,
+        val framePixels: Set<Int>,
+        val tightRect: BubbleBox,
+        val ovalBox: BubbleBox,
+    )
+
+    private fun ovalFixture(): OvalFixture {
+        val w = 140
+        val h = 100
+        val page = 0xFF444444.toInt()
+        val pixels = canvas(w, h, page)
+        val cx = 70.0
+        val cy = 50.0
+        val rx = 55.0
+        val ry = 38.0
+        val framePixels = mutableSetOf<Int>()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = (x - cx) / rx
+                val dy = (y - cy) / ry
+                val d = sqrt(dx.pow(2) + dy.pow(2))
+                when {
+                    d < 0.88 -> pixels[y * w + x] = white
+                    d <= 1.0 -> {
+                        pixels[y * w + x] = black
+                        framePixels += y * w + x
+                    }
+                }
+            }
+        }
+        val tightRect = BubbleBox(30, 32, 110, 68)
+        val letterPixels = mutableSetOf<Int>()
+        fun letter(rect: BubbleBox, color: Int = black) {
+            fillRect(pixels, w, rect, color)
+            for (y in rect.top until rect.bottom) {
+                for (x in rect.left until rect.right) {
+                    letterPixels += y * w + x
+                }
+            }
+        }
+        // Kenarlara değen harfler dahil 2-3px ince gövdeler.
+        letter(BubbleBox(30, 44, 33, 58)) // sol kenara değen
+        letter(BubbleBox(107, 44, 110, 58)) // sağ kenara değen
+        letter(BubbleBox(48, 32, 62, 35)) // üst kenara değen
+        letter(BubbleBox(48, 65, 62, 68)) // alt kenara değen
+        letter(BubbleBox(38, 38, 41, 62))
+        letter(BubbleBox(56, 38, 59, 62))
+        letter(BubbleBox(38, 48, 102, 51))
+        letter(BubbleBox(72, 38, 75, 62))
+        letter(BubbleBox(86, 38, 89, 62))
+        // Antialias gri saçak (bir harfin çevresine).
+        letter(BubbleBox(76, 39, 77, 61), color = lightGray)
+        return OvalFixture(
+            pixels = pixels,
+            width = w,
+            height = h,
+            letterPixels = letterPixels,
+            framePixels = framePixels,
+            tightRect = tightRect,
+            ovalBox = BubbleBox(15, 12, 125, 88),
+        )
+    }
+
+    private fun assertCleanCoverage(fixture: OvalFixture, result: InpaintCoreResult, label: String) {
+        val lettersMasked = fixture.letterPixels.count { result.mask[it] }
+        val letterFraction = lettersMasked.toFloat() / fixture.letterPixels.size.coerceAtLeast(1)
+        val frameMasked = fixture.framePixels.count { result.mask[it] }
+        val frameFraction = frameMasked.toFloat() / fixture.framePixels.size.coerceAtLeast(1)
+        assertTrue(
+            "$label: harf temizligi %95 olmali (gercek: ${"%.3f".format(letterFraction)})",
+            letterFraction >= 0.95f,
+        )
+        assertTrue(
+            "$label: cerceve korunmali (maskeli oran: ${"%.3f".format(frameFraction)})",
+            frameFraction <= 0.05f,
+        )
+    }
+
+    @Test
+    fun `regresyon fallback siki kutu kenar harfleri dahil %95 temizler cerceveyi korur`() {
+        val fixture = ovalFixture()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
+        )
+        assertCleanCoverage(fixture, result, "FALLBACK")
+    }
+
+    @Test
+    fun `regresyon onnx bubble yolu %95 temizler cerceveyi korur`() {
+        val fixture = ovalFixture()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.ovalBox, onnxBubble = true),
+        )
+        assertCleanCoverage(fixture, result, "ONNX")
+        assertEquals(BubbleShapeKind.OVAL_BUBBLE, result.shape)
     }
 }

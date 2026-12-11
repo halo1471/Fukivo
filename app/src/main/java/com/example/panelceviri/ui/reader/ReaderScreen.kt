@@ -635,6 +635,7 @@ fun ReaderScreen(
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
+                                            overlayFont = state.translationSettings.overlayFont,
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -671,6 +672,7 @@ fun ReaderScreen(
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
+                                            overlayFont = state.translationSettings.overlayFont,
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -710,6 +712,7 @@ fun ReaderScreen(
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
+                                            overlayFont = state.translationSettings.overlayFont,
                                         )
                                     }
 
@@ -921,6 +924,8 @@ private fun ZoomablePage(
         com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
     showOriginalWhilePressed: Boolean = false,
     onPressChange: (Boolean) -> Unit = {},
+    overlayFont: com.example.panelceviri.domain.translation.TranslationFont =
+        com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1132,6 +1137,7 @@ private fun ZoomablePage(
                     pagerFit = pagerFit,
                     showText = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.RENDERED,
                     showOverflowIndicator = false,
+                    font = overlayFont,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

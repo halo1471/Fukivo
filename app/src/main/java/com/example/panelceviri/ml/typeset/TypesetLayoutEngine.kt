@@ -17,6 +17,9 @@ data class TypesetInput(
     val box: BubbleBox,
     val shape: BubbleShapeKind = BubbleShapeKind.RECTANGLE,
     val manualFontSizeSp: Float? = null,
+    /** Seçili yazı stili (ayarlar); ölçüm fontu bunu kullanır. */
+    val font: com.example.panelceviri.domain.translation.TranslationFont =
+        com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND,
 )
 
 data class TypesetResult(

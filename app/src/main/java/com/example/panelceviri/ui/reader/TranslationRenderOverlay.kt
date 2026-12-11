@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.translation.TranslationFont
 import com.example.panelceviri.ml.typeset.AndroidTypesetter
 import com.example.panelceviri.ml.typeset.TurkishGlyphValidator
 
@@ -45,12 +46,13 @@ fun TranslationRenderOverlay(
     pagerFit: Boolean,
     showText: Boolean = true,
     showOverflowIndicator: Boolean = false,
+    font: TranslationFont = TranslationFont.PATRICK_HAND,
     modifier: Modifier = Modifier,
 ) {
     if (pageWidth <= 0 || pageHeight <= 0 || items.isEmpty()) return
     val context = LocalContext.current
-    val primaryTypeface = androidx.compose.runtime.remember {
-        resolvePrimaryTypeface(context)
+    val primaryTypeface = androidx.compose.runtime.remember(font) {
+        resolvePrimaryTypeface(context, font)
     }
     BoxWithConstraints(modifier = modifier) {
         val density = LocalDensity.current
@@ -118,16 +120,27 @@ fun TranslationRenderOverlay(
     }
 }
 
-/** assets/font/patrick_hand.ttf varsa ve Türkçe'yi destekliyorsa onu, yoksa kalın sans'i döner. */
-private fun resolvePrimaryTypeface(context: android.content.Context): Typeface {
+/** Seçili yazı stiline göre ana fontu çözer (typesetter ile aynı kural). */
+private fun resolvePrimaryTypeface(context: android.content.Context, font: TranslationFont): Typeface {
+    val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
+    return when (font) {
+        TranslationFont.PATRICK_HAND -> resolvePatrickHand(context) ?: boldSans
+        TranslationFont.DEFAULT -> boldSans
+        TranslationFont.SANS_SERIF -> Typeface.create("sans-serif", Typeface.BOLD)
+        TranslationFont.SERIF -> Typeface.create("serif", Typeface.BOLD)
+        TranslationFont.MONOSPACE -> Typeface.create("monospace", Typeface.BOLD)
+    }
+}
+
+private fun resolvePatrickHand(context: android.content.Context): Typeface? {
     val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
     val exists = runCatching {
         context.assets.open(AndroidTypesetter.PATRICK_HAND_ASSET).use { true }
     }.getOrDefault(false)
-    if (!exists) return boldSans
+    if (!exists) return null
     val patrick = runCatching {
         Typeface.createFromAsset(context.assets, AndroidTypesetter.PATRICK_HAND_ASSET)
-    }.getOrNull() ?: return boldSans
+    }.getOrNull() ?: return null
     val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = patrick }
     return if (TurkishGlyphValidator.supportsFullTurkish { ch -> probe.hasGlyph(ch.toString()) }) {
         patrick

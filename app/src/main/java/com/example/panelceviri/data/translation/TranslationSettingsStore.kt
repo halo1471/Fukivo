@@ -73,7 +73,7 @@ private data class TranslationSettingsDto(
     val autoRetryFailedPagesAtEnd: Boolean = true,
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
-    val overlayFont: String = "DEFAULT",
+    val overlayFont: String = "PATRICK_HAND",
     val overlayFontSize: Float = 16f,
 )
 
@@ -103,6 +103,6 @@ private fun TranslationSettingsDto.toDomain(): TranslationSettings = Translation
     imageSendingEnabled = imageSendingEnabled,
     imageSendingConsent = imageSendingConsent,
     overlayFont = runCatching { com.example.panelceviri.domain.translation.TranslationFont.valueOf(overlayFont) }
-        .getOrDefault(com.example.panelceviri.domain.translation.TranslationFont.DEFAULT),
+        .getOrDefault(com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND),
     overlayFontSize = overlayFontSize,
 )

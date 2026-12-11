@@ -58,6 +58,8 @@ data class PageBubbleEditorUiState(
     val preview: EditorPreview? = null,
     val previewInProgress: Boolean = false,
     val previewError: String? = null,
+    val overlayFont: com.example.panelceviri.domain.translation.TranslationFont =
+        com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND,
 ) {
     val selected: DetectedBubble? get() = bubbles.firstOrNull { it.id == selectedId }
 }
@@ -81,6 +83,13 @@ class PageBubbleEditorViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { load() }
+        translationSettingsStore?.let { store ->
+            viewModelScope.launch {
+                store.settings.collect { settings ->
+                    _state.update { it.copy(overlayFont = settings.overlayFont) }
+                }
+            }
+        }
     }
 
     private suspend fun load() {

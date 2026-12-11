@@ -57,6 +57,7 @@ class RenderPatchGenerator @Inject constructor(
                     box = inpainted.targetRect,
                     shape = inpainted.shape,
                     manualFontSizeSp = bubble.manualFontSizeSp,
+                    font = settings.overlayFont,
                 ),
             )
         } else {
@@ -72,6 +73,7 @@ class RenderPatchGenerator @Inject constructor(
             text = text.orEmpty(),
             cleanMethod = inpainted.method.name,
             manualFontSizeSp = bubble.manualFontSizeSp,
+            fontName = settings.overlayFont.name,
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
         val patch = RenderPatch(

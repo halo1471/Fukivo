@@ -10,6 +10,7 @@ enum class TranslationMode(val label: String) {
 
 /** Ceviri katmani yazi tipi. */
 enum class TranslationFont(val label: String) {
+    PATRICK_HAND("Patrick Hand"),
     DEFAULT("Varsayılan"),
     SANS_SERIF("Sans serif"),
     SERIF("Serif"),
@@ -28,7 +29,7 @@ data class TranslationSettings(
     val autoRetryFailedPagesAtEnd: Boolean = true,
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
-    val overlayFont: TranslationFont = TranslationFont.DEFAULT,
+    val overlayFont: TranslationFont = TranslationFont.PATRICK_HAND,
     val overlayFontSize: Float = 16f,
 ) {
 
