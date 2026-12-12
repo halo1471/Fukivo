@@ -1,6 +1,8 @@
 package com.example.panelceviri.ml.render
 
 import com.example.panelceviri.domain.analysis.BubbleBox
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** Bir temizleme fixture'ı: kırpım pikselleri + doğrulanacak piksel kümeleri. */
@@ -18,6 +20,8 @@ data class RenderCleanFixture(
     val tightRect: BubbleBox,
     /** ONNX BUBBLE kutusu (oval sınırlayıcı kutu). */
     val ovalBox: BubbleBox,
+    /** Harf gövdelerinin çevresindeki antialias halkası (dilatasyonla boyanmalı). */
+    val aaPixels: Set<Int> = emptySet(),
 ) {
     fun x(index: Int): Int = index % width
     fun y(index: Int): Int = index / width
@@ -45,6 +49,11 @@ object RenderCleanFixtures {
     private const val INVERSE_FRAME = 0xFF808080.toInt()
     private const val INVERSE_LETTER = 0xFFF0F0F0.toInt()
     private const val YELLOW = 0xFFFFD700.toInt()
+    private const val GREY_GROUND = 0xFFD7D7D7.toInt()
+    private const val DARK_EDGE = 0xFF1B2134.toInt()
+    private const val TEAL_EDGE = 0xFF14505A.toInt()
+    private const val AA_RING_1 = 0xFFB9B9B9.toInt()
+    private const val AA_RING_2 = 0xFFC8C8C8.toInt()
 
     private fun put(pixels: IntArray, width: Int, x: Int, y: Int, color: Int) {
         pixels[y * width + x] = color
@@ -308,6 +317,151 @@ object RenderCleanFixtures {
             framePixels = emptySet(),
             tightRect = BubbleBox(72, 52, 128, 88),
             ovalBox = BubbleBox(50, 36, 150, 104),
+        )
+    }
+
+    /**
+     * "Sızıntılı kontur" (cihaz hatası): iç/dış zemin aynı gri, kenarlarda koyu
+     * dış çizim ve oval çerçevenin alt-sağında bir boşluk. Exterior flood degrade
+     * koridordan (sıkıştırılmış/antialias kenar geçişi taklidi) boşluğa ulaşıp
+     * baloncuk zeminini exterior yapar; harfler interior'da izole kalır ve
+     * düzeltilmezse tamamı "duvar" sayılıp maske boş çıkar. Taban 200×140'ta
+     * çizilip piksel bilgisi korunarak 2× büyütülür (gerçek sayfa ölçeği).
+     */
+    fun leakyOutline(): RenderCleanFixture {
+        val bw = 200
+        val bh = 140
+        val base = IntArray(bw * bh) { GREY_GROUND }
+
+        // Kenarlarda koyu dış çizim (flood tohumları).
+        fill(base, bw, 0, 0, 44, 26, DARK_EDGE)
+        fill(base, bw, 156, 0, bw, 20, TEAL_EDGE)
+
+        // Degrade koridor: alt kenardan (koyu) ovalin alt-sağ boşluğuna (gri);
+        // komşu adım mesafeleri küçük olduğu için flood koridorda ilerleyebilir.
+        for (y in 96 until bh) {
+            val fraction = (bh - 1 - y).toFloat() / (bh - 1 - 96).toFloat()
+            val ch = (46 + (215 - 46) * fraction).toInt().coerceIn(0, 255)
+            val color = (0xFF shl 24) or (ch shl 16) or (ch shl 8) or ch
+            for (x in 128..130) base[y * bw + x] = color
+        }
+
+        // Denetimli boyutlu mini harf bloğu: O (kapalı delikli) + I (açık) +
+        // sıkı kutunun kenarlarına değen çizgiler. En büyük interior bileşeni
+        // (O gövde + deliği) kapalı-kontur eşiğinin altında kalmalıdır.
+        val letters = mutableSetOf<Int>()
+        val holes = mutableSetOf<Int>()
+        fun stroke(left: Int, top: Int, right: Int, bottom: Int) =
+            fill(base, bw, left, top, right, bottom, BLACK, letters)
+
+        stroke(82, 58, 84, 70) // O sol
+        stroke(90, 58, 92, 70) // O sağ
+        stroke(82, 58, 92, 60) // O üst
+        stroke(82, 68, 92, 70) // O alt
+        record(BubbleBox(84, 60, 90, 68), bw, holes)
+        stroke(104, 58, 106, 70) // I
+        stroke(72, 62, 75, 72) // sol kenar
+        stroke(125, 62, 128, 72) // sağ kenar
+        stroke(96, 52, 107, 55) // üst kenar
+        stroke(96, 85, 107, 88) // alt kenar
+        holes.removeAll(letters)
+
+        // Harf çevresinde iki kademeli antialias halkası: dış halka komşu
+        // adımlarla flood'a açık, iç halka baskın renkten yeterince uzak.
+        fun neighbors8(idx: Int): List<Int> {
+            val x = idx % bw
+            val y = idx / bw
+            val out = mutableListOf<Int>()
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx in 0 until bw && ny in 0 until bh) out += ny * bw + nx
+                }
+            }
+            return out
+        }
+
+        val ring1 = mutableSetOf<Int>()
+        for (idx in letters) {
+            for (nb in neighbors8(idx)) {
+                if (nb !in letters && nb !in holes) ring1 += nb
+            }
+        }
+        val ring2 = mutableSetOf<Int>()
+        for (idx in ring1) {
+            for (nb in neighbors8(idx)) {
+                if (nb !in letters && nb !in holes && nb !in ring1) {
+                    ring2 += nb
+                }
+            }
+        }
+        for (idx in ring2) base[idx] = AA_RING_2
+        for (idx in ring1) base[idx] = AA_RING_1
+
+        // 2× büyütme (en yakın komşu): kümeler birlikte taşınır.
+        val scale = 2
+        val w = bw * scale
+        val h = bh * scale
+        val pixels = IntArray(w * h)
+        for (y in 0 until bh) {
+            for (x in 0 until bw) {
+                val c = base[y * bw + x]
+                for (dy in 0 until scale) {
+                    for (dx in 0 until scale) {
+                        pixels[(y * scale + dy) * w + (x * scale + dx)] = c
+                    }
+                }
+            }
+        }
+
+        fun upscaleSet(src: Set<Int>): Set<Int> {
+            val out = mutableSetOf<Int>()
+            for (idx in src) {
+                val x = idx % bw
+                val y = idx / bw
+                for (dy in 0 until scale) {
+                    for (dx in 0 until scale) {
+                        out += (y * scale + dy) * w + (x * scale + dx)
+                    }
+                }
+            }
+            return out
+        }
+
+        // Çerçeve son ölçekte ince çizilir: asıl boşluk alt-sağda; karşıt küçük
+        // boşluk en büyük çerçeve parçasını kapalı-kontur eşiğinin (%2) altında
+        // tutar (gerçek sayfada da hat kuyruk birleşiminde bölünür).
+        val framePixels = mutableSetOf<Int>()
+        val fcx = 200.0
+        val fcy = 140.0
+        val frx = 100.0
+        val fry = 68.0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = (x - fcx) / frx
+                val dy = (y - fcy) / fry
+                val d = sqrt(dx * dx + dy * dy)
+                if (d > 0.98 && d <= 1.0) {
+                    val angle = atan2(y - fcy, x - fcx) * 180.0 / PI
+                    if (angle in 30.0..75.0 || angle in -165.0..-120.0) continue
+                    put(pixels, w, x, y, BLACK)
+                    framePixels += y * w + x
+                }
+            }
+        }
+
+        return RenderCleanFixture(
+            pixels = pixels,
+            width = w,
+            height = h,
+            letterPixels = upscaleSet(letters),
+            holePixels = upscaleSet(holes),
+            framePixels = framePixels,
+            tightRect = BubbleBox(144, 104, 256, 176),
+            ovalBox = BubbleBox(100, 72, 300, 208),
+            aaPixels = upscaleSet(ring1),
         )
     }
 }

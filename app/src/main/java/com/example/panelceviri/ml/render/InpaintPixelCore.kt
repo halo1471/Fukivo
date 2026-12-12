@@ -140,6 +140,19 @@ object InpaintPixelCore {
         val floodActive = exterior.any { it }
         val interior = BooleanArray(n) { !exterior[it] }
 
+        // Sızıntı durumu: kapalı kontur yokken exterior, kutu içindeki baskın
+        // renkli zemine sızmışsa (kontur boşluğu + aynı renk iç/dış zemin)
+        // harf bileşenleri bu yüzden duvar sanılmamalı; dilatasyon ve hedef
+        // hesabı da kutu içinde zemini interior kabul etmelidir.
+        fun inRect(x: Int, y: Int, pad: Int = 0): Boolean =
+            x in rect.left - pad until rect.right + pad &&
+                y in rect.top - pad until rect.bottom + pad
+
+        val leakedIntoRect = !enclosedRegion && (0 until n).any { i ->
+            exterior[i] && inRect(i % width, i / width) &&
+                colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE
+        }
+
         // 3) bgFlood: tohumlardan baskın renge yakın piksellere yayılma (çalışma alanı içinde).
         val bgFlood = floodSeeds(pixels, width, height, rect, workRect, dominantBg)
 
@@ -169,19 +182,28 @@ object InpaintPixelCore {
             rect = rect,
             frameLike = params.onnxBubble || params.contourVerified,
             protectOutsideRect = !floodActive,
+            ignoreRectExterior = leakedIntoRect,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
         //    2px büyüt (gri hale kalsın diye); renkli harflerde 3px. Çerçeve aşınmaz.
+        //    Sızıntıda kutu içindeki exterior pikseller de interior sayılır;
+        //    böylece dilatasyon ve nihai kapı harf çevresindeki antialias
+        //    bandında kesilmez (duvar yine hariç, yarıçap yine sınırlı).
         val mask = letterGlyph.copyOf()
-        val allowedPlain = BooleanArray(n) { i -> interior[i] && !wallMask[i] && !bgFlood[i] }
+        val interiorOrLeak = if (leakedIntoRect) {
+            BooleanArray(n) { i -> interior[i] || inRect(i % width, i / width) }
+        } else {
+            interior
+        }
+        val allowedPlain = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] && !bgFlood[i] }
         dilateInto(mask, allowedPlain, width, height, radius = 2)
-        val allowedColored = BooleanArray(n) { i -> interior[i] && !wallMask[i] }
+        val allowedColored = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] }
         dilateColoredInto(pixels, mask, allowedColored, width, height, radius = 3)
         for (i in 0 until n) {
             val x = i % width
             val y = i / width
-            mask[i] = mask[i] && interior[i] && inWork(x, y) && !wallMask[i]
+            mask[i] = mask[i] && interiorOrLeak[i] && inWork(x, y) && !wallMask[i]
         }
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
@@ -193,8 +215,18 @@ object InpaintPixelCore {
             params.contourVerified -> BubbleShapeKind.ELLIPSE
             else -> BubbleShapeKind.RECTANGLE
         }
+        // Hedef dikdörtgen: sızıntıda kutu içindeki zemin interior sayılır;
+        // aksi halde satır doluluğu düşüp iç dikdörtgen merkez yedeğe küçülür.
+        val interiorForTarget = if (leakedIntoRect && !params.contourVerified) {
+            BooleanArray(n) { i ->
+                interior[i] || (inRect(i % width, i / width) &&
+                    colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE)
+            }
+        } else {
+            interior
+        }
         val (targetRect, carved) = computeTargetRect(
-            interior = interior,
+            interior = interiorForTarget,
             width = width,
             height = height,
             rect = rect,
@@ -581,7 +613,15 @@ object InpaintPixelCore {
         rect: BubbleBox,
         frameLike: Boolean,
         protectOutsideRect: Boolean,
+        ignoreRectExterior: Boolean = false,
     ): Pair<BooleanArray, BooleanArray> {
+        // Sızıntıda kutu (+ yarıçap) içindeki exterior komşular duvar kanıtı
+        // sayılmaz; gerçek çerçeve kutu dışında exterior'a komşu kalmaya
+        // devam eder ve duvar sayılmayı sürdürür.
+        fun inRectExpanded(x: Int, y: Int, pad: Int): Boolean =
+            x in rect.left - pad until rect.right + pad &&
+                y in rect.top - pad until rect.bottom + pad
+
         fun adjacentToExterior(component: List<Int>): Boolean {
             for (i in component) {
                 val x = i % width
@@ -599,7 +639,11 @@ object InpaintPixelCore {
                     val nx = nb % width
                     val ny = nb / width
                     val onCropBorder = nx == 0 || ny == 0 || nx == width - 1 || ny == height - 1
-                    if (!onCropBorder && !interior[nb]) return true
+                    if (!onCropBorder && !interior[nb] &&
+                        !(ignoreRectExterior && inRectExpanded(nx, ny, pad = 1))
+                    ) {
+                        return true
+                    }
                 }
             }
             return false
@@ -616,7 +660,11 @@ object InpaintPixelCore {
                         val nx = x + dx
                         val ny = y + dy
                         if (nx !in 1 until width - 1 || ny !in 1 until height - 1) continue
-                        if (!interior[ny * width + nx]) return true
+                        if (!interior[ny * width + nx] &&
+                            !(ignoreRectExterior && inRectExpanded(nx, ny, radius))
+                        ) {
+                            return true
+                        }
                     }
                 }
             }
