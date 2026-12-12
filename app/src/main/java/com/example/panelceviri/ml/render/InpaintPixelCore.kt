@@ -97,9 +97,10 @@ object InpaintPixelCore {
         fun inWork(x: Int, y: Int) =
             x in workRect.left until workRect.right && y in workRect.top until workRect.bottom
 
-        // 2) Baskın arka plan rengi: interior çoğunluk rengi (tohum çoğunluğu
-        //    sıkı/çerçeveli kutularda harf+çerçeveye kayabilir, interior güvenilirdir).
-        val dominantBg = dominantFromInterior(pixels, width, height, interior, workRect)
+        // 2) Baskın arka plan rengi: yalnızca kutu içindeki interior çoğunluk rengi.
+        //    Dokulu sayfa çevresi flood'a takılmayıp "interior" kalsa bile histogramı
+        //    ele geçiremez; beyaz baloncuk beyaz, siyah zeminli kutu siyah kalır.
+        val dominantBg = dominantFromInterior(pixels, width, height, interior, rect, workRect)
 
         // 3) bgFlood: tohumlardan baskın renge yakın piksellere yayılma (çalışma alanı içinde).
         val bgFlood = floodSeeds(pixels, width, height, rect, workRect, dominantBg)
@@ -296,21 +297,49 @@ object InpaintPixelCore {
         return visited
     }
 
-    /** Interior çoğunluk rengi (FALLBACK sıkı kutularında tohumlar harfe denk gelebilir). */
-    private fun dominantFromInterior(pixels: IntArray, width: Int, height: Int, interior: BooleanArray, workRect: BubbleBox): Int {
+    /**
+     * Baskın arka plan rengi: **yalnızca kutu içindeki** interior piksellerin çoğunluğu.
+     *
+     * Eski davranış FALLBACK kutularında tüm kırpımı tarıyordu; dokulu/çizimli sayfa
+     * çevresi exterior flood'a takılmayınca "interior" sayılıp histogramı ele
+     * geçiriyor ve beyaz baloncukta siyah boya seçiliyordu. Histogram artık kutu ile
+     * sınırlı. Kutu içinde hiç interior piksel yoksa (tamamen dış sayılmış) kutu
+     * pikselleri, o da yoksa tohum tabanlı [dominantBackground] kullanılır.
+     */
+    private fun dominantFromInterior(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        interior: BooleanArray,
+        rect: BubbleBox,
+        workRect: BubbleBox,
+    ): Int {
         val counts = HashMap<Int, Int>()
         val sums = HashMap<Int, LongArray>()
-        for (y in workRect.top until workRect.bottom) {
-            for (x in workRect.left until workRect.right) {
-                val i = y * width + x
-                if (!interior[i]) continue
-                val c = pixels[i]
-                val key = ((c shr 16) and 0xF0) shl 20 or (((c shr 8) and 0xF0) shl 12) or ((c and 0xF0) shl 4)
-                counts[key] = (counts[key] ?: 0) + 1
-                val acc = sums.getOrPut(key) { LongArray(3) }
-                acc[0] += (c shr 16) and 0xFF
-                acc[1] += (c shr 8) and 0xFF
-                acc[2] += c and 0xFF
+
+        fun accumulate(x: Int, y: Int) {
+            val c = pixels[y * width + x]
+            val key = ((c shr 16) and 0xF0) shl 20 or (((c shr 8) and 0xF0) shl 12) or ((c and 0xF0) shl 4)
+            counts[key] = (counts[key] ?: 0) + 1
+            val acc = sums.getOrPut(key) { LongArray(3) }
+            acc[0] += (c shr 16) and 0xFF
+            acc[1] += (c shr 8) and 0xFF
+            acc[2] += c and 0xFF
+        }
+
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(left, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(top, height)
+        for (y in top until bottom) {
+            for (x in left until right) {
+                if (interior[y * width + x]) accumulate(x, y)
+            }
+        }
+        if (counts.isEmpty()) {
+            // Kutu tamamen exterior sayılmış: kutu pikselleri yine en güvenilir tahmindir.
+            for (y in top until bottom) {
+                for (x in left until right) accumulate(x, y)
             }
         }
         val bestKey = counts.maxByOrNull { it.value }?.key
@@ -465,31 +494,92 @@ object InpaintPixelCore {
 
         val erodedComps = componentsOf(eroded, width, height)
         val erodedIsWall = erodedComps.map { isWallEroded(it) }
-        val erodedIndexByPixel = IntArray(glyph.size) { -1 }
+        val seedKind = IntArray(glyph.size) { -1 } // -1 tohum yok, 0 harf, 1 duvar
         erodedComps.forEachIndexed { index, comp ->
-            for (p in comp) erodedIndexByPixel[p] = index
+            val kind = if (erodedIsWall[index]) 1 else 0
+            for (p in comp) seedKind[p] = kind
+        }
+
+        val comps = componentsOf(glyph, width, height)
+        val compId = IntArray(glyph.size) { -1 }
+        comps.forEachIndexed { index, comp ->
+            for (p in comp) compId[p] = index
         }
 
         val letterGlyph = BooleanArray(glyph.size)
         val wallMask = BooleanArray(glyph.size)
-        for (comp in componentsOf(glyph, width, height)) {
-            var hasWallSeed = false
-            var hasLetterSeed = false
+
+        // BFS mesafesi/sahibi bileşen başına yeniden kullanılır; yalnız o bileşenin
+        // pikselleri dokunulur ve sonunda sıfırlanır.
+        val distance = IntArray(glyph.size)
+        val ownerKind = IntArray(glyph.size)
+
+        comps.forEachIndexed { index, comp ->
+            fun addNeighbor(nb: Int, bit: Int, nextBits: HashMap<Int, Int>) {
+                if (compId[nb] != index || distance[nb] != 0) return
+                nextBits[nb] = (nextBits[nb] ?: 0) or bit
+            }
+
+            var hasSeed = false
             for (p in comp) {
-                val ei = erodedIndexByPixel[p]
-                if (ei >= 0) {
-                    if (erodedIsWall[ei]) hasWallSeed = true else hasLetterSeed = true
+                if (seedKind[p] >= 0) {
+                    hasSeed = true
+                    break
                 }
             }
-            val wall = when {
-                hasWallSeed -> true
-                hasLetterSeed -> false
-                else -> isWall(comp)
+            if (!hasSeed) {
+                // Erozyonda tamamen kaybolan ince gövde: bileşen bütünlüğüyle karar ver.
+                val wall = isWall(comp)
+                for (p in comp) {
+                    if (wall) wallMask[p] = true else letterGlyph[p] = true
+                }
+                return@forEachIndexed
             }
+
+            // Çok kaynaklı BFS: her piksel glif içinde en yakın tohuma atanır.
+            // Aynı mesafede hem duvar hem harf tohumuna eşit uzaksa duvar kazanır
+            // (çerçeve asla aşınmasın); böylece köprüyle çerçeveye bağlı harfler
+            // kendi bölgelerinde temizlenir, çerçeve korunur.
+            var frontier = ArrayList<Int>()
             for (p in comp) {
-                if (wall) wallMask[p] = true else letterGlyph[p] = true
+                val k = seedKind[p]
+                if (k >= 0) {
+                    distance[p] = 1
+                    ownerKind[p] = k
+                    frontier.add(p)
+                }
+            }
+            var level = 1
+            while (frontier.isNotEmpty()) {
+                val nextBits = HashMap<Int, Int>(frontier.size * 2)
+                for (p in frontier) {
+                    val x = p % width
+                    val y = p / width
+                    val bit = if (ownerKind[p] == 1) 2 else 1
+                    if (x > 0) addNeighbor(p - 1, bit, nextBits)
+                    if (x < width - 1) addNeighbor(p + 1, bit, nextBits)
+                    if (y > 0) addNeighbor(p - width, bit, nextBits)
+                    if (y < height - 1) addNeighbor(p + width, bit, nextBits)
+                }
+                if (nextBits.isEmpty()) break
+                val next = ArrayList<Int>(nextBits.size)
+                for ((nb, bits) in nextBits) {
+                    distance[nb] = level + 1
+                    // bits == 1 → yalnız harf; 2 veya 3 (beraberlik) → duvar.
+                    ownerKind[nb] = if (bits == 1) 0 else 1
+                    next.add(nb)
+                }
+                frontier = next
+                level++
+            }
+
+            for (p in comp) {
+                if (ownerKind[p] == 1) wallMask[p] = true else letterGlyph[p] = true
+                distance[p] = 0
+                ownerKind[p] = 0
             }
         }
+
         return letterGlyph to wallMask
     }
 
@@ -570,7 +660,10 @@ object InpaintPixelCore {
                 }
             }
         }
-        val flatness = if (near + mid == 0) 1f else near.toFloat() / (near + mid)
+        // near == 0: kutu içinde baskın renge yakın piksel yok → renk tahmini güvenilmez.
+        // Eski dejenerasyon burada SOLID (düz) seçip yanlış renkle boyuyordu; TELEA'ya bırak.
+        if (near == 0) return CleanMethod.TELEA
+        val flatness = near.toFloat() / (near + mid)
         return if (flatness >= 0.90f) CleanMethod.SOLID else CleanMethod.TELEA
     }
 

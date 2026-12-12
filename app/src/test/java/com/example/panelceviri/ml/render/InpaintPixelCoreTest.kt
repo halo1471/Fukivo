@@ -344,4 +344,69 @@ class InpaintPixelCoreTest {
         assertCleanCoverage(fixture, result, "ONNX")
         assertEquals(BubbleShapeKind.OVAL_BUBBLE, result.shape)
     }
+
+    // ---- Dokulu/koyu sayfa çevresi: baskın renk kutu içinden gelmeli ----
+
+    private fun assertNearWhite(label: String, argb: Int) {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        assertTrue("$label: baskın renk beyaza yakin olmali (RGB=$r,$g,$b)", r >= 230 && g >= 230 && b >= 230)
+    }
+
+    private fun assertNearBlack(label: String, argb: Int) {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        assertTrue("$label: baskın renk koyu olmali (RGB=$r,$g,$b)", r <= 40 && g <= 40 && b <= 40)
+    }
+
+    private fun assertFixtureMasked(fixture: RenderCleanFixture, result: InpaintCoreResult, label: String) {
+        val lettersMasked = fixture.letterPixels.count { result.mask[it] }
+        val fraction = lettersMasked.toFloat() / fixture.letterPixels.size.coerceAtLeast(1)
+        assertTrue(
+            "$label: harf temizligi %95 olmali (gercek: ${"%.3f".format(fraction)})",
+            fraction >= 0.95f,
+        )
+        val frameMasked = fixture.framePixels.count { result.mask[it] }
+        assertTrue("$label: cerceve korunmali (maskeli: $frameMasked)", frameMasked == 0)
+        // Delikler maskelenebilir (dilatasyon); önemli olan baskın renkle dolması,
+        // yani siyah boyanmaması. Renk kontrolü piksel-gerçek testinde yapılır.
+    }
+
+    @Test
+    fun `dokulu koyu cevrede beyaz baloncukta dominant beyaz kalir fallback`() {
+        val fixture = RenderCleanFixtures.forward()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
+        )
+        assertNearWhite("FALLBACK", result.dominantBg)
+        assertEquals(CleanMethod.SOLID, result.method)
+        assertFixtureMasked(fixture, result, "FALLBACK")
+    }
+
+    @Test
+    fun `dokulu koyu cevrede beyaz baloncukta dominant beyaz kalir onnx`() {
+        val fixture = RenderCleanFixtures.forward()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.ovalBox, onnxBubble = true),
+        )
+        assertNearWhite("ONNX", result.dominantBg)
+        assertEquals(CleanMethod.SOLID, result.method)
+        assertFixtureMasked(fixture, result, "ONNX")
+    }
+
+    @Test
+    fun `ters fixture siyah zemin acik harfler dominant koyu kalir`() {
+        val fixture = RenderCleanFixtures.inverse()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
+        )
+        assertNearBlack("TERS", result.dominantBg)
+        assertEquals(CleanMethod.SOLID, result.method)
+        assertFixtureMasked(fixture, result, "TERS")
+    }
 }
