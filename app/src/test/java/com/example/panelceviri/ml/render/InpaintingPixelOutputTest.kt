@@ -138,4 +138,68 @@ class InpaintingPixelOutputTest {
         val framePainted = fixture.framePixels.count { alpha(fixture.patchColor(result, it)) != 0 }
         assertEquals("cerceve seffaf kalmali", 0, framePainted)
     }
+
+    @Test
+    fun `buyuk beyaz baloncuk icinde harfler beyaz opak delikler siyah degil`() = runBlocking {
+        val fixture = RenderCleanFixtures.bigWhiteBubble()
+        val file = writePage(fixture)
+        val result = FakeInpainter().inpaint(
+            file.absolutePath,
+            bubble(file, fixture.tightRect),
+            CleanMethod.AUTO,
+        )
+        requireNotNull(result) { "yama uretilmeli" }
+        assertEquals(CleanMethod.SOLID, result.method)
+
+        var cleanWhite = 0
+        for (index in fixture.letterPixels) {
+            val c = fixture.patchColor(result, index)
+            if (alpha(c) == 255 && red(c) >= 230 && green(c) >= 230 && blue(c) >= 230) {
+                cleanWhite++
+            }
+        }
+        val fraction = cleanWhite.toFloat() / fixture.letterPixels.size.coerceAtLeast(1)
+        assertTrue(
+            "beyaz baloncukta harfler beyaz opak boyanmali (gercek: ${"%.3f".format(fraction)})",
+            fraction >= 0.95f,
+        )
+
+        val holesBlack = fixture.holePixels.count { index ->
+            val c = fixture.patchColor(result, index)
+            alpha(c) == 255 && red(c) < 128 && green(c) < 128 && blue(c) < 128
+        }
+        assertEquals("A/B/O/D ic delikleri siyaha boyanmamali", 0, holesBlack)
+    }
+
+    @Test
+    fun `siyah bant icinde acik harfler koyu opak boyanir`() = runBlocking {
+        val fixture = RenderCleanFixtures.blackBand()
+        val file = writePage(fixture)
+        val result = FakeInpainter().inpaint(
+            file.absolutePath,
+            bubble(file, fixture.tightRect),
+            CleanMethod.AUTO,
+        )
+        requireNotNull(result) { "yama uretilmeli" }
+        assertEquals(CleanMethod.SOLID, result.method)
+
+        var cleanDark = 0
+        for (index in fixture.letterPixels) {
+            val c = fixture.patchColor(result, index)
+            if (alpha(c) == 255 && red(c) <= 40 && green(c) <= 40 && blue(c) <= 40) {
+                cleanDark++
+            }
+        }
+        val fraction = cleanDark.toFloat() / fixture.letterPixels.size.coerceAtLeast(1)
+        assertTrue(
+            "siyah bantta harfler koyu opak boyanmali (gercek: ${"%.3f".format(fraction)})",
+            fraction >= 0.95f,
+        )
+
+        val holesLight = fixture.holePixels.count { index ->
+            val c = fixture.patchColor(result, index)
+            alpha(c) == 255 && red(c) >= 128 && green(c) >= 128 && blue(c) >= 128
+        }
+        assertEquals("siyah bantta delikler acik renge boyanmamali", 0, holesLight)
+    }
 }

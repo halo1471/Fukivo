@@ -44,6 +44,7 @@ object RenderCleanFixtures {
     private const val INVERSE_BASE = 0xFFE6E6E6.toInt()
     private const val INVERSE_FRAME = 0xFF808080.toInt()
     private const val INVERSE_LETTER = 0xFFF0F0F0.toInt()
+    private const val YELLOW = 0xFFFFD700.toInt()
 
     private fun put(pixels: IntArray, width: Int, x: Int, y: Int, color: Int) {
         pixels[y * width + x] = color
@@ -73,6 +74,70 @@ object RenderCleanFixtures {
                 into.add(y * width + x)
             }
         }
+    }
+
+    /**
+     * Sıkı kutu içindeki harf bloğu: açık (I/W/S) ve kapalı delikli (A/B/O/D)
+     * harfler + kutunun dört kenarına değen ince çizgiler. Koordinatlar 200×140
+     * tuvalde (72,52)-(128,88) sıkı kutusuna göredir.
+     */
+    private fun drawLetterBlock(
+        pixels: IntArray,
+        w: Int,
+        color: Int,
+        letters: MutableSet<Int>,
+        holes: MutableSet<Int>,
+    ) {
+        fun stroke(left: Int, top: Int, right: Int, bottom: Int) =
+            fill(pixels, w, left, top, right, bottom, color, letters)
+
+        // Açık harfler (I / W / S).
+        stroke(75, 55, 78, 67) // I
+        stroke(83, 55, 85, 67) // W sol
+        stroke(87, 55, 89, 67)
+        stroke(91, 55, 93, 67)
+        stroke(95, 55, 97, 67) // W sağ
+        stroke(100, 55, 110, 57) // S üst
+        stroke(100, 57, 102, 61) // S sol
+        stroke(100, 61, 110, 63) // S orta
+        stroke(108, 63, 110, 67) // S sağ
+        stroke(100, 67, 110, 69) // S alt
+
+        // Kapalı harfler (A / B / O / D) — delikleri kaydet.
+        // A
+        stroke(73, 72, 85, 74)
+        stroke(73, 72, 75, 86)
+        stroke(83, 72, 85, 86)
+        stroke(73, 79, 85, 81)
+        record(BubbleBox(75, 74, 83, 79), w, holes)
+        // B (iki delik)
+        stroke(89, 72, 91, 86)
+        stroke(89, 72, 99, 74)
+        stroke(89, 78, 99, 80)
+        stroke(89, 84, 99, 86)
+        stroke(97, 72, 99, 86)
+        record(BubbleBox(91, 74, 97, 78), w, holes)
+        record(BubbleBox(91, 80, 97, 84), w, holes)
+        // O
+        stroke(104, 72, 106, 86)
+        stroke(114, 72, 116, 86)
+        stroke(104, 72, 116, 74)
+        stroke(104, 84, 116, 86)
+        record(BubbleBox(106, 74, 114, 84), w, holes)
+        // D
+        stroke(118, 72, 120, 86)
+        stroke(118, 72, 128, 74)
+        stroke(118, 84, 128, 86)
+        stroke(126, 74, 128, 84)
+        record(BubbleBox(120, 74, 126, 84), w, holes)
+
+        // Sıkı kutunun kenarlarına değen ince harf çizgileri.
+        stroke(72, 60, 75, 70) // sol kenar
+        stroke(125, 60, 128, 70) // sağ kenar
+        stroke(95, 52, 106, 55) // üst kenar
+        stroke(95, 85, 106, 88) // alt kenar
+
+        holes.removeAll(letters)
     }
 
     fun forward(): RenderCleanFixture {
@@ -127,56 +192,8 @@ object RenderCleanFixtures {
 
         val letters = mutableSetOf<Int>()
         val holes = mutableSetOf<Int>()
-        fun stroke(left: Int, top: Int, right: Int, bottom: Int) =
-            fill(pixels, w, left, top, right, bottom, BLACK, letters)
+        drawLetterBlock(pixels, w, BLACK, letters, holes)
 
-        // Açık harfler (I / W / S).
-        stroke(75, 55, 78, 67) // I
-        stroke(83, 55, 85, 67) // W sol
-        stroke(87, 55, 89, 67)
-        stroke(91, 55, 93, 67)
-        stroke(95, 55, 97, 67) // W sağ
-        stroke(100, 55, 110, 57) // S üst
-        stroke(100, 57, 102, 61) // S sol
-        stroke(100, 61, 110, 63) // S orta
-        stroke(108, 63, 110, 67) // S sağ
-        stroke(100, 67, 110, 69) // S alt
-
-        // Kapalı harfler (A / B / O / D) — delikleri kaydet.
-        // A
-        stroke(73, 72, 85, 74)
-        stroke(73, 72, 75, 86)
-        stroke(83, 72, 85, 86)
-        stroke(73, 79, 85, 81)
-        record(BubbleBox(75, 74, 83, 79), w, holes)
-        // B (iki delik)
-        stroke(89, 72, 91, 86)
-        stroke(89, 72, 99, 74)
-        stroke(89, 78, 99, 80)
-        stroke(89, 84, 99, 86)
-        stroke(97, 72, 99, 86)
-        record(BubbleBox(91, 74, 97, 78), w, holes)
-        record(BubbleBox(91, 80, 97, 84), w, holes)
-        // O
-        stroke(104, 72, 106, 86)
-        stroke(114, 72, 116, 86)
-        stroke(104, 72, 116, 74)
-        stroke(104, 84, 116, 86)
-        record(BubbleBox(106, 74, 114, 84), w, holes)
-        // D
-        stroke(118, 72, 120, 86)
-        stroke(118, 72, 128, 74)
-        stroke(118, 84, 128, 86)
-        stroke(126, 74, 128, 84)
-        record(BubbleBox(120, 74, 126, 84), w, holes)
-
-        // Sıkı kutunun kenarlarına değen ince harf çizgileri.
-        stroke(72, 60, 75, 70) // sol kenar
-        stroke(125, 60, 128, 70) // sağ kenar
-        stroke(95, 52, 106, 55) // üst kenar
-        stroke(95, 85, 106, 88) // alt kenar
-
-        holes.removeAll(letters)
         return RenderCleanFixture(
             pixels = pixels,
             width = w,
@@ -242,6 +259,55 @@ object RenderCleanFixtures {
             framePixels = framePixels,
             tightRect = BubbleBox(62, 44, 98, 76),
             ovalBox = BubbleBox(40, 32, 120, 88),
+        )
+    }
+
+    /**
+     * "Büyük beyaz baloncuk içi": kırpımın 4 kenarı da tamamen beyaz; kırpımda
+     * siyah oval çerçeve YOK. Ortada siyah A/B/O/D/I/W/S harfleri. Cihazdaki
+     * hatanın asıl senaryosu: flood beyaz zeminin tamamını exterior yapmamalı,
+     * dominant beyaz kalmalı ve harfler (delikler değil) temizlenmeli.
+     */
+    fun bigWhiteBubble(): RenderCleanFixture {
+        val w = 200
+        val h = 140
+        val pixels = IntArray(w * h) { WHITE }
+        val letters = mutableSetOf<Int>()
+        val holes = mutableSetOf<Int>()
+        drawLetterBlock(pixels, w, BLACK, letters, holes)
+        return RenderCleanFixture(
+            pixels = pixels,
+            width = w,
+            height = h,
+            letterPixels = letters,
+            holePixels = holes,
+            framePixels = emptySet(),
+            tightRect = BubbleBox(72, 52, 128, 88),
+            ovalBox = BubbleBox(50, 36, 150, 104),
+        )
+    }
+
+    /**
+     * "Siyah bant içi": kırpımın 4 kenarı da tamamen siyah; ortada sarı harfler.
+     * Flood siyah bandı exterior yapmamalı, dominant siyah kalmalı ve açık
+     * harfler koyu opak temizlenmeli.
+     */
+    fun blackBand(): RenderCleanFixture {
+        val w = 200
+        val h = 140
+        val pixels = IntArray(w * h) { BLACK }
+        val letters = mutableSetOf<Int>()
+        val holes = mutableSetOf<Int>()
+        drawLetterBlock(pixels, w, YELLOW, letters, holes)
+        return RenderCleanFixture(
+            pixels = pixels,
+            width = w,
+            height = h,
+            letterPixels = letters,
+            holePixels = holes,
+            framePixels = emptySet(),
+            tightRect = BubbleBox(72, 52, 128, 88),
+            ovalBox = BubbleBox(50, 36, 150, 104),
         )
     }
 }

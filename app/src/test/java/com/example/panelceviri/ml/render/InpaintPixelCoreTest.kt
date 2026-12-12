@@ -409,4 +409,28 @@ class InpaintPixelCoreTest {
         assertEquals(CleanMethod.SOLID, result.method)
         assertFixtureMasked(fixture, result, "TERS")
     }
+
+    @Test
+    fun `buyuk beyaz baloncuk icinde dominant beyaz kalir harfler temizlenir`() {
+        val fixture = RenderCleanFixtures.bigWhiteBubble()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
+        )
+        assertNearWhite("BEYAZ BALONCUK", result.dominantBg)
+        assertEquals(CleanMethod.SOLID, result.method)
+        assertFixtureMasked(fixture, result, "BEYAZ BALONCUK")
+    }
+
+    @Test
+    fun `siyah bant icinde dominant siyah kalir acik harfler temizlenir`() {
+        val fixture = RenderCleanFixtures.blackBand()
+        val result = InpaintPixelCore.compute(
+            fixture.pixels, fixture.width, fixture.height,
+            InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
+        )
+        assertNearBlack("SIYAH BANT", result.dominantBg)
+        assertEquals(CleanMethod.SOLID, result.method)
+        assertFixtureMasked(fixture, result, "SIYAH BANT")
+    }
 }

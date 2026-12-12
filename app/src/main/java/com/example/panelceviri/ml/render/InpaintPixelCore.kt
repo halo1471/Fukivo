@@ -38,9 +38,11 @@ data class InpaintCoreResult(
 /**
  * Temizleme çekirdeği (saf Kotlin, OpenCV/Bitmap bağımlılığı yok).
  *
- * Sıra: dış sınırdan exterior flood → 5×5 çoklu tohumlu bgFlood → interior
- * glif kümesi → 2px dengeli (açma) erozyon + kenar-bağlı bileşen filtresi →
- * 3px renkli harf dilatasyonu. Parlaklık bazlı duvar atlaması yapılmaz;
+ * Sıra: kaba (filtresiz) exterior flood ile kapalı kontur tespiti → baskın arka plan
+ * (kapalı kontur varsa interior, yoksa ham kutu histogramı) → dominanttan farklı
+ * kenarlardan exterior flood → 5×5 çoklu tohumlu bgFlood → interior glif kümesi →
+ * 2px dengeli (açma) erozyon + kenar-bağlı bileşen filtresi → 3px renkli harf
+ * dilatasyonu. Parlaklık bazlı duvar atlaması yapılmaz;
  * yalnızca gerçek bağlı kontur bileşenleri (borderConnectedWallMask) ve
  * removedContourMask korunur, tüm izole iç harf gövdeleri maskelenir (#30).
  */
@@ -51,6 +53,13 @@ object InpaintPixelCore {
     const val BG_TOLERANCE = 48f
     const val GLYPH_TOLERANCE = 56f
     const val COLORED_CHROMA = 28
+
+    /**
+     * Exterior flood sonrası "gerçek interior bölgesi" eşiği: en büyük interior
+     * bileşeni kırpımın bu oranından küçükse flood yalnız ince harf gövdelerini
+     * bırakmıştır, yani kapalı kontur yoktur ve flood zemini yutmuştur.
+     */
+    const val ENCLOSED_REGION_MIN_FRACTION = 0.02f
 
     fun exteriorTolerance(fallbackLike: Boolean): Float =
         if (fallbackLike) BASE_EXTERIOR_TOLERANCE * FALLBACK_TOLERANCE_FACTOR
@@ -87,20 +96,49 @@ object InpaintPixelCore {
         val n = width * height
         val rect = params.bubbleRect
 
-        // 1) Exterior flood: kırpım sınırlarından komşu-benzerlik ile yayılır.
-        val exterior = floodFromBorders(pixels, width, height, exteriorTolerance(params.fallbackLike))
-        val interior = BooleanArray(n) { !exterior[it] }
-
         // Çalışma alanı: FALLBACK benzeri kutularda sıkı kutu yerine genişletilmiş
         // kırpım bağlamı (harf taşmaları da temizlensin); ONNX'te baloncuk kutusu.
         val workRect = if (params.fallbackLike) BubbleBox(0, 0, width, height) else rect
         fun inWork(x: Int, y: Int) =
             x in workRect.left until workRect.right && y in workRect.top until workRect.bottom
 
-        // 2) Baskın arka plan rengi: yalnızca kutu içindeki interior çoğunluk rengi.
-        //    Dokulu sayfa çevresi flood'a takılmayıp "interior" kalsa bile histogramı
-        //    ele geçiremez; beyaz baloncuk beyaz, siyah zeminli kutu siyah kalır.
-        val dominantBg = dominantFromInterior(pixels, width, height, interior, rect, workRect)
+        // 1) Kaba (tohum filtresiz) flood: kırpım kenarlarından yayılan dış alan.
+        //    Bu sonuç iki soruyu yanıtlar: kapalı bir baloncuk konturu var mı ve
+        //    flood baloncuk zeminini yuttu mu?
+        val tolerance = exteriorTolerance(params.fallbackLike)
+        val roughExterior = floodFromBorders(pixels, width, height, tolerance, dominantBg = null)
+        val roughInterior = BooleanArray(n) { !roughExterior[it] }
+
+        // Kaba flood geriye ince harf gövdelerinden başka bir bölge bırakmadıysa
+        // (en büyük interior bileşeni kırpımın %2'sinden küçükse) kırpım kenarları da
+        // baloncuk zeminindendi: flood zemini "exterior" saymış, interior tabanlı
+        // baskın renk yalnız mürekkebi (harfleri/delikleri) gösterir.
+        val enclosedRegion = hasComponentAtLeast(
+            roughInterior,
+            width,
+            height,
+            limit = max(16, (n * ENCLOSED_REGION_MIN_FRACTION).toInt()),
+        )
+
+        // 2) Baskın arka plan rengi.
+        //    - Kapalı kontur varsa flood zemini kesmiştir; baskın renk güvenilir biçimde
+        //      interior ∩ kutu çoğunluğudur (dokulu sayfa çevresi histogramı ele geçirmez).
+        //    - Kontur yoksa (kırpım büyük baloncuğun/siyah bandın içinde) hayatta kalan
+        //      interior yalnız harflerdir; baskın renk kutunun HAM histogramından alınır
+        //      (metin kutusunda piksellerin çoğunluğu her zaman arka plandır).
+        val dominantBg: Int
+        val exterior: BooleanArray
+        if (enclosedRegion) {
+            dominantBg = dominantFromInterior(pixels, width, height, roughInterior, rect, workRect)
+            exterior = roughExterior
+        } else {
+            dominantBg = dominantFromRect(pixels, width, height, rect, workRect)
+            // Kenarlar dominant renkteyse hiç tohum olmaz: zemin yanlışlıkla exterior
+            // sayılmaz; interior tüm çalışma alanı kalır ve bgFlood zemini doldurur.
+            exterior = floodFromBorders(pixels, width, height, tolerance, dominantBg)
+        }
+        val floodActive = exterior.any { it }
+        val interior = BooleanArray(n) { !exterior[it] }
 
         // 3) bgFlood: tohumlardan baskın renge yakın piksellere yayılma (çalışma alanı içinde).
         val bgFlood = floodSeeds(pixels, width, height, rect, workRect, dominantBg)
@@ -120,6 +158,8 @@ object InpaintPixelCore {
         // 6) Bileşen sınıflandırması: duvar = exterior'a bitişik bileşenler ve
         //    (yalnızca ONNX/doğrulanmış konturda) kutu kenarına değenler. Sıkı
         //    FREE_TEXT kutusunda kenara değen harfler duvar sayılmaz.
+        //    Flood hiç çalışmadıysa (kenarlar dominant renkte) kutu dışında kalan glif
+        //    bileşenleri gerçek baloncuk çerçevesidir; silinmemeleri için duvar sayılır.
         val (letterGlyph, wallMask) = classifyGlyphMask(
             glyph = glyph,
             eroded = eroded,
@@ -128,6 +168,7 @@ object InpaintPixelCore {
             height = height,
             rect = rect,
             frameLike = params.onnxBubble || params.contourVerified,
+            protectOutsideRect = !floodActive,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
@@ -187,14 +228,28 @@ object InpaintPixelCore {
         return max(r, max(g, b)) - min(r, min(g, b))
     }
 
-    private fun floodFromBorders(pixels: IntArray, width: Int, height: Int, tolerance: Float): BooleanArray {
+    /**
+     * Kırpım sınırlarından exterior flood.
+     *
+     * [dominantBg] verilirse yalnızca kenarda o renkten **farklı** pikseller tohumlanır:
+     * kenarlar baloncuk zeminiyle aynıysa (büyük beyaz/siyah baloncuğun içindeki kırpım)
+     * hiç tohum olmaz ve zemin yanlışlıkla "exterior" sayılmaz. [dominantBg] null ise
+     * tüm kenar pikselleri tohumlanır (kaba flood: kapalı kontur tespiti için).
+     */
+    private fun floodFromBorders(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        tolerance: Float,
+        dominantBg: Int?,
+    ): BooleanArray {
         val visited = BooleanArray(width * height)
         val queue = ArrayDeque<Int>()
         fun seed(i: Int) {
-            if (!visited[i]) {
-                visited[i] = true
-                queue.addLast(i)
-            }
+            if (visited[i]) return
+            if (dominantBg != null && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) return
+            visited[i] = true
+            queue.addLast(i)
         }
         for (x in 0 until width) {
             seed(x)
@@ -298,13 +353,58 @@ object InpaintPixelCore {
     }
 
     /**
+     * Baskın arka plan rengi: **kutunun ham piksel histogramı** (interior filtresi yok).
+     *
+     * Metin kutusunda piksellerin çoğunluğu (%70-85) arka plandır: beyaz baloncukta
+     * beyaz, siyah bantta siyah. Interior'a bağlı histogram, kırpım kenarları baloncuk
+     * zeminiyle aynı renkteyse (flood tüm zemini exterior sayar) yalnız harf gövdelerini
+     * ve kapalı harf deliklerini görüp yanlış renk (mürekkep) seçiyordu. Kutu tamamen
+     * boşsa tohum tabanlı [dominantBackground] kullanılır.
+     */
+    private fun dominantFromRect(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        workRect: BubbleBox,
+    ): Int {
+        val counts = HashMap<Int, Int>()
+        val sums = HashMap<Int, LongArray>()
+
+        fun accumulate(x: Int, y: Int) {
+            val c = pixels[y * width + x]
+            val key = ((c shr 16) and 0xF0) shl 20 or (((c shr 8) and 0xF0) shl 12) or ((c and 0xF0) shl 4)
+            counts[key] = (counts[key] ?: 0) + 1
+            val acc = sums.getOrPut(key) { LongArray(3) }
+            acc[0] += (c shr 16) and 0xFF
+            acc[1] += (c shr 8) and 0xFF
+            acc[2] += c and 0xFF
+        }
+
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(left, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(top, height)
+        for (y in top until bottom) {
+            for (x in left until right) accumulate(x, y)
+        }
+        val bestKey = counts.maxByOrNull { it.value }?.key
+            ?: return dominantBackground(pixels, width, height, workRect)
+        val acc = sums.getValue(bestKey)
+        val count = counts.getValue(bestKey).toLong()
+        val r = (acc[0] / count).toInt().coerceIn(0, 255)
+        val g = (acc[1] / count).toInt().coerceIn(0, 255)
+        val b = (acc[2] / count).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /**
      * Baskın arka plan rengi: **yalnızca kutu içindeki** interior piksellerin çoğunluğu.
      *
-     * Eski davranış FALLBACK kutularında tüm kırpımı tarıyordu; dokulu/çizimli sayfa
-     * çevresi exterior flood'a takılmayınca "interior" sayılıp histogramı ele
-     * geçiriyor ve beyaz baloncukta siyah boya seçiliyordu. Histogram artık kutu ile
-     * sınırlı. Kutu içinde hiç interior piksel yoksa (tamamen dış sayılmış) kutu
-     * pikselleri, o da yoksa tohum tabanlı [dominantBackground] kullanılır.
+     * Kapalı baloncuk konturu varsa exterior flood zemini keser; bu durumda interior
+     * gerçek baloncuk zeminini içerir ve dokulu/çizimli sayfa çevresi histogramı ele
+     * geçiremez. Kontur yoksa (flood zemini yuttuysa) interior yalnız harf gövdelerini
+     * bırakır; o durumda [compute] ham kutu histogramını ([dominantFromRect]) kullanır.
      */
     private fun dominantFromInterior(
         pixels: IntArray,
@@ -385,6 +485,49 @@ object InpaintPixelCore {
         return out
     }
 
+    /**
+     * [mask] içinde [limit] pikselden büyük bir bağlı bileşen var mı?
+     *
+     * Exterior flood sonrası interior yalnızca ince harf gövdelerinden oluşuyorsa
+     * (kapalı kontur bırakmadıysa) false döner. Eşik aşıldığında arama erken biter.
+     */
+    private fun hasComponentAtLeast(mask: BooleanArray, width: Int, height: Int, limit: Int): Boolean {
+        if (limit <= 0) return mask.any { it }
+        val seen = BooleanArray(mask.size)
+        val stack = IntArray(mask.size)
+        for (start in mask.indices) {
+            if (!mask[start] || seen[start]) continue
+            var size = 0
+            var top = 0
+            stack[top++] = start
+            seen[start] = true
+            while (top > 0) {
+                val i = stack[--top]
+                size++
+                val x = i % width
+                val y = i / width
+                if (x > 0 && mask[i - 1] && !seen[i - 1]) {
+                    seen[i - 1] = true
+                    stack[top++] = i - 1
+                }
+                if (x < width - 1 && mask[i + 1] && !seen[i + 1]) {
+                    seen[i + 1] = true
+                    stack[top++] = i + 1
+                }
+                if (y > 0 && mask[i - width] && !seen[i - width]) {
+                    seen[i - width] = true
+                    stack[top++] = i - width
+                }
+                if (y < height - 1 && mask[i + width] && !seen[i + width]) {
+                    seen[i + width] = true
+                    stack[top++] = i + width
+                }
+            }
+            if (size >= limit) return true
+        }
+        return false
+    }
+
     private fun componentsOf(source: BooleanArray, width: Int, height: Int): List<List<Int>> {
         val seen = BooleanArray(source.size)
         val result = mutableListOf<List<Int>>()
@@ -424,6 +567,10 @@ object InpaintPixelCore {
      * çerçeve benzeri kutularda (ONNX BUBBLE / doğrulanmış kontur) kutu kenar
      * bandına değen bileşen. Erozyon çekirdekleri sınıflandırmada köprü kırıcıdır;
      * ince gövdeler orijinal bileşen üzerinden harf sayılır.
+     *
+     * [protectOutsideRect] (flood hiç çalışmadığında) kutuyla kesişmeyen glif
+     * bileşenlerini duvar sayar: baloncuk zemini kırpım kenarlarıyla aynı renkteyse
+     * exterior yoktur, kutu dışındaki gerçek çerçeve yanlışlıkla silinmemelidir.
      */
     private fun classifyGlyphMask(
         glyph: BooleanArray,
@@ -433,6 +580,7 @@ object InpaintPixelCore {
         height: Int,
         rect: BubbleBox,
         frameLike: Boolean,
+        protectOutsideRect: Boolean,
     ): Pair<BooleanArray, BooleanArray> {
         fun adjacentToExterior(component: List<Int>): Boolean {
             for (i in component) {
@@ -486,11 +634,21 @@ object InpaintPixelCore {
             return false
         }
 
+        fun outsideRect(component: List<Int>): Boolean = component.none { i ->
+            val x = i % width
+            val y = i / width
+            x in rect.left until rect.right && y in rect.top until rect.bottom
+        }
+
         fun isWall(component: List<Int>): Boolean =
-            adjacentToExterior(component) || (frameLike && touchesRectBand(component))
+            adjacentToExterior(component) ||
+                (frameLike && touchesRectBand(component)) ||
+                (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
-            adjacentToExteriorDilated(component) || (frameLike && touchesRectBand(component))
+            adjacentToExteriorDilated(component) ||
+                (frameLike && touchesRectBand(component)) ||
+                (protectOutsideRect && outsideRect(component))
 
         val erodedComps = componentsOf(eroded, width, height)
         val erodedIsWall = erodedComps.map { isWallEroded(it) }
