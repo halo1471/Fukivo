@@ -1,6 +1,9 @@
 package com.example.panelceviri.ml.ocr
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import com.example.panelceviri.domain.analysis.SourceLang
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -42,8 +45,43 @@ object MlKitRecognizers {
 
     fun create(lang: SourceLang): TextRecognizer = TextRecognition.getClient(optionsFor(lang))
 
-    suspend fun process(recognizer: TextRecognizer, bitmap: Bitmap): Text =
-        recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
+    /**
+     * ML Kit'in 32 px alt sınırına karşı koruma: bitmap yeterince büyükse
+     * aynen (kopyasız) döner; bir boyutu küçükse beyaz tuval üzerinde
+     * ortalanmış padding'li geçici bitmap üretir. Boş/recycle edilmiş
+     * bitmap'te null döner (çağıran InputImage oluşturmamalıdır).
+     * Dönen geçici bitmap'in sahipliği çağırandadır.
+     */
+    fun ensureMlKitMinSize(bitmap: Bitmap, minPx: Int = 32): Bitmap? {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        if (bitmap.width >= minPx && bitmap.height >= minPx) return bitmap
+        val targetWidth = maxOf(bitmap.width, minPx)
+        val targetHeight = maxOf(bitmap.height, minPx)
+        val padded = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(padded)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(
+            bitmap,
+            (targetWidth - bitmap.width) / 2f,
+            (targetHeight - bitmap.height) / 2f,
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        return padded
+    }
+
+    /**
+     * Tek ML Kit giriş noktası. Küçük/boş bitmap'ler [ensureMlKitMinSize] ile
+     * hazırlanır; yalnızca üretilen kopya recycle edilir, kaynak bitmap'e
+     * dokunulmaz. Boş girdide null döner.
+     */
+    suspend fun process(recognizer: TextRecognizer, bitmap: Bitmap): Text? {
+        val prepared = ensureMlKitMinSize(bitmap) ?: return null
+        return try {
+            recognizer.process(InputImage.fromBitmap(prepared, 0)).awaitResult()
+        } finally {
+            if (prepared !== bitmap) runCatching { prepared.recycle() }
+        }
+    }
 
     /** Satır açısı (varsa) ve satır yükseklikleri dahil toplu OCR sonucu. */
     fun toOcrResult(visionText: Text): OcrResult {

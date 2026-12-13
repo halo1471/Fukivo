@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.util.Log
 import androidx.room.withTransaction
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.DetectedBubbleDao
@@ -453,17 +454,20 @@ class ChapterAnalysisRepository @Inject constructor(
             currentCoroutineContext().ensureActive()
             val hint = hintByBox[candidate.box] ?: hintByBox.entries
                 .firstOrNull { (box, _) -> box.iouWith(candidate.box) >= 0.5f }?.value
-            val finished = recognizeCandidate(
-                candidate = candidate,
-                hint = hint,
-                pagePath = pagePath,
-                pageWidth = pageWidth,
-                pageHeight = pageHeight,
-                sourceLang = sourceLang,
-                allBoxes = withoutManualOverlaps.map { it.box },
-                withinBudget = System.currentTimeMillis() < deadline,
-            )
-            if (finished == null) continue // kurtarma metni yetersiz: kutu atılır
+            // Tek kutudaki beklenmedik OCR hatası bölümü durdurmaz; kutu atlanır.
+            val finished = runCandidateSafely("sayfa $pageIndex, kutu ${candidate.box}") {
+                recognizeCandidate(
+                    candidate = candidate,
+                    hint = hint,
+                    pagePath = pagePath,
+                    pageWidth = pageWidth,
+                    pageHeight = pageHeight,
+                    sourceLang = sourceLang,
+                    allBoxes = withoutManualOverlaps.map { it.box },
+                    withinBudget = System.currentTimeMillis() < deadline,
+                )
+            }
+            if (finished == null) continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
             ocrResults += finished
         }
 
@@ -912,6 +916,8 @@ class ChapterAnalysisRepository @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "ChapterAnalysis"
+
         const val STAGE_ANALYZING = "Analiz ediliyor"
         const val STAGE_DONE = "Analiz tamamlandı"
         const val STAGE_ERROR = "Hata"
@@ -919,5 +925,19 @@ class ChapterAnalysisRepository @Inject constructor(
         const val PAGE_OCR_BUDGET_MS = 45_000L
         const val EDGE_TOLERANCE_PX = 2
         const val MANUAL_OVERLAP_IOA = 0.70f
+
+        /**
+         * Tek baloncuk OCR'ını korur: [CancellationException] hariç hatada
+         * loglayıp null döner; çağıran kutuyu atlayıp taramaya devam eder.
+         */
+        internal suspend fun <T> runCandidateSafely(description: String, block: suspend () -> T): T? =
+            try {
+                block()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                Log.w(TAG, "Baloncuk OCR'ı atlandı ($description)", throwable)
+                null
+            }
     }
 }

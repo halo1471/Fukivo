@@ -7,6 +7,7 @@ import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.SourceLang
 import com.example.panelceviri.ml.ocr.MlKitRecognizers
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,7 @@ class MlKitBlockDetector(
 
     override suspend fun detect(bitmap: Bitmap): List<RawDetection> =
         withContext(Dispatchers.Default) {
-            val visionText = recognizeBest(bitmap)
+            val visionText = recognizeBest(bitmap) ?: return@withContext emptyList()
             val lines = mutableListOf<TextLineBox>()
             for (block in visionText.textBlocks) {
                 for (line in block.lines) {
@@ -76,19 +77,22 @@ class MlKitBlockDetector(
             }
         }
 
-    private suspend fun recognizeBest(bitmap: Bitmap) =
+    private suspend fun recognizeBest(bitmap: Bitmap): Text? =
         if (sourceLang == SourceLang.AUTO) {
-            var best = MlKitRecognizers.process(recognizerFor(SourceLang.LATIN), bitmap)
-            if (best.text.isNotBlank() &&
-                DetectionPolicy.latinLetterRatio(best.text) >= DetectionPolicy.LATIN_LETTER_RATIO_THRESHOLD
+            val latin = MlKitRecognizers.process(recognizerFor(SourceLang.LATIN), bitmap)
+            if (latin != null && latin.text.isNotBlank() &&
+                DetectionPolicy.latinLetterRatio(latin.text) >= DetectionPolicy.LATIN_LETTER_RATIO_THRESHOLD
             ) {
                 // Latin baskınken CJK'ya kayma.
-                best
+                latin
             } else {
+                var best: Text? = latin
                 for (script in listOf(SourceLang.KOREAN, SourceLang.JAPANESE, SourceLang.CHINESE)) {
                     val candidate = MlKitRecognizers.process(recognizerFor(script), bitmap)
-                    if (candidate.text.length > best.text.length) best = candidate
-                    if (candidate.text.isNotBlank()) break
+                    if (candidate != null && (best == null || candidate.text.length > best.text.length)) {
+                        best = candidate
+                    }
+                    if (!candidate?.text.isNullOrBlank()) break
                 }
                 best
             }
