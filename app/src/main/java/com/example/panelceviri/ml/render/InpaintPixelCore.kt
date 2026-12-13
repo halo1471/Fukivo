@@ -74,6 +74,29 @@ object InpaintPixelCore {
         if (fallbackLike) BASE_EXTERIOR_TOLERANCE * FALLBACK_TOLERANCE_FACTOR
         else BASE_EXTERIOR_TOLERANCE
 
+    /** Rect içindeki piksellerin ne kadarının [color]a yakın olduğu (0..1). */
+    private fun nearDominantFraction(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        color: Int,
+    ): Float {
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(left, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(top, height)
+        val total = (right - left) * (bottom - top)
+        if (total <= 0) return 0f
+        var near = 0
+        for (y in top until bottom) {
+            for (x in left until right) {
+                if (colorDistance(pixels[y * width + x], color) <= BG_TOLERANCE) near++
+            }
+        }
+        return near.toFloat() / total.toFloat()
+    }
+
     /**
      * Kırpım genişletme (#31): FALLBACK/STITCH kutularında komşu-sınırlı geniş
      * bağlam (+%35 veya 45px, büyüğü). ONNX kutularında küçük pay. Sayfa sınırına kenetlenir.
@@ -135,11 +158,34 @@ object InpaintPixelCore {
         //    - Kontur yoksa (kırpım büyük baloncuğun/siyah bandın içinde) hayatta kalan
         //      interior yalnız harflerdir; baskın renk kutunun HAM histogramından alınır
         //      (metin kutusunda piksellerin çoğunluğu her zaman arka plandır).
-        val dominantBg: Int
-        val exterior: BooleanArray
+        var dominantBg: Int
+        var exterior: BooleanArray
         if (enclosedRegion) {
             dominantBg = dominantFromInterior(pixels, width, height, roughInterior, rect, workRect)
             exterior = roughExterior
+            // Kırpım kenarını kesen baloncukta kaba flood iç zemini yutmuş olabilir;
+            // interior∩rect yalnız mürekkebi gösteriyorsa baskın renk rect çoğunluğu
+            // olamaz (zemin her zaman çoğunluktur) ve interior kapsama da düşüktür.
+            // İkisi birden tutarsızsa ham histogramdan al.
+            val rectLeft = rect.left.coerceIn(0, width)
+            val rectRight = rect.right.coerceIn(rectLeft, width)
+            val rectTop = rect.top.coerceIn(0, height)
+            val rectBottom = rect.bottom.coerceIn(rectTop, height)
+            val rectTotal = (rectRight - rectLeft) * (rectBottom - rectTop)
+            var interiorInRect = 0
+            for (y in rectTop until rectBottom) {
+                for (x in rectLeft until rectRight) {
+                    if (roughInterior[y * width + x]) interiorInRect++
+                }
+            }
+            val interiorCoverage =
+                if (rectTotal > 0) interiorInRect.toFloat() / rectTotal.toFloat() else 0f
+            if (interiorCoverage < 0.30f &&
+                nearDominantFraction(pixels, width, height, rect, dominantBg) < 0.35f
+            ) {
+                dominantBg = dominantFromRect(pixels, width, height, rect, workRect)
+                exterior = floodFromBorders(pixels, width, height, tolerance, dominantBg)
+            }
         } else {
             dominantBg = dominantFromRect(pixels, width, height, rect, workRect)
             // Kenarlar dominant renkteyse hiç tohum olmaz: zemin yanlışlıkla exterior

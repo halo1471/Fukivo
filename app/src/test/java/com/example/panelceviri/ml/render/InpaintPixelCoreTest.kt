@@ -210,6 +210,30 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `kirpim kenarini kesen baloncukta baskin renk murekkepe dusmez harfler silinir`() {
+        val w = 120
+        val h = 80
+        val gray = 0xFF808080.toInt()
+        val pixels = canvas(w, h, gray)
+        // Kırpımın sol/sağ kenarını kesen beyaz baloncuk (flood iç zemini yutar).
+        fillRect(pixels, w, BubbleBox(0, 15, w, 65), white)
+        fillRect(pixels, w, BubbleBox(0, 63, w, 65), black)
+        // Birbirine bağlı büyük harf gövdesi (H benzeri).
+        fillRect(pixels, w, BubbleBox(30, 25, 36, 51), black)
+        fillRect(pixels, w, BubbleBox(55, 25, 61, 51), black)
+        fillRect(pixels, w, BubbleBox(30, 36, 61, 39), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(8, 20, 112, 60), fallbackLike = true),
+        )
+
+        assertTrue("harf govdesi silinmeli", masked(result, w, 32, 45))
+        assertTrue("harf govdesi silinmeli", masked(result, w, 58, 45))
+        assertFalse("alt cerceve korunmali", masked(result, w, 60, 63))
+    }
+
+    @Test
     fun `fallback rect 4px genisletilir dikdortgen disi uc harf maskelenir`() {
         val w = 60
         val h = 60

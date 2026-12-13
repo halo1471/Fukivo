@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1135,18 +1136,21 @@ private fun ZoomablePage(
                     if (renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL) {
                         Modifier.pointerInput(page.path) {
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
                                 val tracker = HoldToOriginalTracker()
-                                tracker.down(down.position.x, down.position.y)
+                                tracker.down(down.uptimeMillis, down.position.x, down.position.y)
                                 try {
                                     var shownByTimer = false
                                     while (true) {
                                         val event = if (shownByTimer) {
-                                            awaitPointerEvent()
+                                            awaitPointerEvent(PointerEventPass.Initial)
                                         } else {
                                             try {
                                                 withTimeout(HoldToOriginalTracker.HOLD_MS) {
-                                                    awaitPointerEvent()
+                                                    awaitPointerEvent(PointerEventPass.Initial)
                                                 }
                                             } catch (timeout: TimeoutCancellationException) {
                                                 if (tracker.timerFired()) {
@@ -1159,12 +1163,21 @@ private fun ZoomablePage(
                                         val change = event.changes.firstOrNull { it.id == down.id }
                                             ?: break
                                         if (!change.pressed) break
-                                        val hide = tracker.move(
-                                            change.position.x,
-                                            change.position.y,
-                                            event.changes.count { it.pressed },
-                                        )
-                                        if (hide) onPressChange(false)
+                                        when (
+                                            tracker.onEvent(
+                                                change.uptimeMillis,
+                                                change.position.x,
+                                                change.position.y,
+                                                event.changes.count { it.pressed },
+                                            )
+                                        ) {
+                                            HoldToOriginalTracker.Action.SHOW -> {
+                                                shownByTimer = true
+                                                onPressChange(true)
+                                            }
+                                            HoldToOriginalTracker.Action.HIDE -> onPressChange(false)
+                                            HoldToOriginalTracker.Action.NONE -> Unit
+                                        }
                                         if (tracker.moved) break
                                     }
                                 } finally {
