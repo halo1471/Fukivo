@@ -6,8 +6,9 @@ import kotlin.math.max
 /**
  * Ardışık iki sayfa arasındaki sınır birleştirme puanlaması.
  *
- * Seam-first: yalnız alt kutu sayfa alt kenarına, üst kutu sayfa üst kenarına
- * değiyorsa aday olur; SFX asla birleştirilmez. Çapraz türde
+ * Seam-first: sayfa yükseklikleri biliniyorsa alt kutu sayfa alt kenarına,
+ * üst kutu sayfa üst kenarına %2 toleransla yaklaşıyorsa aday olur; yükseklik
+ * bilinmeyen tarafta touches bayrakları kullanılır. SFX asla birleştirilmez. Çapraz türde
  * (BUBBLE ↔ FREE_TEXT) ve kurtarılmış kutularda genişlik oranı
  * `0.35..2.85` aralığında olmalıdır.
  */
@@ -33,8 +34,12 @@ object BoundaryStitchScorer {
         upperPageHeight: Int,
     ): Float? {
         if (upper.pageIndex != lower.pageIndex + 1) return null
-        if (!lower.touchesBottom || !upper.touchesTop) return null
         if (lower.effectiveType == BubbleType.SFX || upper.effectiveType == BubbleType.SFX) return null
+
+        // Yükseklik bilinen tarafta %2 fiziksel tolerans; bilinmeyen tarafta
+        // 2 px touches bayraklarına düşülür.
+        if (lowerPageHeight <= 0 && !lower.touchesBottom) return null
+        if (upperPageHeight <= 0 && !upper.touchesTop) return null
 
         val lowerTolerance = max(4, (lowerPageHeight * 0.02f).toInt())
         val upperTolerance = max(4, (upperPageHeight * 0.02f).toInt())
@@ -61,6 +66,33 @@ object BoundaryStitchScorer {
         return value.coerceIn(0.01f, 1f)
     }
 
+    /**
+     * Dikiş parçalarının temizleme kutuları: alt parçanın altı kendi sayfasının
+     * alt kenarına, üst parçanın üstü 0'a uzatılır; böylece sayfa sınırında
+     * kalan kesik yarım harfler de temizleme alanına girer. Yükseklik
+     * bilinmiyorsa kutu aynen korunur.
+     */
+    fun extendedPartBoxes(
+        lower: DetectedBubble,
+        upper: DetectedBubble,
+        lowerPageHeight: Int,
+        upperPageHeight: Int,
+    ): Pair<BubbleBox, BubbleBox> {
+        val lowerBox = if (lowerPageHeight > 0) {
+            lower.box.copy(
+                bottom = maxOf(lower.box.bottom, lowerPageHeight.coerceAtLeast(lower.box.top)),
+            )
+        } else {
+            lower.box
+        }
+        val upperBox = if (upperPageHeight > 0) {
+            upper.box.copy(top = 0)
+        } else {
+            upper.box
+        }
+        return lowerBox to upperBox
+    }
+
     /** Seam-first keşif: tüm aday çiftleri puanlar, her kutu en fazla bir kez kullanılır. */
     fun findPairs(
         bubbles: List<DetectedBubble>,
@@ -74,9 +106,7 @@ object BoundaryStitchScorer {
             val lowerHeight = pageHeights[pageIndex] ?: 0
             val upperHeight = pageHeights[pageIndex + 1] ?: 0
             for (lower in lowers) {
-                if (!lower.touchesBottom) continue
                 for (upper in uppers) {
-                    if (!upper.touchesTop) continue
                     val value = score(lower, upper, lowerHeight, upperHeight) ?: continue
                     candidates += StitchCandidate(lower, upper, value)
                 }

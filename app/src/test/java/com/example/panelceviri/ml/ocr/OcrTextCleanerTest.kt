@@ -27,6 +27,35 @@ class OcrTextCleanerTest {
     }
 
     @Test
+    fun `karisik token homoglifleri onarilir saf sayilar korunur`() {
+        assertEquals("IS", OcrTextCleaner.clean("I5"))
+        assertEquals("SHE", OcrTextCleaner.clean("5HE"))
+        assertEquals("TRAITOR", OcrTextCleaner.clean("TRAIT0R"))
+        // Saf sayılara kör dönüşüm yok.
+        assertEquals("YOU BE 60 SURE", OcrTextCleaner.clean("YOU BE 60 SURE"))
+        assertEquals("60 years later", OcrTextCleaner.clean("60 years later"))
+        // Koruma listesi aynen kalır.
+        assertEquals("3D", OcrTextCleaner.clean("3D"))
+        assertEquals("4K", OcrTextCleaner.clean("4K"))
+        assertEquals("A1", OcrTextCleaner.clean("A1"))
+        assertEquals("R2D2", OcrTextCleaner.clean("R2D2"))
+        assertEquals("COVID19", OcrTextCleaner.clean("COVID19"))
+        assertEquals("5TH", OcrTextCleaner.clean("5TH"))
+        assertEquals("1ST", OcrTextCleaner.clean("1ST"))
+    }
+
+    @Test
+    fun `rakam gurultusu suphesi dogru satirlari yakalar`() {
+        val page10 = "BUTHOW.. HoW CAN\nYoU BE 60 SURE THAT\nTRAITOR I5 ME!?"
+        assertEquals(true, OcrTextCleaner.hasSuspiciousDigitNoise(page10))
+        assertEquals(true, OcrTextCleaner.hasSuspiciousDigitNoise("YOU BE 60 SURE"))
+        assertEquals(false, OcrTextCleaner.hasSuspiciousDigitNoise("3D model"))
+        assertEquals(false, OcrTextCleaner.hasSuspiciousDigitNoise("60 years later"))
+        assertEquals(false, OcrTextCleaner.hasSuspiciousDigitNoise("COVID19 spread"))
+        assertEquals(false, OcrTextCleaner.hasSuspiciousDigitNoise(null))
+    }
+
+    @Test
     fun `cumle basi artefaktlari temizlenir gercek 7 korunur`() {
         assertEquals("Hello world", OcrTextCleaner.clean("7 Hello world"))
         assertEquals("Hello world", OcrTextCleaner.clean("| Hello world"))

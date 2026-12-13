@@ -8,8 +8,17 @@ package com.example.panelceviri.ml.ocr
  * - Gerçek harf+rakam birleşimleri korunur/birleştirilir (3D, 4K, A1, R2D2,
  *   COVID19, 5TH, 1ST gibi ayrık OCR token'ları tek token olur)
  * - Cümle başı `7 ` / `| ` / `/ ` kıvrım artefaktları temizlenir
+ * - Harf+rakam karışık tek rakamlı token'larda güvenli homoglif onarımı
+ *   yapılır (`I5` -> `IS`, `TRAIT0R` -> `TRAITOR`); saf sayılar ve koruma
+ *   listesindeki birleşimler (3D, 4K, A1, R2D2, COVID19, 5TH, 1ST) korunur
  */
 object OcrTextCleaner {
+
+    /** Gerçek harf+rakam birleşimleri: onarılmaz, şüpheli sayılmaz. */
+    private val protectedMixedTokens = setOf("3D", "4K", "A1", "R2D2", "COVID19", "5TH", "1ST")
+
+    /** Rakam -> harf homoglifleri (yalnız tek rakamlı karışık token'larda). */
+    private val digitHomoglyphs = mapOf('0' to 'O', '1' to 'I', '5' to 'S')
 
     fun clean(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
@@ -20,6 +29,7 @@ object OcrTextCleaner {
         var result = line.trim()
         result = fixItsVariants(result)
         result = stripLeadingArtifacts(result)
+        result = repairMixedDigitHomoglyphs(result)
         result = joinSplitAlphanumeric(result)
         result = Regex("[ \\t]+").replace(result, " ")
         return result.trim()
@@ -96,6 +106,65 @@ object OcrTextCleaner {
             }
         }
         return out.joinToString(" ")
+    }
+
+    /**
+     * Rakam gürültüsü şüphesi: koruma listesinde olmayan harf+rakam karışık
+     * token (`I5`, `TRAIT0R`) ya da çoğunlukla büyük harfli satırda izole
+     * rakam (`BE 60 SURE` içindeki `60` gibi). Saf sayılar tek başına ve
+     * küçük harfli bağlamda şüpheli sayılmaz.
+     */
+    fun hasSuspiciousDigitNoise(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return raw.lines().any { line ->
+            val cores = line.split(Regex("[ \\t]+"))
+                .filter { it.isNotEmpty() }
+                .map { it.dropLast(trailingPunctuation(it).length) }
+                .filter { it.isNotEmpty() }
+            val mixedNoise = cores.any { core ->
+                core.any { it.isLetter() } && core.any { it.isDigit() } &&
+                    core.uppercase() !in protectedMixedTokens
+            }
+            if (mixedNoise) {
+                true
+            } else {
+                isMostlyUpperCase(line) && cores.any { core -> core.all { it.isDigit() } }
+            }
+        }
+    }
+
+    /** Satırdaki harfler çoğunlukla (≥ %80) büyük harf mi? (OCR harf durumu gürültüsüne dayanıklı). */
+    private fun isMostlyUpperCase(line: String): Boolean {
+        val letters = line.filter { it.isLetter() }
+        if (letters.length < 3) return false
+        val uppercase = letters.count { it.isUpperCase() }
+        return uppercase.toFloat() / letters.length.toFloat() >= 0.80f
+    }
+
+    /**
+     * Yalnızca güvenli karışık token'ları onarır: koruma listesinde değil,
+     * harf içerir ve tam bir rakamı homoglif harfe çevrilebilir
+     * (`0/1/5`). Saf rakam token'larına dokunulmaz.
+     */
+    private fun repairMixedDigitHomoglyphs(text: String): String {
+        if (text.none { it.isDigit() } || text.none { it.isLetter() }) return text
+        return text.split(Regex("[ \\t]+"))
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") { token -> repairMixedToken(token) }
+    }
+
+    private fun repairMixedToken(token: String): String {
+        val suffix = trailingPunctuation(token)
+        val core = token.dropLast(suffix.length)
+        if (core.uppercase() in protectedMixedTokens) return token
+        if (core.none { it.isLetter() }) return token
+        val digitIndices = core.indices.filter { core[it].isDigit() }
+        if (digitIndices.size != 1) return token
+        val digitIndex = digitIndices.single()
+        val replacement = digitHomoglyphs[core[digitIndex]] ?: return token
+        val lowerCaseToken = core.any { it.isLowerCase() } && core.none { it.isUpperCase() }
+        val replacementChar = if (lowerCaseToken) replacement.lowercaseChar() else replacement
+        return core.replaceRange(digitIndex..digitIndex, replacementChar.toString()) + suffix
     }
 
     private fun previousCore(token: String): String = token.dropLast(trailingPunctuation(token).length)

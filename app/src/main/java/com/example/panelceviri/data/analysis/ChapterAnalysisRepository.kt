@@ -1,6 +1,10 @@
 package com.example.panelceviri.data.analysis
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import androidx.room.withTransaction
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.DetectedBubbleDao
@@ -496,7 +500,11 @@ class ChapterAnalysisRepository @Inject constructor(
         var regionPresent = candidate.hasBubbleRegion || hint?.bubbleRegionPresent == true
         val regionPoints: List<Pair<Int, Int>>?
 
-        if (hint?.textHint != null && candidate.detectionSource != DetectionSource.ONNX) {
+        // FALLBACK ipucu şüpheliyse (örn. "BE 60 SURE", "I5") hızlı yolu atla:
+        // kırpma OCR'ı + 2. geçiş varyantları rakam gürültüsüne karşı aday seçer.
+        val hintSuspicious = candidate.detectionSource == DetectionSource.FALLBACK &&
+            hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
+        if (hint?.textHint != null && !hintSuspicious && candidate.detectionSource != DetectionSource.ONNX) {
             rawText = hint.textHint
             confidence = null
             regionPoints = null
@@ -538,7 +546,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
                 try {
                     var result = ocrEngine.recognize(ocrBitmap, sourceLang)
-                    if (OcrSecondPassSelector.needsSecondPass(result) && withinBudget) {
+                    if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
                         result = secondPass(ocrBitmap, sourceLang, result)
                     }
                     rawText = result.text
@@ -745,26 +753,44 @@ class ChapterAnalysisRepository @Inject constructor(
                 candidate.lower.id !in preservedPartIds && candidate.upper.id !in preservedPartIds
             }
 
+        val stitchSourceLang = runCatching { resolveSourceLang() }.getOrDefault(SourceLang.AUTO)
         val passiveIds = mutableSetOf<String>()
         for (candidate in candidates) {
             val parts = listOf(candidate.lower, candidate.upper)
             passiveIds += BoundaryStitchScorer.passiveBubbleIds(parts, bubbles)
             val groupId = stitchGroupId(candidate.lower.id, candidate.upper.id)
-            val rawCombined = listOfNotNull(candidate.lower.ocrRawText, candidate.upper.ocrRawText)
+            val lowerHeight = pageHeights[candidate.lower.pageIndex] ?: 0
+            val upperHeight = pageHeights[candidate.upper.pageIndex] ?: 0
+            val (lowerBox, upperBox) = BoundaryStitchScorer.extendedPartBoxes(
+                candidate.lower, candidate.upper, lowerHeight, upperHeight,
+            )
+            val partBoxes = listOf(lowerBox, upperBox)
+            val existingCombined = listOfNotNull(candidate.lower.ocrRawText, candidate.upper.ocrRawText)
                 .joinToString("\n")
+            // Kesik satır iki yarı OCR'da bozuluyor; birleşik şerit OCR'ı dene,
+            // boş/hata olursa mevcut birleştirmeye düş.
+            val stripText = recognizeStitchStrip(
+                lowerPath = candidate.lower.pagePath,
+                lowerBox = lowerBox,
+                upperPath = candidate.upper.pagePath,
+                upperBox = upperBox,
+                sourceLang = stitchSourceLang,
+            )
+            val rawCombined = stripText?.takeIf { it.isNotBlank() } ?: existingCombined
             val entity = StitchedBubbleEntity(
                 groupId = groupId,
                 chapterId = chapterId,
                 partsJson = json.encodeToString(
-                    parts.map { part ->
+                    parts.mapIndexed { index, part ->
+                        val box = partBoxes[index]
                         StitchPartDto(
                             bubbleId = part.id,
                             pageIndex = part.pageIndex,
                             pagePath = part.pagePath,
-                            left = part.box.left,
-                            top = part.box.top,
-                            right = part.box.right,
-                            bottom = part.box.bottom,
+                            left = box.left,
+                            top = box.top,
+                            right = box.right,
+                            bottom = box.bottom,
                         )
                     },
                 ),
@@ -790,6 +816,72 @@ class ChapterAnalysisRepository @Inject constructor(
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$lowerId:$upperId".toByteArray(Charsets.UTF_8))
         return "stitch-" + digest.joinToString("") { "%02x".format(it) }.substring(0, 20)
+    }
+
+    /**
+     * İki sayfanın dikiş parçalarını (kenara uzatılmış kutularla) dikey tek
+     * şeritte birleştirip OCR çalıştırır. Sayfa sınırında kesik satır böylece
+     * bütün okunur. Boş/hata durumunda null döner; çağıran mevcut birleşik
+     * metne düşer. Geçici bitmap'ler her durumda recycle edilir.
+     */
+    private suspend fun recognizeStitchStrip(
+        lowerPath: String,
+        lowerBox: com.example.panelceviri.domain.analysis.BubbleBox,
+        upperPath: String,
+        upperBox: com.example.panelceviri.domain.analysis.BubbleBox,
+        sourceLang: SourceLang,
+    ): String? = withContext(Dispatchers.Default) {
+        var lowerCrop: Bitmap? = null
+        var upperCrop: Bitmap? = null
+        var strip: Bitmap? = null
+        try {
+            if (lowerBox.width <= 0 || lowerBox.height <= 0 ||
+                upperBox.width <= 0 || upperBox.height <= 0) {
+                return@withContext null
+            }
+            lowerCrop = sliceProcessor.crop(lowerPath, lowerBox)
+            upperCrop = sliceProcessor.crop(upperPath, upperBox)
+            val lowerBitmap = lowerCrop ?: return@withContext null
+            val upperBitmap = upperCrop ?: return@withContext null
+
+            val stripLeft = minOf(lowerBox.left, upperBox.left)
+            val stripRight = maxOf(lowerBox.right, upperBox.right)
+            val stripWidth = (stripRight - stripLeft).coerceAtLeast(1)
+            val stripHeight = (lowerBox.height + upperBox.height).coerceAtLeast(1)
+            val created = Bitmap.createBitmap(stripWidth, stripHeight, Bitmap.Config.ARGB_8888)
+            strip = created
+            val canvas = Canvas(created)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            val lowerDstLeft = lowerBox.left - stripLeft
+            canvas.drawBitmap(
+                lowerBitmap,
+                null,
+                Rect(lowerDstLeft, 0, lowerDstLeft + lowerBox.width, lowerBox.height),
+                paint,
+            )
+            val upperDstLeft = upperBox.left - stripLeft
+            canvas.drawBitmap(
+                upperBitmap,
+                null,
+                Rect(
+                    upperDstLeft,
+                    lowerBox.height,
+                    upperDstLeft + upperBox.width,
+                    lowerBox.height + upperBox.height,
+                ),
+                paint,
+            )
+            ocrEngine.recognize(created, sourceLang).text.takeIf { it.isNotBlank() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        } finally {
+            strip?.let { runCatching { it.recycle() } }
+            upperCrop?.let { runCatching { it.recycle() } }
+            lowerCrop?.let { runCatching { it.recycle() } }
+        }
     }
 
     // -------------------------------------------------------------------- yardımcı

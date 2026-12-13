@@ -104,16 +104,100 @@ class BoundaryStitchScorerTest {
     }
 
     @Test
-    fun `ardisik sayfa ve kenar temasi zorunlu`() {
+    fun `ardisik sayfa zorunlu yukseklik biliniyorsa yuzde iki tolerans gecerli`() {
         val notAdjacent = bubble(
             "upper3", 3, BubbleBox(100, 0, 300, 120), touchesTop = true,
         )
         assertNull(BoundaryStitchScorer.score(lower(), notAdjacent, 1000, 1000))
 
+        // Bayrak false olsa da yükseklik biliniyorsa fiziksel tolerans yeter.
         val noTouch = bubble(
             "upperNoTouch", 2, BubbleBox(100, 0, 300, 120), touchesTop = false,
         )
-        assertNull(BoundaryStitchScorer.score(lower(), noTouch, 1000, 1000))
+        assertNotNull(BoundaryStitchScorer.score(lower(), noTouch, 1000, 1000))
+
+        // %10 boşluk toleransın dışında kalır.
+        val tooFarLower = bubble(
+            "farLower", 1, BubbleBox(100, 700, 300, 900), touchesBottom = true,
+        )
+        assertNull(BoundaryStitchScorer.score(tooFarLower, upper(), 1000, 1000))
+        val tooFarUpper = bubble(
+            "farUpper", 2, BubbleBox(100, 100, 300, 220), touchesTop = true,
+        )
+        assertNull(BoundaryStitchScorer.score(lower(), tooFarUpper, 1000, 1000))
+    }
+
+    @Test
+    fun `yukseklik sifirsa eski touches bayraklari korunur`() {
+        val lowerNoFlag = bubble(
+            "lowerNoFlag", 1, BubbleBox(100, 700, 300, 900), touchesBottom = false,
+        )
+        val upperNoFlag = bubble(
+            "upperNoFlag", 2, BubbleBox(100, 100, 300, 220), touchesTop = false,
+        )
+        assertNull(BoundaryStitchScorer.score(lowerNoFlag, upperNoFlag, 0, 0))
+
+        val lowerFlag = bubble(
+            "lowerFlag", 1, BubbleBox(100, 700, 300, 900), touchesBottom = true,
+        )
+        val upperFlag = bubble(
+            "upperFlag", 2, BubbleBox(100, 100, 300, 220), touchesTop = true,
+        )
+        assertNotNull(BoundaryStitchScorer.score(lowerFlag, upperFlag, 0, 0))
+    }
+
+    @Test
+    fun `gercek dort sinir cifti yuzde iki toleransla bulunur`() {
+        fun boundary(id: String, page: Int, box: BubbleBox) = bubble(
+            id, page, box, type = BubbleType.FREE_TEXT, source = DetectionSource.FALLBACK,
+        )
+        val bubbles = listOf(
+            boundary("p2lower", 2, BubbleBox(263, 1310, 581, 1394)),
+            boundary("p3upper", 3, BubbleBox(266, 0, 586, 54)),
+            boundary("p5lower", 5, BubbleBox(272, 1315, 523, 1407)),
+            boundary("p6upper", 6, BubbleBox(294, 7, 516, 29)),
+            boundary("p13lower", 13, BubbleBox(191, 1063, 568, 1223)),
+            boundary("p14upper", 14, BubbleBox(237, 16, 530, 35)),
+            boundary("p33lower", 33, BubbleBox(156, 1361, 489, 1435)),
+            boundary("p34upper", 34, BubbleBox(143, 0, 492, 98)),
+        )
+        val pairs = BoundaryStitchScorer.findPairs(
+            bubbles = bubbles,
+            pageHeights = mapOf(
+                2 to 1403, 3 to 1403,
+                5 to 1411, 6 to 1411,
+                13 to 1223, 14 to 1223,
+                33 to 1441, 34 to 1441,
+            ),
+        )
+        assertEquals(4, pairs.size)
+        assertEquals(
+            setOf("p2lower", "p5lower", "p13lower", "p33lower"),
+            pairs.map { it.lower.id }.toSet(),
+        )
+        assertEquals(
+            setOf("p3upper", "p6upper", "p14upper", "p34upper"),
+            pairs.map { it.upper.id }.toSet(),
+        )
+    }
+
+    @Test
+    fun `parca kutulari kenarlara uzatilır`() {
+        val lowerFar = bubble("l", 1, BubbleBox(100, 900, 300, 995))
+        val upperFar = bubble("u", 2, BubbleBox(110, 16, 310, 40))
+        val (lowerBox, upperBox) = BoundaryStitchScorer.extendedPartBoxes(
+            lowerFar, upperFar, 1000, 1000,
+        )
+        assertEquals(1000, lowerBox.bottom)
+        assertEquals(0, upperBox.top)
+        assertEquals(900, lowerBox.top)
+        assertEquals(40, upperBox.bottom)
+
+        val (unchangedLower, unchangedUpper) = BoundaryStitchScorer.extendedPartBoxes(
+            lowerFar, upperFar, 0, 0,
+        )
+        assertEquals(995, unchangedLower.bottom)
+        assertEquals(16, unchangedUpper.top)
     }
 
     @Test

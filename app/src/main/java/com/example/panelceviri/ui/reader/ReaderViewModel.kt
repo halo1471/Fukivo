@@ -462,7 +462,8 @@ class ReaderViewModel @Inject constructor(
                 stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
                     val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
                     val orderedParts = stitch.parts.map { part ->
-                        bubbles.firstOrNull { it.id == part.bubbleId }
+                        // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
+                        bubbles.firstOrNull { it.id == part.bubbleId }?.withBox(part.box)
                     }
                     if (orderedParts.any { it == null }) return@forEach
                     val parts = orderedParts.filterNotNull()

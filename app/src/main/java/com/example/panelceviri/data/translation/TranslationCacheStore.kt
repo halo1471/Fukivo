@@ -71,7 +71,7 @@ class RoomTranslationCacheStore @Inject constructor(
 
     companion object {
         /** Önbellek anahtar biçimi değiştiğinde artırılır. */
-        const val CACHE_VERSION = "translate=v1"
+        const val CACHE_VERSION = "translate=v2"
 
         fun cacheKey(
             pageHash: String,

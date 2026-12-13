@@ -51,7 +51,10 @@ object OcrSecondPassSelector {
         val letterRatio = com.example.panelceviri.domain.analysis.DetectionPolicy.letterRatio(result.text)
         val length = result.text.trim().length.toFloat()
         val confidence = result.confidence ?: 0.5f
-        return length * letterRatio * (0.5f + confidence)
+        // Rakam gürültülü aday (örn. "BE 60 SURE", "I5") uzun olsa bile
+        // temiz adayın gerisinde kalır.
+        val digitNoisePenalty = if (OcrTextCleaner.hasSuspiciousDigitNoise(result.text)) 0.60f else 1f
+        return length * letterRatio * (0.5f + confidence) * digitNoisePenalty
     }
 
     fun chooseBest(candidates: List<OcrResult>): OcrResult? =

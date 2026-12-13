@@ -366,7 +366,7 @@ class TranslatePageUseCaseTest {
             pageHash = "hash-1",
             targetLang = "tr",
             modelKey = "OPENAI:m:p",
-            version = "translate=v2",
+            version = RoomTranslationCacheStore.CACHE_VERSION + "-other",
         )
 
         assertEquals(base, same)

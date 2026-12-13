@@ -354,7 +354,10 @@ class TranslatePageUseCase @Inject constructor(
         }
         for (stitch in stitches) {
             val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: continue
-            val parts = stitch.parts.mapNotNull { source.bubble(it.bubbleId) }
+            // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
+            val parts = stitch.parts.mapNotNull { part ->
+                source.bubble(part.bubbleId)?.withBox(part.box)
+            }
             if (parts.isEmpty()) continue
             val weights = parts.map { it.box.area.toFloat().coerceAtLeast(1f) }
             val texts = BoundaryTextSplitter.split(combined, weights)
