@@ -1,5 +1,6 @@
 package com.example.panelceviri.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -27,4 +28,9 @@ data class StitchedBubbleEntity(
     val ocrRawText: String?,
     val isApproved: Boolean,
     val isManual: Boolean,
+    /** v10: birleşik grubun tek seferde üretilen çevirisi; null = henüz çevrilmedi. */
+    val translatedText: String? = null,
+    /** v10: kullanıcı bu çeviriyi elle düzenledi mi? Otomatik çeviri bunu ezmez. */
+    @ColumnInfo(defaultValue = "0")
+    val isTranslationManual: Boolean = false,
 )

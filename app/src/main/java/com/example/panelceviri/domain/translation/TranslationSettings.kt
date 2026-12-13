@@ -27,6 +27,8 @@ data class TranslationSettings(
     val translateSfx: Boolean = false,
     val replaceSfx: Boolean = false,
     val autoRetryFailedPagesAtEnd: Boolean = true,
+    /** Okuyucudaki canlı otomatik çeviri; kullanıcı açmadıkça kapalıdır. */
+    val liveAutoTranslate: Boolean = false,
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
     val overlayFont: TranslationFont = TranslationFont.PATRICK_HAND,

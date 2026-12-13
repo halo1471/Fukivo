@@ -9,7 +9,7 @@ import androidx.compose.runtime.Composable
  * Bölüm satırı menüsündeki baloncuk/çeviri aksiyonları.
  *
  * - "Baloncukları tara (OCR)": cihaz içi analiz kuyruğa girer.
- * - "Çevir": 10-a'da analizi yürütür (çeviri katmanı 10-c), ağ çağrısı yapmaz.
+ * - "Çevir": gerçek çeviri kuyruğuna alır; motor yoksa uyarı gösterilir.
  * - "Çeviriyi temizle": OCR/kutular korunur, bölüm ANALYZED olur.
  * - "Algılamayı (OCR) temizle": onay diyaloğundan sonra tam sıfırlama, bölüm RAW.
  */

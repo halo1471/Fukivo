@@ -24,6 +24,7 @@ import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.PageAnalysisResult
 import com.example.panelceviri.domain.analysis.SourceLang
 import com.example.panelceviri.domain.analysis.StitchPart
+import com.example.panelceviri.domain.analysis.StitchedBubble
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.ml.detection.BubbleContourMask
 import com.example.panelceviri.ml.detection.BubbleLeakGuard
@@ -127,8 +128,27 @@ class ChapterAnalysisRepository @Inject constructor(
     suspend fun getBubblesByPage(pagePath: String): List<DetectedBubble> =
         bubbleDao.getByPage(pagePath).map { it.toDomain() }
 
+    suspend fun getBubbleById(id: String): DetectedBubble? =
+        bubbleDao.getById(id)?.toDomain()
+
     suspend fun getStitches(chapterId: Long): List<StitchedBubbleEntity> =
         stitchDao.getByChapter(chapterId)
+
+    /** Birleşik grupları domain modeline çevirir (çeviri metni dahil). */
+    suspend fun getStitchGroups(chapterId: Long): List<StitchedBubble> =
+        stitchDao.getByChapter(chapterId).map { entity ->
+            StitchedBubble(
+                groupId = entity.groupId,
+                chapterId = entity.chapterId,
+                parts = decodeStitchParts(entity),
+                combinedOcrText = entity.combinedOcrText,
+                ocrRawText = entity.ocrRawText,
+                isApproved = entity.isApproved,
+                isManual = entity.isManual,
+                translatedText = entity.translatedText,
+                isTranslationManual = entity.isTranslationManual,
+            )
+        }
 
     fun decodeStitchParts(entity: StitchedBubbleEntity): List<StitchPart> = runCatching {
         json.decodeFromString<List<StitchPartDto>>(entity.partsJson).map { dto ->

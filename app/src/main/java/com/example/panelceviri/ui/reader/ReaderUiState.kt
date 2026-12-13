@@ -75,9 +75,16 @@ data class ReaderUiState(
     val renderLayerMode: RenderLayerMode = RenderLayerMode.ORIGINAL,
     /** Basılı tutulurken anlık orijinal gösteriliyor mu? */
     val showOriginalWhilePressed: Boolean = false,
-    /** Aktif sayfa için üretilmiş render öğeleri. */
-    val renderItems: List<TranslationRenderItem> = emptyList(),
-    val renderItemsPagePath: String? = null,
+    /**
+     * Sayfa yolu -> üretilmiş render öğeleri. Görünen sayfa ve komşuları
+     * birlikte tutulur; pencere dışına çıkan sayfalar haritadan çıkarılır ve
+     * bitmap'ler GC'ye bırakılır (elle recycle **çağrılmaz**).
+     */
+    val renderItemsByPage: Map<String, List<TranslationRenderItem>> = emptyMap(),
+    /** Şu anda çevirisi süren sayfanın yolu; üstte "Sayfa çevriliyor..." rozeti. */
+    val translatingPagePath: String? = null,
+    /** Okuyucuda tek seferlik bilgi/uyarı mesajı (Snackbar). */
+    val translationNotice: String? = null,
 ) {
     val pageCount: Int get() = pages.size
     val progressLabel: String

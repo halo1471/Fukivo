@@ -43,6 +43,20 @@ class RenderPatchGenerator @Inject constructor(
         bubble: DetectedBubble,
         settings: TranslationSettings,
         textOverride: String? = null,
+    ): GeneratedPatch? = generateInternal(
+        bubble = bubble,
+        settings = settings,
+        textOverride = textOverride,
+        persistBubblePatch = true,
+        stitchGroupId = null,
+    )
+
+    private suspend fun generateInternal(
+        bubble: DetectedBubble,
+        settings: TranslationSettings,
+        textOverride: String?,
+        persistBubblePatch: Boolean,
+        stitchGroupId: String?,
     ): GeneratedPatch? {
         if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
             return null
@@ -76,8 +90,13 @@ class RenderPatchGenerator @Inject constructor(
             fontName = settings.overlayFont.name,
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
+        val patchKey = if (stitchGroupId != null) {
+            RenderPatch.stitchKey(stitchGroupId, bubble.pageIndex)
+        } else {
+            RenderPatch.bubbleKey(bubble.id)
+        }
         val patch = RenderPatch(
-            patchKey = RenderPatch.bubbleKey(bubble.id),
+            patchKey = patchKey,
             chapterId = bubble.chapterId,
             pagePath = bubble.pagePath,
             pageIndex = bubble.pageIndex,
@@ -90,7 +109,9 @@ class RenderPatchGenerator @Inject constructor(
             cleanMethod = inpainted.method,
             updatedAt = System.currentTimeMillis(),
         )
-        patchDao.upsert(RenderPatchEntity.fromDomain(patch))
+        if (persistBubblePatch || stitchGroupId != null) {
+            patchDao.upsert(RenderPatchEntity.fromDomain(patch))
+        }
         return GeneratedPatch(
             patch = patch,
             patchBitmap = inpainted.patchBitmap,
@@ -100,18 +121,59 @@ class RenderPatchGenerator @Inject constructor(
         )
     }
 
+    /**
+     * Birleşik grubun bir parçası için yama üretir. [partText] o parçaya düşen
+     * metindir; tüm gruba aynı metin verilmez. Yalnız `stitch:` anahtarı yazılır.
+     */
     suspend fun generateForStitchPart(
         bubble: DetectedBubble,
         settings: TranslationSettings,
-        combinedText: String,
+        partText: String,
         groupId: String,
-    ): GeneratedPatch? {
-        val generated = generate(bubble, settings, textOverride = combinedText) ?: return null
-        val stitchPatch = generated.patch.copy(
-            patchKey = RenderPatch.stitchKey(groupId, bubble.pageIndex),
-        )
-        patchDao.upsert(RenderPatchEntity.fromDomain(stitchPatch))
-        return generated.copy(patch = stitchPatch)
+    ): GeneratedPatch? = generateInternal(
+        bubble = bubble,
+        settings = settings,
+        textOverride = partText,
+        persistBubblePatch = false,
+        stitchGroupId = groupId,
+    )
+
+    /**
+     * Birleşik grubun tüm parçalarını **ortak punto** ile üretir (10-c).
+     *
+     * İlk geçiş her parça için doğal puntoyu öğrenir, ikinci geçiş en küçük
+     * puntoyu tüm parçalara zorlar; böylece iki sayfaya yayılan tek çeviri aynı
+     * görsel ölçekte çizilir. Dönen yamaların bitmap sahibi çağırandır.
+     */
+    suspend fun generateForStitchParts(
+        parts: List<DetectedBubble>,
+        texts: List<String>,
+        settings: TranslationSettings,
+        groupId: String,
+    ): List<GeneratedPatch> {
+        if (parts.isEmpty()) return emptyList()
+        val forcedSize = parts.mapNotNull { it.manualFontSizeSp }.minOrNull()
+        val normalized = parts.map { it.copy(isIgnored = false) }
+        val usable = normalized.mapIndexedNotNull { index, part ->
+            val text = texts.getOrElse(index) { "" }
+            if (text.isBlank()) null else part to text
+        }
+        if (usable.isEmpty()) return emptyList()
+
+        val firstPass = usable.mapNotNull { (part, text) ->
+            runCatching {
+                generateForStitchPart(part.copy(manualFontSizeSp = forcedSize), settings, text, groupId)
+            }.getOrNull()
+        }
+        val sizes = firstPass.mapNotNull { it.typeset?.fontSizeSp?.takeIf { size -> size > 0f } }
+        val common = sizes.minOrNull() ?: forcedSize
+        if (common == null || sizes.all { it == common }) return firstPass
+
+        return usable.mapNotNull { (part, text) ->
+            runCatching {
+                generateForStitchPart(part.copy(manualFontSizeSp = common), settings, text, groupId)
+            }.getOrNull()
+        }
     }
 
     suspend fun decodePatchBitmap(filePath: String): Bitmap? = withContext(Dispatchers.IO) {

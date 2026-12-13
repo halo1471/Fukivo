@@ -129,6 +129,7 @@ fun ReaderScreen(
     cleanRead: Boolean = true,
     onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
     onOpenPageBoundary: (Long, Int, String) -> Unit = { _, _, _ -> },
+    onOpenTranslationEngines: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     ReaderScreen(
@@ -139,6 +140,7 @@ fun ReaderScreen(
         cleanRead = cleanRead,
         onOpenBubbleEditor = onOpenBubbleEditor,
         onOpenPageBoundary = onOpenPageBoundary,
+        onOpenTranslationEngines = onOpenTranslationEngines,
         viewModel = viewModel,
     )
 }
@@ -153,6 +155,7 @@ fun ReaderScreen(
     cleanRead: Boolean = true,
     onOpenBubbleEditor: (Long, Int, String) -> Unit = { _, _, _ -> },
     onOpenPageBoundary: (Long, Int, String) -> Unit = { _, _, _ -> },
+    onOpenTranslationEngines: () -> Unit = {},
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     if (target == ReaderTarget.SessionExpired) {
@@ -347,6 +350,18 @@ fun ReaderScreen(
             .collect { viewModel.onPageVisible(it) }
     }
 
+    // Çeviri bilgisi/uyarısı: Snackbar. Bildirim tüketilir, tekrar gösterilmez.
+    // Motor yoksa tek dokunuşla "Çeviri Motorları" kısayolu sunulur.
+    LaunchedEffect(state.translationNotice) {
+        val notice = state.translationNotice ?: return@LaunchedEffect
+        viewModel.clearTranslationNotice()
+        val action = if (notice.contains("motor", ignoreCase = true)) "Motorlar" else null
+        val result = snackbarHostState.showSnackbar(message = notice, actionLabel = action)
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+            onOpenTranslationEngines()
+        }
+    }
+
     fun navigateRelativePage(delta: Int) {
         val current = state
         if (current.pageCount <= 0) return
@@ -523,6 +538,9 @@ fun ReaderScreen(
                             }
                         },
                         actions = {
+                            TextButton(
+                                onClick = { viewModel.translatePageAt(resolveActivePagePosition()) },
+                            ) { Text("Çevir") }
                             if (state.sourceKind == ReaderSourceKind.STREAM) {
                                 TextButton(onClick = { showFolderPicker = true }) {
                                     Text("Bu bölümü indir")
@@ -631,7 +649,7 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
                                             onBubbleClick = { selectedBubble = it },
-                                            renderItems = if (state.renderItemsPagePath == readerPage.path) state.renderItems else emptyList(),
+                                            renderItems = state.renderItemsByPage[readerPage.path].orEmpty(),
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
@@ -668,7 +686,7 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == readerPage.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == readerPage.path,
                                             onBubbleClick = { selectedBubble = it },
-                                            renderItems = if (state.renderItemsPagePath == readerPage.path) state.renderItems else emptyList(),
+                                            renderItems = state.renderItemsByPage[readerPage.path].orEmpty(),
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
@@ -708,7 +726,7 @@ fun ReaderScreen(
                                             bubbles = state.analysisBubbles.filter { it.pagePath == page.path },
                                             showBubbles = !state.cleanRead && state.analysisPagePath == page.path,
                                             onBubbleClick = { selectedBubble = it },
-                                            renderItems = if (state.renderItemsPagePath == page.path) state.renderItems else emptyList(),
+                                            renderItems = state.renderItemsByPage[page.path].orEmpty(),
                                             renderLayerMode = state.renderLayerMode,
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
@@ -727,6 +745,30 @@ fun ReaderScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                state.translatingPagePath?.let {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "Sayfa çevriliyor...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
                     }
                 }
 
@@ -802,10 +844,32 @@ fun ReaderScreen(
         }
 
         selectedBubble?.let { bubble ->
-            BubbleDetailDialog(
+            BubbleTranslationEditSheet(
                 bubble = bubble,
+                busy = state.translatingPagePath == bubble.pagePath,
                 onDismiss = { selectedBubble = null },
-                onSave = viewModel::saveBubbleEdit,
+                onSaveText = { text ->
+                    viewModel.saveBubbleTranslation(bubble, text)
+                    selectedBubble = null
+                },
+                onRetranslate = { shorten ->
+                    viewModel.retranslateBubble(bubble, shorten)
+                    selectedBubble = null
+                },
+                onSavePipeline = { fontSize, cleanMethod, type, override ->
+                    viewModel.updateBubblePipelineSettings(
+                        bubble = bubble,
+                        manualFontSizeSp = fontSize,
+                        manualCleanMethod = cleanMethod,
+                        manualType = type,
+                        translateOverride = override,
+                    )
+                    selectedBubble = null
+                },
+                onClearTranslation = {
+                    viewModel.clearBubbleTranslation(bubble)
+                    selectedBubble = null
+                },
             )
         }
 
@@ -898,6 +962,7 @@ fun ReaderScreen(
                         analysisError = state.analysisError,
                         renderLayerMode = state.renderLayerMode,
                         onRenderLayerModeChange = viewModel::setRenderLayerMode,
+                        onLiveAutoTranslateChange = viewModel::setLiveAutoTranslate,
                     )
                 },
             )
@@ -979,6 +1044,11 @@ private fun ZoomablePage(
 
         var scale by remember(page.path) { mutableFloatStateOf(1f) }
         var retryKey by remember(page.path) { mutableIntStateOf(0) }
+        // Sayfa genişliği/yüksekliği henüz bilinmiyorsa (0 ise) yüklenen
+        // painter'ın gerçek boyutu yedek olarak kullanılır (#40).
+        var loadedIntrinsic by remember(page.path) { mutableStateOf<Pair<Int, Int>?>(null) }
+        val overlayPageWidth = page.width.takeIf { it > 0 } ?: loadedIntrinsic?.first ?: 0
+        val overlayPageHeight = page.height.takeIf { it > 0 } ?: loadedIntrinsic?.second ?: 0
         LaunchedEffect(settings.disableZoom) {
             if (settings.disableZoom) scale = 1f
         }
@@ -1096,6 +1166,14 @@ private fun ZoomablePage(
                 modifier = if (pagerFit) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
                 contentScale = if (pagerFit) ContentScale.Fit else ContentScale.FillWidth,
                 colorFilter = colorFilter,
+                onSuccess = { success ->
+                    val size = success.painter.intrinsicSize
+                    val width = size.width.toInt()
+                    val height = size.height.toInt()
+                    if (width > 0 && height > 0 && loadedIntrinsic != (width to height)) {
+                        loadedIntrinsic = width to height
+                    }
+                },
                 loading = {
                     Box(
                         modifier = if (pagerFit) {
@@ -1132,8 +1210,8 @@ private fun ZoomablePage(
             ) {
                 TranslationRenderOverlay(
                     items = renderItems,
-                    pageWidth = page.width,
-                    pageHeight = page.height,
+                    pageWidth = overlayPageWidth,
+                    pageHeight = overlayPageHeight,
                     pagerFit = pagerFit,
                     showText = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.RENDERED,
                     showOverflowIndicator = false,

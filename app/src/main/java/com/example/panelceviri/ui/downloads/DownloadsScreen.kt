@@ -247,15 +247,30 @@ private fun TranslationQueueList(
                     progress = { entry.percent.coerceIn(0, 100) / 100f },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (entry.error != null) {
+                if (entry.failedPageIndices.isNotEmpty()) {
                     Text(
-                        text = entry.error,
+                        text = "Hatalı sayfalar: ${entry.failedPageIndices.joinToString(", ")}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
+                }
+                if (entry.error != null || entry.failedPageIndices.isNotEmpty()) {
+                    if (entry.error != null) {
+                        Text(
+                            text = entry.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { onRetry(entry.chapterId) }) {
-                            Text("Tekrar dene")
+                            Text(
+                                if (entry.failedPageIndices.isEmpty()) {
+                                    "Tekrar dene"
+                                } else {
+                                    "Hatalıları tekrar dene"
+                                },
+                            )
                         }
                         TextButton(onClick = { onCancel(entry.chapterId) }) {
                             Text("Kapat")

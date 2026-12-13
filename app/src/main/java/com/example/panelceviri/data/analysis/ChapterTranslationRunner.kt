@@ -1,0 +1,168 @@
+package com.example.panelceviri.data.analysis
+
+import com.example.panelceviri.data.local.ChapterDao
+import com.example.panelceviri.data.translation.PageTranslationSource
+import com.example.panelceviri.data.translation.TranslatePageUseCase
+import com.example.panelceviri.data.translation.TranslationGlossaryStore
+import com.example.panelceviri.data.translation.TranslationSettingsStore
+import com.example.panelceviri.domain.analysis.AnalysisProgress
+import com.example.panelceviri.domain.model.ChapterStatus
+import com.example.panelceviri.domain.translation.FailedPageRetryPolicy
+import com.example.panelceviri.domain.translation.TranslationErrorClassifier
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+
+/** Bölüm çevirisinin özeti. [failedPageIndices] 1 tabanlı sayfa sıralarıdır. */
+data class ChapterTranslationSummary(
+    val totalPages: Int = 0,
+    val translatedPages: Int = 0,
+    val failedPageIndices: List<Int> = emptyList(),
+    val error: String? = null,
+)
+
+/**
+ * Bölüm çeviri koşucusu: gerekirse analiz eder, sayfa sayfa [TranslatePageUseCase]
+ * çalıştırır, bölüm sonunda yalnız geçici hataları en fazla
+ * [FailedPageRetryPolicy.MAX_EXTRA_ROUNDS] kez tekrar dener.
+ */
+interface ChapterTranslationRunner {
+    suspend fun translateChapter(
+        chapterId: Long,
+        pageIndices: Set<Int> = emptySet(),
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary
+}
+
+@Singleton
+class DefaultChapterTranslationRunner @Inject constructor(
+    private val engine: ChapterAnalysisEngine,
+    private val chapterDao: ChapterDao,
+    private val source: PageTranslationSource,
+    private val useCase: TranslatePageUseCase,
+    private val settingsStore: TranslationSettingsStore,
+    private val glossaryStore: TranslationGlossaryStore,
+) : ChapterTranslationRunner {
+
+    override suspend fun translateChapter(
+        chapterId: Long,
+        pageIndices: Set<Int>,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary {
+        val chapter = source.chapter(chapterId)
+            ?: return ChapterTranslationSummary(error = "Bölüm bulunamadı.")
+        val allPages = source.pages(chapterId)
+        if (allPages.isEmpty()) {
+            return ChapterTranslationSummary(error = "Bölümde çevrilecek sayfa yok.")
+        }
+        val settings = settingsStore.current().normalized()
+        val glossary = chapter.seriesKey?.let { key ->
+            runCatching { glossaryStore.get(key) }.getOrDefault(emptyMap())
+        }.orEmpty()
+
+        if (chapter.status == ChapterStatus.RAW ||
+            chapter.status == ChapterStatus.ERROR ||
+            chapter.status == ChapterStatus.PENDING
+        ) {
+            engine.analyzeChapter(chapterId) { progress -> onProgress(progress) }
+        }
+
+        val pages = if (pageIndices.isEmpty()) {
+            allPages
+        } else {
+            allPages.filter { it.index in pageIndices }
+        }
+        if (pages.isEmpty()) {
+            return ChapterTranslationSummary(error = "Çevrilecek sayfa bulunamadı.")
+        }
+
+        chapterDao.updateStatus(chapterId, ChapterStatus.TRANSLATING)
+        val failures = mutableMapOf<Int, Throwable>()
+        var translated = 0
+        var missingTranslator = false
+
+        suspend fun runRound(round: Int, targets: Set<Int>) {
+            val roundPages = if (round == 0) {
+                pages
+            } else {
+                pages.filter { it.index in targets }
+            }
+            if (roundPages.isEmpty()) return
+            val total = roundPages.size
+            roundPages.forEachIndexed { index, page ->
+                onProgress(
+                    AnalysisProgress(
+                        chapterId = chapterId,
+                        stage = if (round == 0) "Çevriliyor" else "Tekrar deneniyor",
+                        percent = (index * 100 / total).coerceIn(0, 99),
+                        pageIndex = index,
+                        pageCount = total,
+                    ),
+                )
+                try {
+                    val result = useCase.translatePage(
+                        chapterId = chapterId,
+                        pagePath = page.path,
+                        settings = settings,
+                        glossary = glossary,
+                    )
+                    if (result.needsTranslator) {
+                        missingTranslator = true
+                    } else {
+                        failures.remove(page.index)
+                        translated += 1
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (throwable: Throwable) {
+                    failures[page.index] = throwable
+                }
+            }
+        }
+
+        runRound(0, pages.map { it.index }.toSet())
+
+        if (settings.autoRetryFailedPagesAtEnd) {
+            var round = 1
+            while (round <= FailedPageRetryPolicy.MAX_EXTRA_ROUNDS) {
+                // Yalnızca geçici hatalar (503/429/timeout/ağ); kalıcı hatalar bekler.
+                val retryTargets = failures.filterValues { error ->
+                    TranslationErrorClassifier.isRetryable(error)
+                }.keys
+                if (retryTargets.isEmpty()) break
+                runRound(round, retryTargets)
+                round += 1
+            }
+        }
+
+        val failed = failures.keys.sorted()
+        val error = when {
+            missingTranslator ->
+                "Aktif çeviri motoru yok. Ayarlar > Çeviri Motorları bölümünden bir motor ekleyin."
+            failed.isNotEmpty() -> "${failed.size} sayfa çevrilemedi."
+            else -> null
+        }
+        onProgress(
+            AnalysisProgress(
+                chapterId = chapterId,
+                stage = error ?: "Çeviri tamamlandı",
+                percent = 100,
+                pageIndex = pages.size,
+                pageCount = pages.size,
+            ),
+        )
+
+        val success = failed.isEmpty() && !missingTranslator
+        chapterDao.updateStatus(
+            chapterId,
+            if (success) ChapterStatus.TRANSLATED else ChapterStatus.ANALYZED,
+        )
+
+        return ChapterTranslationSummary(
+            totalPages = pages.size,
+            translatedPages = translated,
+            failedPageIndices = failed,
+            error = if (missingTranslator) error else null,
+        )
+    }
+}

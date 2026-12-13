@@ -16,9 +16,15 @@ import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
 import com.example.panelceviri.data.render.RenderPatchGenerator
 import com.example.panelceviri.domain.render.RenderLayerMode
 import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
+import com.example.panelceviri.data.translation.TranslatePageUseCase
 import com.example.panelceviri.data.translation.TranslationGlossaryStore
 import com.example.panelceviri.data.translation.TranslationProfileStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
+import com.example.panelceviri.data.translation.TranslatorResolver
+import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
 import com.example.panelceviri.domain.download.DownloadQueueKind
 import com.example.panelceviri.domain.history.DebouncedHistoryRecorder
@@ -83,6 +89,8 @@ class ReaderViewModel @Inject constructor(
     private val translationGlossaryStore: TranslationGlossaryStore,
     private val analysisRepository: ChapterAnalysisRepository? = null,
     private val renderPatchGenerator: RenderPatchGenerator? = null,
+    private val translatePageUseCase: TranslatePageUseCase? = null,
+    private val translatorResolver: TranslatorResolver? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -101,6 +109,9 @@ class ReaderViewModel @Inject constructor(
     private var seriesSettingsJob: Job? = null
     private var translationGlossaryJob: Job? = null
     private var renderItemsJob: Job? = null
+    private var pageTranslationJob: Job? = null
+    private var liveTranslateJob: Job? = null
+    private val autoTranslatedPaths = mutableSetOf<String>()
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -287,7 +298,18 @@ class ReaderViewModel @Inject constructor(
 
     /** Temiz okuma ayrımı: Kitap ikonu true, satır ortası/analiz false gönderir. */
     fun setCleanRead(clean: Boolean) {
-        _state.update { it.copy(cleanRead = clean) }
+        _state.update {
+            it.copy(
+                cleanRead = clean,
+                // #41: Kitap ikonu (temiz okuma) varsayılan olarak "Yerleştirilmiş"
+                // katmanı açar; basılı tutunca anlık orijinal gösterilir.
+                renderLayerMode = if (clean && it.renderLayerMode == RenderLayerMode.ORIGINAL) {
+                    RenderLayerMode.RENDERED
+                } else {
+                    it.renderLayerMode
+                },
+            )
+        }
     }
 
     /**
@@ -393,52 +415,318 @@ class ReaderViewModel @Inject constructor(
         _state.update { it.copy(showOriginalWhilePressed = shown) }
     }
 
-    /** Aktif sayfa için render öğelerini üretir/yükler (ağ çağrısı yok). */
+    /**
+     * Görünen sayfa ve komşularının (current ±1) yamalarını üretir (10-c, #40).
+     *
+     * Pencere dışına çıkan (current ±2 dışı) sayfalar haritadan **çıkarılır**;
+     * bitmap'ler GC'ye bırakılır. Burada elle `recycle()` çağrılmaz: Compose
+     * overlay'i hâlâ eski bitmap'i çiziyor olabilir.
+     */
     fun ensureRenderItemsForCurrentPage() {
         val generator = renderPatchGenerator ?: return
-        val current = _state.value
-        val page = current.pages.getOrNull(current.currentIndex) ?: return
-        if (page.path.isBlank()) return
+        val snapshot = _state.value
+        val pages = snapshot.pages
+        if (pages.isEmpty()) return
+        val center = snapshot.currentIndex.coerceIn(0, pages.lastIndex)
+        val window = ((center - 1)..(center + 1)).filter { it in pages.indices }
+        val generation = renderGeneration
         renderItemsJob?.cancel()
-        renderItemsJob = viewModelScope.launch {
-            val bubbles = if (current.analysisPagePath == page.path && current.analysisBubbles.isNotEmpty()) {
-                current.analysisBubbles
-            } else {
-                runCatching { analysisRepository?.getBubblesByPage(page.path) }
-                    .getOrNull().orEmpty()
-            }
+        renderItemsJob = viewModelScope.launch(Dispatchers.Default) {
             val settings = _state.value.translationSettings
-            val generated = bubbles
-                .filter { !it.isIgnored }
-                .mapNotNull { bubble ->
+            val renderedOnly = _state.value.renderLayerMode == RenderLayerMode.RENDERED
+            val chapterId = _state.value.chapterId
+            val stitches = if (chapterId > 0L) {
+                runCatching { analysisRepository?.getStitchGroups(chapterId) }
+                    .getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            val stitchGroupsByPage = mutableMapOf<String, MutableList<StitchedBubble>>()
+            stitches.forEach { stitch ->
+                stitch.parts.map { it.pagePath }.distinct().forEach { path ->
+                    stitchGroupsByPage.getOrPut(path) { mutableListOf() }.add(stitch)
+                }
+            }
+            val coveredBubbleIds = stitches.flatMap { stitch -> stitch.parts.map { it.bubbleId } }.toSet()
+
+            val produced = mutableMapOf<String, List<TranslationRenderItem>>()
+            for (position in window) {
+                if (generation != renderGeneration) return@launch
+                val page = pages.getOrNull(position) ?: continue
+                if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
+                val bubbles = runCatching { analysisRepository?.getBubblesByPage(page.path) }
+                    .getOrNull().orEmpty()
+                val items = mutableListOf<TranslationRenderItem>()
+
+                // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
+                stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
+                    val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
+                    val orderedParts = stitch.parts.map { part ->
+                        bubbles.firstOrNull { it.id == part.bubbleId }
+                    }
+                    if (orderedParts.any { it == null }) return@forEach
+                    val parts = orderedParts.filterNotNull()
+                    val texts = BoundaryTextSplitter.split(combined, stitchWeights(parts))
+                    val generated = runCatching {
+                        generator.generateForStitchParts(parts, texts, settings, stitch.groupId)
+                    }.getOrNull().orEmpty()
+                    items += buildRenderItems(generated.filter { it.patch.pagePath == page.path })
+                }
+
+                // 2) Tekil baloncuklar. Birleşik grubun parçaları mükerrer çizilmez.
+                val singles = bubbles.filter { bubble ->
+                    !bubble.isIgnored &&
+                        bubble.id !in coveredBubbleIds &&
+                        (!renderedOnly ||
+                            !bubble.translatedText.isNullOrBlank() ||
+                            !bubble.translateOverride.isNullOrBlank())
+                }
+                val generatedSingles = singles.mapNotNull { bubble ->
                     runCatching { generator.generate(bubble, settings) }.getOrNull()
                 }
-            val adjustedInners = TypesetLayoutEngine.deoverlapInnerRects(
-                generated.map { it.patch.innerBox },
+                items += buildRenderItems(generatedSingles)
+                produced[page.path] = items
+            }
+
+            val keepPaths = ((center - 2)..(center + 2))
+                .mapNotNull { pages.getOrNull(it)?.path }
+                .toSet()
+            _state.update { state ->
+                if (generation != renderGeneration) {
+                    state
+                } else {
+                    state.copy(
+                        renderItemsByPage = state.renderItemsByPage
+                            .filterKeys { it in keepPaths && it !in produced.keys } + produced,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildRenderItems(
+        generated: List<com.example.panelceviri.data.render.GeneratedPatch>,
+    ): List<TranslationRenderItem> {
+        if (generated.isEmpty()) return emptyList()
+        val adjustedInners = TypesetLayoutEngine.deoverlapInnerRects(
+            generated.map { it.patch.innerBox },
+        )
+        return generated.mapIndexed { index, gen ->
+            val inner = adjustedInners.getOrElse(index) { gen.patch.innerBox }
+            TranslationRenderItem(
+                patchKey = gen.patch.patchKey,
+                patchBitmap = gen.patchBitmap,
+                cropRect = gen.cropRect,
+                innerRect = inner,
+                clipRect = gen.typeset?.clipRect ?: inner,
+                lines = gen.typeset?.lines ?: emptyList(),
+                fontSizeSp = gen.typeset?.fontSizeSp ?: gen.patch.fontSizeSp,
+                lineSpacing = gen.typeset?.lineSpacing ?: 1f,
+                isOverflow = gen.typeset?.isOverflow ?: false,
             )
-            val items = generated.mapIndexed { index, gen ->
-                val inner = adjustedInners.getOrElse(index) { gen.patch.innerBox }
-                TranslationRenderItem(
-                    patchKey = gen.patch.patchKey,
-                    patchBitmap = gen.patchBitmap,
-                    cropRect = gen.cropRect,
-                    innerRect = inner,
-                    clipRect = gen.typeset?.clipRect ?: inner,
-                    lines = gen.typeset?.lines ?: emptyList(),
-                    fontSizeSp = gen.typeset?.fontSizeSp ?: gen.patch.fontSizeSp,
-                    lineSpacing = gen.typeset?.lineSpacing ?: 1f,
-                    isOverflow = gen.typeset?.isOverflow ?: false,
+        }
+    }
+
+    /**
+     * Birleşik çeviriyi parçalara dağıtırken kullanılan ağırlıklar. Üst/alt %18
+     * payı düşülerek gerçek yazı alanı oranı esas alınır.
+     */
+    private fun stitchWeights(parts: List<DetectedBubble>): List<Float> = parts.map { part ->
+        val box = part.box
+        val verticalPad = (box.height * 0.18f).toInt()
+        val textHeight = (box.height - verticalPad * 2).coerceAtLeast(1)
+        (box.width.toFloat() * textHeight).coerceAtLeast(1f)
+    }
+
+    /**
+     * "Bu sayfayı çevir" (üst çubuk) / canlı otomatik çeviri tetikleyicisi.
+     * Aktif katman "Orijinal" ise otomatik olarak "Yerleştirilmiş"e geçilir.
+     * [auto] true ise kullanıcı ayarıyla arka planda çalışır ve bilgi balonu
+     * göstermez; yine de istek yalnızca kullanıcı ayarı açıkken atılır.
+     */
+    fun translatePageAt(position: Int, auto: Boolean = false) {
+        val current = _state.value
+        val page = current.pages.getOrNull(position) ?: return
+        if (page.path.isBlank() || page.pageState != ReaderPageState.READY) {
+            if (!auto) _state.update { it.copy(translationNotice = "Sayfa henüz hazır değil.") }
+            return
+        }
+        if (auto && page.path in autoTranslatedPaths) return
+        autoTranslatedPaths += page.path
+        _state.update {
+            it.copy(
+                renderLayerMode = if (it.renderLayerMode == RenderLayerMode.ORIGINAL) {
+                    RenderLayerMode.RENDERED
+                } else {
+                    it.renderLayerMode
+                },
+                translatingPagePath = page.path,
+                translationNotice = null,
+            )
+        }
+        val useCase = translatePageUseCase
+        if (useCase == null) {
+            _state.update {
+                it.copy(translatingPagePath = null, translationNotice = "Çeviri altyapısı hazır değil.")
+            }
+            return
+        }
+        pageTranslationJob?.cancel()
+        pageTranslationJob = viewModelScope.launch {
+            try {
+                if (translatorResolver != null && translatorResolver.resolve() == null) {
+                    _state.update {
+                        it.copy(
+                            translationNotice = "Aktif çeviri motoru yok. Ayarlar > Çeviri " +
+                                "Motorları bölümünden bir motor ekleyin.",
+                        )
+                    }
+                    return@launch
+                }
+                val settings = _state.value.translationSettings
+                val result = useCase.translatePage(
+                    chapterId = _state.value.chapterId,
+                    pagePath = page.path,
+                    settings = settings,
+                    glossary = _state.value.translationGlossary,
+                    pageIndexHint = (page.index - 1).coerceAtLeast(0),
+                )
+                val notice = when {
+                    result.needsTranslator ->
+                        "Aktif çeviri motoru yok. Ayarlar > Çeviri Motorları bölümünden bir motor ekleyin."
+
+                    result.error != null -> result.error
+                    result.translatedBubbles == 0 &&
+                        result.translatedStitches == 0 &&
+                        result.renderedPatches == 0 -> if (auto) null else "Bu sayfada çevrilecek baloncuk yok."
+                    auto -> null
+                    else -> "Sayfa çevrildi."
+                }
+                if (notice != null) _state.update { it.copy(translationNotice = notice) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                if (!auto) {
+                    _state.update {
+                        it.copy(translationNotice = throwable.message ?: "Çeviri başarısız.")
+                    }
+                }
+            } finally {
+                _state.update { it.copy(translatingPagePath = null) }
+                loadAnalysisBubblesForPage(position)
+                ensureRenderItemsForCurrentPage()
+            }
+        }
+    }
+
+    /** 4. sekmedeki "Canlı otomatik çeviri" anahtarı (varsayılan kapalı). */
+    fun setLiveAutoTranslate(enabled: Boolean) {
+        updateTranslationSettings { it.copy(liveAutoTranslate = enabled) }
+        if (enabled) {
+            val position = _state.value.currentIndex
+            if (_state.value.pageCount > 0) translatePageAt(position, auto = true)
+        }
+    }
+
+    fun clearTranslationNotice() {
+        if (_state.value.translationNotice != null) {
+            _state.update { it.copy(translationNotice = null) }
+        }
+    }
+
+    /**
+     * Görünür sayfa değiştiğinde canlı çeviri. Yalnızca kullanıcı ayarı açıksa
+     * ve bölüm yerel (indirilmiş) ise çalışır; her sayfa ilk turda bir kez.
+     */
+    private fun maybeLiveTranslate(position: Int) {
+        val state = _state.value
+        if (!state.translationSettings.liveAutoTranslate) return
+        if (state.sourceKind != ReaderSourceKind.LOCAL || state.chapterId <= 0L) return
+        val page = state.pages.getOrNull(position) ?: return
+        if (page.pageState != ReaderPageState.READY || page.path.isBlank()) return
+        if (page.path in autoTranslatedPaths) return
+        translatePageAt(position, auto = true)
+    }
+
+    /** Baloncuk çeviri sheet'i: elle düzenlenen metin otomatik çeviriyle ezilmez. */
+    fun saveBubbleTranslation(bubble: DetectedBubble, text: String) {
+        val repository = analysisRepository ?: return
+        val trimmed = text.trim()
+        val updated = bubble.copy(
+            translatedText = trimmed.ifBlank { null },
+            isTranslationManual = trimmed.isNotBlank(),
+        )
+        viewModelScope.launch {
+            runCatching { repository.saveBubble(updated) }
+            _state.update { state ->
+                state.copy(
+                    analysisBubbles = state.analysisBubbles.map { if (it.id == bubble.id) updated else it },
                 )
             }
-            val previous = _state.value.renderItems
+            ensureRenderItemsForCurrentPage()
+        }
+    }
+
+    /** Baloncuk çevirisini temizler; otomatik çeviri yeniden doldurabilir. */
+    fun clearBubbleTranslation(bubble: DetectedBubble) = saveBubbleTranslation(bubble, "")
+
+    /** Sheet'teki tür / punto / temizleme / kaynak metin düzenlemelerini kaydeder. */
+    fun updateBubblePipelineSettings(
+        bubble: DetectedBubble,
+        manualFontSizeSp: Float?,
+        manualCleanMethod: com.example.panelceviri.domain.render.CleanMethod?,
+        manualType: com.example.panelceviri.domain.analysis.BubbleType?,
+        translateOverride: String?,
+    ) {
+        val repository = analysisRepository ?: return
+        val updated = bubble.copy(
+            manualFontSizeSp = manualFontSizeSp,
+            manualCleanMethod = manualCleanMethod,
+            manualType = manualType,
+            translateOverride = translateOverride?.trim()?.ifBlank { null },
+        )
+        viewModelScope.launch {
+            runCatching { repository.saveBubble(updated) }
             _state.update { state ->
-                state.copy(renderItems = items, renderItemsPagePath = page.path)
+                state.copy(
+                    analysisBubbles = state.analysisBubbles.map { if (it.id == bubble.id) updated else it },
+                )
             }
-            val kept = items.map { it.patchBitmap }.toSet()
-            previous.forEach { old ->
-                if (old.patchBitmap !in kept && !old.patchBitmap.isRecycled) {
-                    runCatching { old.patchBitmap.recycle() }
+            ensureRenderItemsForCurrentPage()
+        }
+    }
+
+    /** Geçici motorla yeniden çevir; [shorten] true ise "kısa tut" yönergesi eklenir. */
+    fun retranslateBubble(bubble: DetectedBubble, shorten: Boolean) {
+        val useCase = translatePageUseCase ?: return
+        val position = _state.value.pages.indexOfFirst { it.path == bubble.pagePath }
+        pageTranslationJob?.cancel()
+        pageTranslationJob = viewModelScope.launch {
+            _state.update { it.copy(translatingPagePath = bubble.pagePath, translationNotice = null) }
+            try {
+                val translated = useCase.retranslateBubble(
+                    bubble = bubble,
+                    settings = _state.value.translationSettings,
+                    glossary = _state.value.translationGlossary,
+                    shorten = shorten,
+                )
+                val notice = when {
+                    translated == null ->
+                        "Yeniden çeviri yapılamadı. Aktif motoru ve çevrilecek metni kontrol edin."
+                    shorten -> "Çeviri kısaltılarak yenilendi."
+                    else -> "Çeviri yenilendi."
                 }
+                _state.update { it.copy(translationNotice = notice) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _state.update {
+                    it.copy(translationNotice = throwable.message ?: "Yeniden çeviri başarısız.")
+                }
+            } finally {
+                _state.update { it.copy(translatingPagePath = null) }
+                if (position >= 0) loadAnalysisBubblesForPage(position)
+                ensureRenderItemsForCurrentPage()
             }
         }
     }
@@ -674,6 +962,7 @@ class ReaderViewModel @Inject constructor(
                 scheduleStreamPageLoads(clamped)
             }
         }
+        maybeLiveTranslate(clamped)
     }
 
     /** Hatali sayfa tekrar; tap retry + Cloudflare sonrasi retry. */

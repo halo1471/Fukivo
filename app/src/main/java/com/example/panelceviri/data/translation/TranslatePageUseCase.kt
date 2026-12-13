@@ -1,0 +1,422 @@
+package com.example.panelceviri.data.translation
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.domain.render.RenderEligibility
+import com.example.panelceviri.domain.translation.BubbleImagePolicy
+import com.example.panelceviri.domain.translation.SfxPolicy
+import com.example.panelceviri.domain.translation.TranslationBubble
+import com.example.panelceviri.domain.translation.TranslationImage
+import com.example.panelceviri.domain.translation.TranslationRequest
+import com.example.panelceviri.domain.translation.TranslationSettings
+import com.example.panelceviri.domain.translation.TranslationInputPreprocessor
+import com.example.panelceviri.ml.render.CropBitmaps
+import java.io.ByteArrayOutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Tek sayfa çevirisinin sonucu. [needsTranslator] true ise ağ çağrısı yapılmadı. */
+data class PageTranslationResult(
+    val pagePath: String,
+    val translatedBubbles: Int = 0,
+    val translatedStitches: Int = 0,
+    val usedCache: Boolean = false,
+    val needsTranslator: Boolean = false,
+    val renderedPatches: Int = 0,
+    val error: String? = null,
+)
+
+/**
+ * Uçtan uca sayfa çevirisi (10-c).
+ *
+ * Sıra: filtre (ignored/SFX/elle) → çeviri önbelleği → tek istekte toplu çeviri
+ * → birleşik (stitched) metin → yerel inpaint + yerleştirme. Önbellek isabetinde
+ * veya çevrilecek baloncuk kalmadığında motora **hiç** çağrı yapılmaz; yalnız
+ * yerel render koşar (#46). Elle düzenlenmiş çeviri asla ezilmez.
+ */
+@Singleton
+class TranslatePageUseCase @Inject constructor(
+    private val source: PageTranslationSource,
+    private val cache: TranslationCacheStore,
+    private val resolver: TranslatorResolver,
+    private val renderer: TranslationRenderer,
+) {
+
+    suspend fun translatePage(
+        chapterId: Long,
+        pagePath: String,
+        settings: TranslationSettings,
+        glossary: Map<String, String> = emptyMap(),
+        force: Boolean = false,
+        pageIndexHint: Int = 0,
+    ): PageTranslationResult {
+        val page = source.page(chapterId, pagePath)
+            ?: source.transientPage(pagePath, pageIndexHint)
+        // Baloncuk yoksa önce algılama + OCR (yerel, ağ erişimi yok).
+        if (source.bubbles(pagePath).isEmpty()) {
+            runCatching { source.ensureAnalyzed(chapterId, pagePath, page.pageIndex) }
+        }
+        val bubbles = source.bubbles(pagePath)
+        val chapterStitches = source.stitches(chapterId)
+        val pageStitches = chapterStitches.filter { stitch ->
+            stitch.parts.any { it.pagePath == pagePath }
+        }
+
+        val resolved = runCatching { resolver.resolve() }.getOrNull()
+        val stitchPartIds = chapterStitches
+            .flatMap { stitch -> stitch.parts.map { it.bubbleId } }
+            .toSet()
+        val bubbleTargets = bubbles.filter { bubble ->
+            !bubble.isIgnored &&
+                bubble.id !in stitchPartIds &&
+                !bubble.isTranslationManual &&
+                bubble.translateOverride.isNullOrBlank() &&
+                (force || bubble.translatedText.isNullOrBlank()) &&
+                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX)
+        }
+        val stitchTargets = pageStitches.filter { stitch ->
+            !stitch.isTranslationManual &&
+                !stitch.combinedOcrText.isNullOrBlank() &&
+                (force || stitch.translatedText.isNullOrBlank())
+        }
+
+        var usedCache = false
+        var translatedBubbles = 0
+        var translatedStitches = 0
+        var needsTranslator = false
+        val cacheKey = resolved?.let {
+            RoomTranslationCacheStore.cacheKey(
+                pageHash = page.pageHash,
+                targetLang = settings.targetLanguage,
+                modelKey = it.modelKey,
+            )
+        }
+
+        val pendingBubbles = mutableListOf<DetectedBubble>()
+        val pendingStitches = mutableListOf<StitchedBubble>()
+
+        if (cacheKey != null && (bubbleTargets.isNotEmpty() || stitchTargets.isNotEmpty())) {
+            val cached = cache.get(cacheKey)
+            if (cached != null) {
+                usedCache = true
+                for (bubble in bubbleTargets) {
+                    val text = cached.translations[bubble.id]?.takeIf { it.isNotBlank() } ?: continue
+                    if (applyBubbleTranslation(bubble.id, text)) translatedBubbles += 1
+                }
+                for (stitch in stitchTargets) {
+                    val text = cached.translations[stitchKey(stitch)]?.takeIf { it.isNotBlank() }
+                        ?: continue
+                    if (applyStitchTranslation(stitch.groupId, text)) translatedStitches += 1
+                }
+            }
+        }
+
+        // Önbellekten gelmeyen hedefler motora gider.
+        for (bubble in bubbleTargets) {
+            val fresh = source.bubble(bubble.id) ?: bubble
+            if (!fresh.isTranslationManual && fresh.translatedText.isNullOrBlank()) {
+                pendingBubbles += fresh
+            }
+        }
+        for (stitch in stitchTargets) {
+            val fresh = source.stitches(chapterId).firstOrNull { it.groupId == stitch.groupId } ?: stitch
+            if (!fresh.isTranslationManual && fresh.translatedText.isNullOrBlank()) {
+                pendingStitches += fresh
+            }
+        }
+
+        if (pendingBubbles.isNotEmpty() || pendingStitches.isNotEmpty()) {
+            if (resolved == null) {
+                needsTranslator = true
+            } else {
+                val outcome = translateWithEngine(
+                    chapterId = chapterId,
+                    page = page,
+                    settings = settings,
+                    glossary = glossary,
+                    resolved = resolved,
+                    bubbles = pendingBubbles,
+                    stitches = pendingStitches,
+                )
+                translatedBubbles += outcome.first
+                translatedStitches += outcome.second
+                if (outcome.first > 0 || outcome.second > 0) {
+                    val all = collectTranslations(chapterId, pagePath, pageStitches)
+                    if (all.isNotEmpty()) {
+                        cache.put(
+                            cacheKey = cacheKey
+                                ?: RoomTranslationCacheStore.cacheKey(
+                                    page.pageHash,
+                                    settings.targetLanguage,
+                                    resolved.modelKey,
+                                ),
+                            pageHash = page.pageHash,
+                            targetLang = settings.targetLanguage,
+                            modelKey = resolved.modelKey,
+                            translations = all,
+                        )
+                    }
+                }
+            }
+        }
+
+        val rendered = renderPage(chapterId, pagePath, settings)
+
+        return PageTranslationResult(
+            pagePath = pagePath,
+            translatedBubbles = translatedBubbles,
+            translatedStitches = translatedStitches,
+            usedCache = usedCache,
+            needsTranslator = needsTranslator,
+            renderedPatches = rendered,
+        )
+    }
+
+    /**
+     * Kullanıcının tek baloncuk için istediği yeniden çeviri. [shorten] true ise
+     * geçici profile "kısa tut" yönergesi eklenir. Elle çeviri bayrağı korunur.
+     */
+    suspend fun retranslateBubble(
+        bubble: DetectedBubble,
+        settings: TranslationSettings,
+        glossary: Map<String, String> = emptyMap(),
+        shorten: Boolean = false,
+    ): String? {
+        val text = bubble.translateOverride ?: bubble.ocrText ?: return null
+        if (text.isBlank()) return null
+        val instruction = if (shorten) SHORTEN_INSTRUCTION else null
+        val resolved = resolver.resolve(instruction) ?: return null
+        val request = TranslationRequest(
+            bubbles = listOf(
+                TranslationBubble(
+                    id = 0,
+                    text = text,
+                    isSfx = bubble.effectiveType == BubbleType.SFX,
+                    ocrConfidence = bubble.ocrConfidence ?: 1f,
+                ),
+            ),
+            sourceLanguage = settings.sourceLanguage,
+            targetLanguage = settings.targetLanguage,
+            previousLines = bubble.chapterId?.let { chapterId ->
+                source.previousTranslatedLines(chapterId, bubble.pageIndex, 5)
+            }.orEmpty(),
+            glossary = glossary,
+            seriesTitle = bubble.chapterId?.let { source.chapter(it)?.title },
+            includeSfx = true,
+        )
+        val result = resolved.translator.translate(request)
+        val translated = result.bubbles.firstOrNull()?.text
+            ?.let { TranslationInputPreprocessor.cleanupResponse(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val fresh = source.bubble(bubble.id) ?: bubble
+        source.saveBubble(fresh.copy(translatedText = translated, isTranslationManual = false))
+        return translated
+    }
+
+    private suspend fun translateWithEngine(
+        chapterId: Long,
+        page: TranslationPageContext,
+        settings: TranslationSettings,
+        glossary: Map<String, String>,
+        resolved: ResolvedTranslator,
+        bubbles: List<DetectedBubble>,
+        stitches: List<StitchedBubble>,
+    ): Pair<Int, Int> {
+        val requestBubbles = mutableListOf<TranslationBubble>()
+        val bubbleById = mutableMapOf<Int, DetectedBubble>()
+        var id = 0
+        for (bubble in bubbles) {
+            val raw = bubble.translateOverride ?: bubble.ocrText ?: continue
+            if (raw.isBlank()) continue
+            requestBubbles += TranslationBubble(
+                id = id,
+                text = TranslationInputPreprocessor.preprocess(raw, glossary),
+                isSfx = bubble.effectiveType == BubbleType.SFX,
+                ocrConfidence = bubble.ocrConfidence ?: 1f,
+                croppedImage = croppedImage(bubble, settings, resolved.translator.supportsVision),
+            )
+            bubbleById[id] = bubble
+            id += 1
+        }
+        val stitchById = mutableMapOf<Int, StitchedBubble>()
+        for (stitch in stitches) {
+            val raw = stitch.combinedOcrText ?: continue
+            if (raw.isBlank()) continue
+            requestBubbles += TranslationBubble(
+                id = id,
+                text = TranslationInputPreprocessor.preprocess(raw, glossary),
+                isSfx = false,
+            )
+            stitchById[id] = stitch
+            id += 1
+        }
+        if (requestBubbles.isEmpty()) return 0 to 0
+
+        val sanitized = SfxPolicy.filter(
+            requestBubbles.map {
+                BubbleImagePolicy.sanitize(it, settings, resolved.translator.supportsVision)
+            },
+            settings,
+        )
+        if (sanitized.isEmpty()) return 0 to 0
+        val request = TranslationRequest(
+            bubbles = sanitized,
+            sourceLanguage = settings.sourceLanguage,
+            targetLanguage = settings.targetLanguage,
+            previousLines = source.previousTranslatedLines(chapterId, page.pageIndex, 5),
+            glossary = glossary,
+            seriesTitle = page.chapterTitle,
+            includeSfx = settings.translateSfx,
+        )
+        val result = resolved.translator.translate(request)
+        var appliedBubbles = 0
+        var appliedStitches = 0
+        for (item in result.bubbles) {
+            val text = TranslationInputPreprocessor.cleanupResponse(item.text)
+            if (text.isBlank()) continue
+            bubbleById[item.id]?.let { bubble ->
+                if (applyBubbleTranslation(bubble.id, text)) appliedBubbles += 1
+            }
+            stitchById[item.id]?.let { stitch ->
+                if (applyStitchTranslation(stitch.groupId, text)) appliedStitches += 1
+            }
+        }
+        return appliedBubbles to appliedStitches
+    }
+
+    private suspend fun applyBubbleTranslation(bubbleId: String, text: String): Boolean {
+        val fresh = source.bubble(bubbleId) ?: return false
+        if (fresh.isTranslationManual) return false
+        source.saveBubble(fresh.copy(translatedText = text))
+        return true
+    }
+
+    private suspend fun applyStitchTranslation(groupId: String, text: String): Boolean {
+        val fresh = source.stitch(groupId) ?: return false
+        if (fresh.isTranslationManual) return false
+        source.saveStitch(fresh.copy(translatedText = text))
+        return true
+    }
+
+    private suspend fun collectTranslations(
+        chapterId: Long,
+        pagePath: String,
+        pageStitches: List<StitchedBubble>,
+    ): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        for (bubble in source.bubbles(pagePath)) {
+            val text = bubble.translatedText?.takeIf { it.isNotBlank() } ?: continue
+            map[bubble.id] = text
+        }
+        for (stitch in source.stitches(chapterId)) {
+            if (stitch.parts.none { it.pagePath == pagePath }) continue
+            val text = stitch.translatedText?.takeIf { it.isNotBlank() } ?: continue
+            map[stitchKey(stitch)] = text
+        }
+        pageStitches.forEach { stitch ->
+            val text = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
+            map.putIfAbsent(stitchKey(stitch), text)
+        }
+        return map
+    }
+
+    /** Yerel render: ağ çağrısı yok. Dönen değer üretilen yama sayısıdır. */
+    private suspend fun renderPage(
+        chapterId: Long,
+        pagePath: String,
+        settings: TranslationSettings,
+    ): Int {
+        var produced = 0
+        val allStitches = source.stitches(chapterId)
+        val coveredBubbleIds = allStitches
+            .flatMap { stitch -> stitch.parts.map { it.bubbleId } }
+            .toSet()
+        val bubbles = source.bubbles(pagePath)
+        for (bubble in bubbles) {
+            if (bubble.id in coveredBubbleIds) continue
+            if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
+                continue
+            }
+            if (!RenderEligibility.hasDisplayText(bubble) && bubble.translatedText.isNullOrBlank()) {
+                continue
+            }
+            if (renderer.renderBubble(bubble, settings) != null) produced += 1
+        }
+        val stitches = allStitches.filter { stitch ->
+            stitch.parts.any { it.pagePath == pagePath }
+        }
+        for (stitch in stitches) {
+            val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: continue
+            val parts = stitch.parts.mapNotNull { source.bubble(it.bubbleId) }
+            if (parts.isEmpty()) continue
+            val weights = parts.map { it.box.area.toFloat().coerceAtLeast(1f) }
+            val texts = BoundaryTextSplitter.split(combined, weights)
+            produced += renderer.renderStitchParts(parts, texts, settings, stitch.groupId).size
+        }
+        return produced
+    }
+
+    private suspend fun croppedImage(
+        bubble: DetectedBubble,
+        settings: TranslationSettings,
+        supportsVision: Boolean,
+    ): TranslationImage? = withContext(Dispatchers.Default) {
+        if (!supportsVision ||
+            !settings.imageSendingEnabled ||
+            !settings.imageSendingConsent ||
+            settings.mode == com.example.panelceviri.domain.translation.TranslationMode.TEXT_ONLY
+        ) {
+            return@withContext null
+        }
+        if (settings.mode == com.example.panelceviri.domain.translation.TranslationMode.AUTO_FALLBACK &&
+            (bubble.ocrConfidence ?: 0f) >= BubbleImagePolicy.AUTO_FALLBACK_CONFIDENCE
+        ) {
+            return@withContext null
+        }
+        val crop: Bitmap = CropBitmaps.decodeCrop(bubble.pagePath, bubble.box) ?: return@withContext null
+        try {
+            val scaled = scaleToLongEdge(crop, BubbleImagePolicy.MAX_LONG_EDGE)
+            try {
+                val stream = ByteArrayOutputStream()
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, BubbleImagePolicy.JPEG_QUALITY, stream)) {
+                    return@withContext null
+                }
+                TranslationImage(
+                    bytes = stream.toByteArray(),
+                    width = scaled.width,
+                    height = scaled.height,
+                )
+            } finally {
+                if (scaled !== crop) scaled.recycle()
+            }
+        } finally {
+            crop.recycle()
+        }
+    }
+
+    private fun scaleToLongEdge(bitmap: Bitmap, maxEdge: Int): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= maxEdge) return bitmap
+        val ratio = maxEdge.toFloat() / longest.toFloat()
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true,
+        )
+    }
+
+    private fun stitchKey(stitch: StitchedBubble): String = "stitch:${stitch.groupId}"
+
+    private companion object {
+        const val SHORTEN_INSTRUCTION =
+            "Çeviriyi baloncuk alanına sığacak kadar kısa tut; anlamı koru."
+    }
+}

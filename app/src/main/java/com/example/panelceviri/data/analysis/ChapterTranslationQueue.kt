@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Kuyruk işi türü. 10-a'da TRANSLATE yalnızca analizi yürütür (çeviri katmanı 10-c). */
+/** Kuyruk işi türü. TRANSLATE, 10-c'den itibaren gerçek çeviri hattını çalıştırır. */
 enum class TranslationQueueMode { SCAN, TRANSLATE, CLEAR_TRANSLATION, CLEAR_DETECTION }
 
 /**
@@ -42,7 +42,22 @@ data class TranslationQueueEntry(
     val totalPages: Int = 0,
     val error: String? = null,
     val active: Boolean = false,
+    /** Son turda çevrilemeyen sayfa sıraları (1 tabanlı). */
+    val failedPageIndices: List<Int> = emptyList(),
+    /** Yeniden denemede yalnız bu sayfalar işlenir; boş = tüm bölüm. */
+    val pageFilter: Set<Int> = emptySet(),
 )
+
+/** Testlerde ve çeviri altyapısı yokken kullanılan boş koşucu. */
+object NoopChapterTranslationRunner : ChapterTranslationRunner {
+    override suspend fun translateChapter(
+        chapterId: Long,
+        pageIndices: Set<Int>,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary = ChapterTranslationSummary(
+        error = "Çeviri altyapısı hazır değil.",
+    )
+}
 
 /**
  * Bölüm analiz/çeviri kuyruğu (tekil, sıralı).
@@ -56,9 +71,15 @@ class ChapterTranslationQueue @Inject constructor(
     private val engine: ChapterAnalysisEngine,
     private val chapterDao: ChapterDao?,
     @ApplicationContext private val context: Context?,
+    private val translationRunner: ChapterTranslationRunner,
 ) {
     /** Testler için: bağlam ve DAO olmadan, ön plan servisi başlatılmadan çalışır. */
-    constructor(engine: ChapterAnalysisEngine) : this(engine, null, null)
+    constructor(engine: ChapterAnalysisEngine) :
+        this(engine, null, null, NoopChapterTranslationRunner)
+
+    /** Testler için: sahte çeviri koşucusu ile. */
+    constructor(engine: ChapterAnalysisEngine, runner: ChapterTranslationRunner) :
+        this(engine, null, null, runner)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
@@ -81,12 +102,20 @@ class ChapterTranslationQueue @Inject constructor(
     val activeEntries: List<TranslationQueueEntry>
         get() = _entries.value.values.filter { it.active || it.error != null }
 
-    suspend fun enqueue(chapterId: Long, mode: TranslationQueueMode): Boolean {
+    suspend fun enqueue(
+        chapterId: Long,
+        mode: TranslationQueueMode,
+        pageFilter: Set<Int> = emptySet(),
+    ): Boolean {
         val added = mutex.withLock {
             if (_entries.value.containsKey(chapterId)) {
                 false
             } else {
-                val entry = TranslationQueueEntry(chapterId = chapterId, mode = mode)
+                val entry = TranslationQueueEntry(
+                    chapterId = chapterId,
+                    mode = mode,
+                    pageFilter = pageFilter,
+                )
                 _entries.value = _entries.value + (chapterId to entry)
                 pending.addLast(QueuedWork(entry))
                 true
@@ -125,18 +154,24 @@ class ChapterTranslationQueue @Inject constructor(
         jobToCancel?.cancel()
     }
 
-    /** Hatalı girişi aynı kip ile yeniden kuyruğa alır. */
+    /**
+     * Hatalı girişi yeniden kuyruğa alır. Yalnız hatalı sayfalar varsa onlar
+     * işlenir; başarılı sayfalar çeviri önbelleğinden/mevcut metinden atlanır.
+     */
     suspend fun retry(chapterId: Long): Boolean {
-        val mode = mutex.withLock {
+        val retryData = mutex.withLock {
             val entry = _entries.value[chapterId]
-            if (entry?.error != null && activeChapterId != chapterId) {
+            if (entry != null && activeChapterId != chapterId &&
+                (entry.error != null || entry.failedPageIndices.isNotEmpty())
+            ) {
                 _entries.value = _entries.value - chapterId
-                entry.mode
+                val filter = entry.failedPageIndices.toSet().ifEmpty { entry.pageFilter }
+                entry.mode to filter
             } else {
                 null
             }
         } ?: return false
-        return enqueue(chapterId, mode)
+        return enqueue(chapterId, retryData.first, retryData.second)
     }
 
     private fun ensureDispatcher() {
@@ -193,15 +228,34 @@ class ChapterTranslationQueue @Inject constructor(
 
     private suspend fun processWork(work: QueuedWork) {
         val chapterId = work.entry.chapterId
+        var keepEntry = false
         try {
             when (work.entry.mode) {
                 TranslationQueueMode.SCAN -> runAnalysis(chapterId)
                 TranslationQueueMode.TRANSLATE -> {
-                    runAnalysis(chapterId)
-                    // Aşama 10-c çeviri katmanı burada çalışacak; 10-a ağ çağrısı yapmaz.
-                    onStageStatus(
-                        AnalysisProgress(chapterId, "Çeviri (sonraki aşama)", 100),
+                    val summary = translationRunner.translateChapter(
+                        chapterId = chapterId,
+                        pageIndices = work.entry.pageFilter,
+                        onProgress = { progress -> onStageStatus(progress) },
                     )
+                    val partial = summary.failedPageIndices.isNotEmpty() || summary.error != null
+                    if (partial) {
+                        keepEntry = true
+                        mutex.withLock {
+                            val current = _entries.value[chapterId]
+                            if (current != null) {
+                                _entries.value = _entries.value + (chapterId to current.copy(
+                                    stage = summary.error ?: "${summary.failedPageIndices.size} sayfa çevrilemedi",
+                                    percent = 100,
+                                    completedPages = summary.translatedPages,
+                                    totalPages = summary.totalPages,
+                                    failedPageIndices = summary.failedPageIndices,
+                                    error = summary.error,
+                                    active = false,
+                                ))
+                            }
+                        }
+                    }
                 }
                 TranslationQueueMode.CLEAR_TRANSLATION -> {
                     onStageStatus(AnalysisProgress(chapterId, "Çeviri temizleniyor", 0))
@@ -214,7 +268,9 @@ class ChapterTranslationQueue @Inject constructor(
                     onStageStatus(AnalysisProgress(chapterId, "Algılama temizlendi", 100))
                 }
             }
-            mutex.withLock { _entries.value = _entries.value - chapterId }
+            if (!keepEntry) {
+                mutex.withLock { _entries.value = _entries.value - chapterId }
+            }
         } catch (cancellation: CancellationException) {
             withContext(NonCancellable) {
                 runCatching { engine.onCancelled(chapterId) }

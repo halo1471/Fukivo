@@ -159,6 +159,10 @@ data class StitchedBubble(
     val ocrRawText: String? = null,
     val isApproved: Boolean = false,
     val isManual: Boolean = false,
+    /** Birleşik grubun tek çevirisi (paylaşılan metin); parçalara bölünerek çizilir. */
+    val translatedText: String? = null,
+    /** Elle düzenlenmiş çeviri; otomatik çeviri tarafından asla ezilmez. */
+    val isTranslationManual: Boolean = false,
 )
 
 /** Sayfa onay durumu (APPROVED akışı). */

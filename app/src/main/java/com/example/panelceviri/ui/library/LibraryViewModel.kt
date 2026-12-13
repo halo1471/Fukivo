@@ -148,7 +148,7 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    /** Bölüm aksiyonları: analiz/çeviri kuyruğuna gönderir (10-a: çeviri yalnızca analiz). */
+    /** Bölüm aksiyonları: analiz/çeviri kuyruğuna gönderir (TRANSLATE gerçek hattı çalıştırır). */
     fun scanChapter(chapterId: Long) = enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN)
 
     fun translateChapter(chapterId: Long) = enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
@@ -163,7 +163,7 @@ class LibraryViewModel @Inject constructor(
     fun bulkScanChapters() =
         enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN)
 
-    /** Seçili bölümleri toplu çeviri kuyruğuna alır (10-a: analiz aşaması). */
+    /** Seçili bölümleri toplu çeviri kuyruğuna alır (gerçek çeviri hattı). */
     fun bulkTranslateChapters() =
         enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
 

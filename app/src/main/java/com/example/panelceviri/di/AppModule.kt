@@ -32,6 +32,7 @@ import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.data.local.SourceChapterDao
 import com.example.panelceviri.data.local.StreamProgressDao
 import com.example.panelceviri.data.local.StitchedBubbleDao
+import com.example.panelceviri.data.local.TranslationCacheDao
 import com.example.panelceviri.data.reader.RoomReadingProgressStore
 import com.example.panelceviri.data.reader.RoomStreamProgressStore
 import com.example.panelceviri.data.repository.LibraryRepositoryImpl
@@ -91,6 +92,7 @@ object AppModule {
             PanelCeviriDatabase.MIGRATION_6_7,
             PanelCeviriDatabase.MIGRATION_7_8,
             PanelCeviriDatabase.MIGRATION_8_9,
+            PanelCeviriDatabase.MIGRATION_9_10,
         ).addCallback(defaultCategoryCallback).build()
 
     /**
@@ -174,6 +176,10 @@ object AppModule {
     @Provides
     fun provideRenderPatchDao(database: PanelCeviriDatabase): RenderPatchDao =
         database.renderPatchDao()
+
+    @Provides
+    fun provideTranslationCacheDao(database: PanelCeviriDatabase): TranslationCacheDao =
+        database.translationCacheDao()
 
     @Provides
     @Singleton
@@ -358,4 +364,34 @@ object AppModule {
     @Singleton
     fun provideMlKitLanguageManager(): com.example.panelceviri.ml.translation.MlKitLanguageManager =
         com.example.panelceviri.ml.translation.MlKitLanguageManager()
+
+    @Provides
+    @Singleton
+    fun provideTranslationCacheStore(
+        impl: com.example.panelceviri.data.translation.RoomTranslationCacheStore,
+    ): com.example.panelceviri.data.translation.TranslationCacheStore = impl
+
+    @Provides
+    @Singleton
+    fun providePageTranslationSource(
+        impl: com.example.panelceviri.data.translation.RoomPageTranslationSource,
+    ): com.example.panelceviri.data.translation.PageTranslationSource = impl
+
+    @Provides
+    @Singleton
+    fun provideTranslatorResolver(
+        impl: com.example.panelceviri.data.translation.ProfileTranslatorResolver,
+    ): com.example.panelceviri.data.translation.TranslatorResolver = impl
+
+    @Provides
+    @Singleton
+    fun provideTranslationRenderer(
+        impl: com.example.panelceviri.data.translation.PatchTranslationRenderer,
+    ): com.example.panelceviri.data.translation.TranslationRenderer = impl
+
+    @Provides
+    @Singleton
+    fun provideChapterTranslationRunner(
+        impl: com.example.panelceviri.data.analysis.DefaultChapterTranslationRunner,
+    ): com.example.panelceviri.data.analysis.ChapterTranslationRunner = impl
 }

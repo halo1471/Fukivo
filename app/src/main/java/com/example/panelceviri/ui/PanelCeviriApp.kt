@@ -433,6 +433,9 @@ fun PanelCeviriApp(
                                 "?pagePath=${Uri.encode(editorPagePath)}&openBoundary=true",
                         )
                     },
+                    onOpenTranslationEngines = {
+                        navController.navigate(PanelCeviriDestination.TRANSLATION_ENGINES.route)
+                    },
                 )
             }
             composable(
@@ -462,6 +465,9 @@ fun PanelCeviriApp(
                             "bubble_editor/$editorChapterId/$editorPageIndex" +
                                 "?pagePath=${Uri.encode(editorPagePath)}&openBoundary=true",
                         )
+                    },
+                    onOpenTranslationEngines = {
+                        navController.navigate(PanelCeviriDestination.TRANSLATION_ENGINES.route)
                     },
                 )
             }

@@ -13,6 +13,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +53,7 @@ fun ReaderTranslationTabContent(
     renderLayerMode: com.example.panelceviri.domain.render.RenderLayerMode =
         com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
     onRenderLayerModeChange: (com.example.panelceviri.domain.render.RenderLayerMode) -> Unit = {},
+    onLiveAutoTranslateChange: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onOpenBubbleEditor != null || onOpenPageBoundary != null) {
@@ -108,6 +110,26 @@ fun ReaderTranslationTabContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        SectionTitle("Canlı çeviri")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Canlı otomatik çeviri", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "Sayfa görünür olduğunda otomatik çevrilir (yalnızca indirilmiş " +
+                        "bölümlerde). Varsayılan olarak kapalıdır.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = settings.liveAutoTranslate,
+                onCheckedChange = onLiveAutoTranslateChange,
+            )
+        }
 
         if (onAnalyzeCurrentPage != null) {
             SectionTitle("Baloncuk analizi (debug)")

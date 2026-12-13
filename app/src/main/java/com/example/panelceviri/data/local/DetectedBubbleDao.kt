@@ -53,6 +53,29 @@ interface DetectedBubbleDao {
     )
     suspend fun setTranslatedText(id: String, translatedText: String?, manual: Boolean)
 
+    /**
+     * Otomatik çeviri yalnızca elle düzenlenmemiş baloncuklara yazar.
+     * `isTranslationManual = 1` olan kayıt hiçbir koşulda ezilmez.
+     */
+    @Query(
+        "UPDATE detected_bubbles SET translatedText = :translatedText " +
+            "WHERE id = :id AND isTranslationManual = 0",
+    )
+    suspend fun setAutoTranslatedText(id: String, translatedText: String)
+
+    /** Önceki sayfaların son çeviri satırları (bağlam için). */
+    @Query(
+        "SELECT translatedText FROM detected_bubbles " +
+            "WHERE chapterId = :chapterId AND pageIndex < :pageIndex " +
+            "AND translatedText IS NOT NULL AND TRIM(translatedText) != '' " +
+            "ORDER BY pageIndex DESC, readingOrder DESC LIMIT :limit",
+    )
+    suspend fun previousTranslatedLines(
+        chapterId: Long,
+        pageIndex: Int,
+        limit: Int,
+    ): List<String>
+
     /** Çeviriyi temizle: OCR ve kutular korunur, yalnız çeviri alanları sıfırlanır. */
     @Query(
         "UPDATE detected_bubbles SET translatedText = NULL, translateOverride = NULL, " +

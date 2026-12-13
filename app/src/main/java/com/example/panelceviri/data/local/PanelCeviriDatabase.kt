@@ -19,6 +19,7 @@ import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.data.local.entity.SourceChapterEntity
 import com.example.panelceviri.data.local.entity.StreamProgressEntity
 import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
+import com.example.panelceviri.data.local.entity.TranslationCacheEntity
 
 @Database(
     entities = [
@@ -37,8 +38,9 @@ import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
         StitchedBubbleEntity::class,
         PageReviewEntity::class,
         RenderPatchEntity::class,
+        TranslationCacheEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class PanelCeviriDatabase : RoomDatabase() {
@@ -70,6 +72,8 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
     abstract fun pageReviewDao(): PageReviewDao
 
     abstract fun renderPatchDao(): RenderPatchDao
+
+    abstract fun translationCacheDao(): TranslationCacheDao
 
     companion object {
         const val NAME = "panelceviri.db"
@@ -520,6 +524,44 @@ abstract class PanelCeviriDatabase : RoomDatabase() {
                 )
                 database.execSQL(
                     "ALTER TABLE `detected_bubbles` ADD COLUMN `manualCleanMethod` TEXT",
+                )
+            }
+        }
+
+        /**
+         * Aşama 10-c: çeviri önbelleği + birleşik baloncuk çevirisi.
+         *
+         * `translation_cache` boş açılır. `stitched_bubbles`'a nullable
+         * `translatedText` ve varsayılanı 0 olan `isTranslationManual` eklenir.
+         * v9 verileri (detected_bubbles, stitched_bubbles, render_patches dahil)
+         * aynen korunur. Yıkıcı göç kullanılmaz.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `translation_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `pageHash` TEXT NOT NULL,
+                        `targetLang` TEXT NOT NULL,
+                        `modelKey` TEXT NOT NULL,
+                        `translatedJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_translation_cache_pageHash` " +
+                        "ON `translation_cache` (`pageHash`)",
+                )
+                database.execSQL(
+                    "ALTER TABLE `stitched_bubbles` ADD COLUMN `translatedText` TEXT",
+                )
+                database.execSQL(
+                    "ALTER TABLE `stitched_bubbles` ADD COLUMN `isTranslationManual` " +
+                        "INTEGER NOT NULL DEFAULT 0",
                 )
             }
         }
