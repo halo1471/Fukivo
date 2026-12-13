@@ -190,13 +190,15 @@ object InpaintPixelCore {
         //    Sızıntıda kutu içindeki exterior pikseller de interior sayılır;
         //    böylece dilatasyon ve nihai kapı harf çevresindeki antialias
         //    bandında kesilmez (duvar yine hariç, yarıçap yine sınırlı).
+        //    bgFlood pikselleri de bu 2px halkada baskın renkle eşitlenir;
+        //    koyulaşmış zemin harf biçiminde hayalet iz bırakmaz.
         val mask = letterGlyph.copyOf()
         val interiorOrLeak = if (leakedIntoRect) {
             BooleanArray(n) { i -> interior[i] || inRect(i % width, i / width) }
         } else {
             interior
         }
-        val allowedPlain = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] && !bgFlood[i] }
+        val allowedPlain = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] }
         dilateInto(mask, allowedPlain, width, height, radius = 2)
         val allowedColored = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] }
         dilateColoredInto(pixels, mask, allowedColored, width, height, radius = 3)
@@ -688,13 +690,18 @@ object InpaintPixelCore {
             x in rect.left until rect.right && y in rect.top until rect.bottom
         }
 
+        // Sızıntıda rect ile kesişen bileşen (kenarı aşan harf) yalnızca sızmış
+        // exterior komşuluğuyla duvar sayılmaz; rect dışındaki çerçeve
+        // parçaları komşuluk duvarı olarak korunmaya devam eder.
         fun isWall(component: List<Int>): Boolean =
-            adjacentToExterior(component) ||
+            (adjacentToExterior(component) &&
+                !(ignoreRectExterior && !outsideRect(component))) ||
                 (frameLike && touchesRectBand(component)) ||
                 (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
-            adjacentToExteriorDilated(component) ||
+            (adjacentToExteriorDilated(component) &&
+                !(ignoreRectExterior && !outsideRect(component))) ||
                 (frameLike && touchesRectBand(component)) ||
                 (protectOutsideRect && outsideRect(component))
 

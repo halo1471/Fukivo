@@ -22,6 +22,10 @@ data class RenderCleanFixture(
     val ovalBox: BubbleBox,
     /** Harf gövdelerinin çevresindeki antialias halkası (dilatasyonla boyanmalı). */
     val aaPixels: Set<Int> = emptySet(),
+    /** Baskın renkten ~36 mesafedeki koyulaşmış zemin halkası (bgFlood sınıfı). */
+    val haloPixels: Set<Int> = emptySet(),
+    /** Sıkı kutunun sağ/alt kenarını aşan ince harf gövdeleri. */
+    val edgePixels: Set<Int> = emptySet(),
 ) {
     fun x(index: Int): Int = index % width
     fun y(index: Int): Int = index / width
@@ -54,6 +58,7 @@ object RenderCleanFixtures {
     private const val TEAL_EDGE = 0xFF14505A.toInt()
     private const val AA_RING_1 = 0xFFB9B9B9.toInt()
     private const val AA_RING_2 = 0xFFC8C8C8.toInt()
+    private const val HALO_RING = 0xFFC2C2C2.toInt()
 
     private fun put(pixels: IntArray, width: Int, x: Int, y: Int, color: Int) {
         pixels[y * width + x] = color
@@ -360,6 +365,10 @@ object RenderCleanFixtures {
         stroke(82, 68, 92, 70) // O alt
         record(BubbleBox(84, 60, 90, 68), bw, holes)
         stroke(104, 58, 106, 70) // I
+        // J: çevresine dist~36 koyulaşmış zemin halkası çizilecek harf.
+        val jPixels = mutableSetOf<Int>()
+        fill(base, bw, 112, 58, 114, 70, BLACK, jPixels)
+        letters.addAll(jPixels)
         stroke(72, 62, 75, 72) // sol kenar
         stroke(125, 62, 128, 72) // sağ kenar
         stroke(96, 52, 107, 55) // üst kenar
@@ -399,6 +408,17 @@ object RenderCleanFixtures {
         }
         for (idx in ring2) base[idx] = AA_RING_2
         for (idx in ring1) base[idx] = AA_RING_1
+
+        // J halkası bgFlood sınıfında (dist~36) yeniden boyanır ve aaPixels'ten
+        // ayrılır: harf çevresindeki koyulaşmış zemin de dominantla eşitlenmeli.
+        val haloBase = mutableSetOf<Int>()
+        for (idx in jPixels) {
+            for (nb in neighbors8(idx)) {
+                if (nb !in letters && nb !in holes) haloBase += nb
+            }
+        }
+        for (idx in haloBase) base[idx] = HALO_RING
+        ring1.removeAll(haloBase)
 
         // 2× büyütme (en yakın komşu): kümeler birlikte taşınır.
         val scale = 2
@@ -452,6 +472,12 @@ object RenderCleanFixtures {
             }
         }
 
+        // Sıkı kutunun sağ (x=256) ve alt (y=176) kenarını 3px aşan ince
+        // harfler (son ölçekte): erozyonda çekirdekleri kaybolur.
+        val edgePixels = mutableSetOf<Int>()
+        fill(pixels, w, 253, 148, 259, 152, BLACK, edgePixels)
+        fill(pixels, w, 180, 173, 184, 179, BLACK, edgePixels)
+
         return RenderCleanFixture(
             pixels = pixels,
             width = w,
@@ -462,6 +488,8 @@ object RenderCleanFixtures {
             tightRect = BubbleBox(144, 104, 256, 176),
             ovalBox = BubbleBox(100, 72, 300, 208),
             aaPixels = upscaleSet(ring1),
+            haloPixels = upscaleSet(haloBase),
+            edgePixels = edgePixels,
         )
     }
 }

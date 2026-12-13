@@ -268,4 +268,58 @@ class InpaintingPixelOutputTest {
                 target.right <= fixture.width && target.bottom <= fixture.height,
         )
     }
+
+    @Test
+    fun `sizintili konturda koyulasmis zemin halkasi dominant opak boyanir`() = runBlocking {
+        val fixture = RenderCleanFixtures.leakyOutline()
+        val file = writePage(fixture)
+        val result = FakeInpainter().inpaint(
+            file.absolutePath,
+            bubble(file, fixture.tightRect),
+            CleanMethod.AUTO,
+        )
+        requireNotNull(result) { "yama uretilmeli" }
+        assertTrue("halo ornegi olmali", fixture.haloPixels.isNotEmpty())
+
+        // Halo halkası baskın renkten ~36 mesafede (bgFlood sınıfı): gövdeyle
+        // birlikte dominant opak boyanmalı, koyu iz (hayalet harf) kalmamalı.
+        val haloFraction = fixture.haloPixels.count { index ->
+            val c = fixture.patchColor(result, index)
+            alpha(c) == 255 && red(c) >= 200 && green(c) >= 200 && blue(c) >= 200
+        }.toFloat() / fixture.haloPixels.size.coerceAtLeast(1)
+        assertTrue(
+            "halo halkasinin >=%95'i dominant opak boyanmali (gercek: ${"%.3f".format(haloFraction)})",
+            haloFraction >= 0.95f,
+        )
+
+        val framePainted = fixture.framePixels.count { alpha(fixture.patchColor(result, it)) != 0 }
+        assertEquals("dis cerceve seffaf (alpha=0) kalmali", 0, framePainted)
+    }
+
+    @Test
+    fun `rect kenarini asan ince harfler duvar sayilmadan silinir`() = runBlocking {
+        val fixture = RenderCleanFixtures.leakyOutline()
+        val file = writePage(fixture)
+        val result = FakeInpainter().inpaint(
+            file.absolutePath,
+            bubble(file, fixture.tightRect),
+            CleanMethod.AUTO,
+        )
+        requireNotNull(result) { "yama uretilmeli" }
+        assertTrue("kenar harfi ornegi olmali", fixture.edgePixels.isNotEmpty())
+
+        // Kenarı aşan ince gövdeler: erozyonda çekirdekleri kaybolur; buna
+        // rağmen duvar sayılmadan >=%95 dominant opak silinmeli.
+        val edgeFraction = fixture.edgePixels.count { index ->
+            val c = fixture.patchColor(result, index)
+            alpha(c) == 255 && red(c) >= 200 && green(c) >= 200 && blue(c) >= 200
+        }.toFloat() / fixture.edgePixels.size.coerceAtLeast(1)
+        assertTrue(
+            "kenar harflerinin >=%95'i dominant opak silinmeli (gercek: ${"%.3f".format(edgeFraction)})",
+            edgeFraction >= 0.95f,
+        )
+
+        val framePainted = fixture.framePixels.count { alpha(fixture.patchColor(result, it)) != 0 }
+        assertEquals("dis cerceve seffaf (alpha=0) kalmali", 0, framePainted)
+    }
 }
