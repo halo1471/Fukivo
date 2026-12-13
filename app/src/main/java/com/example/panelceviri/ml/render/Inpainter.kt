@@ -3,6 +3,8 @@ package com.example.panelceviri.ml.render
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.DetectedBubble
@@ -83,12 +85,24 @@ internal object CropBitmaps {
     )
 
     internal fun paramsFor(bubble: DetectedBubble, forcedMethod: CleanMethod, cropRect: BubbleBox): InpaintCoreParams {
-        val local = BubbleBox(
+        val base = BubbleBox(
             bubble.box.left - cropRect.left,
             bubble.box.top - cropRect.top,
             bubble.box.right - cropRect.left,
             bubble.box.bottom - cropRect.top,
         )
+        // FALLBACK sıkı kutularında 1-2 px taşan harf uçları da dikdörtgen
+        // içinde kalsın (aksi halde "dışarısı duvar" sayılıyor). Kırpıma kenetlenir.
+        val local = if (fallbackLike(bubble)) {
+            BubbleBox(
+                (base.left - FALLBACK_RECT_PAD_PX).coerceAtLeast(0),
+                (base.top - FALLBACK_RECT_PAD_PX).coerceAtLeast(0),
+                (base.right + FALLBACK_RECT_PAD_PX).coerceAtMost(cropRect.width),
+                (base.bottom + FALLBACK_RECT_PAD_PX).coerceAtMost(cropRect.height),
+            )
+        } else {
+            base
+        }
         return InpaintCoreParams(
             bubbleRect = local,
             touchesTop = bubble.touchesTop,
@@ -98,6 +112,64 @@ internal object CropBitmaps {
             forcedMethod = forcedMethod,
             contourVerified = bubble.hasBubbleRegion,
         )
+    }
+
+    const val FALLBACK_RECT_PAD_PX = 4
+    const val PAGE_EDGE_PAD_PX = 18
+
+    /**
+     * Kırpım sayfa üstüne/altına değiyorsa o yöne padding ekler; kesik harfler
+     * kırpım sınırına değmeden çekirdeğe girer (flood tohumu olmazlar).
+     * Padding rengi, bitişik iç bandın medyan rengidir. Padding yoksa kırpım
+     * aynen (aynı instance) döner; aksi halde yeni bitmap çağıranın sahipliğindedir.
+     */
+    fun padPageEdgeCrop(
+        crop: Bitmap,
+        cropRect: BubbleBox,
+        pageHeight: Int,
+        padPx: Int = PAGE_EDGE_PAD_PX,
+    ): Pair<Bitmap, BubbleBox> {
+        val padTop = if (cropRect.top <= 0) padPx else 0
+        val padBottom = if (cropRect.bottom >= pageHeight) padPx else 0
+        if (padTop == 0 && padBottom == 0) return crop to cropRect
+        val out = Bitmap.createBitmap(
+            crop.width,
+            crop.height + padTop + padBottom,
+            Bitmap.Config.ARGB_8888,
+        )
+        val canvas = Canvas(out)
+        canvas.drawColor(medianBandColor(crop, top = padTop > 0))
+        if (padTop > 0 && padBottom > 0) {
+            val paint = Paint().apply { color = medianBandColor(crop, top = false) }
+            canvas.drawRect(
+                0f,
+                (padTop + crop.height).toFloat(),
+                crop.width.toFloat(),
+                out.height.toFloat(),
+                paint,
+            )
+        }
+        canvas.drawBitmap(crop, 0f, padTop.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
+        val paddedRect = BubbleBox.of(
+            cropRect.left,
+            cropRect.top - padTop,
+            cropRect.right,
+            cropRect.bottom + padBottom,
+        )
+        return out to paddedRect
+    }
+
+    /** Bitişik iç bandın (ilk/son 8 satır) kanal bazlı medyan rengi. */
+    private fun medianBandColor(crop: Bitmap, top: Boolean): Int {
+        val bandHeight = minOf(8, crop.height).coerceAtLeast(1)
+        val y0 = if (top) 0 else crop.height - bandHeight
+        val pixels = IntArray(crop.width * bandHeight)
+        crop.getPixels(pixels, 0, crop.width, 0, y0, crop.width, bandHeight)
+        fun median(shift: Int): Int {
+            val values = pixels.map { (it shr shift) and 0xFF }.sorted()
+            return if (values.isEmpty()) 255 else values[values.size / 2]
+        }
+        return (0xFF shl 24) or (median(16) shl 16) or (median(8) shl 8) or median(0)
     }
 }
 

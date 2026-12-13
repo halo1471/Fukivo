@@ -88,6 +88,33 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `ozel min max araligi uygulanir`() {
+        val tiny = TypesetLayoutEngine.layout(
+            TypesetInput(
+                "cok uzun bir metin burada sigmayacak kadar uzun",
+                BubbleBox(0, 0, 40, 40),
+                minFontSizeSp = 12f,
+                maxFontSizeSp = 18f,
+            ),
+            measurer,
+        )
+        assertEquals(12f, tiny.fontSizeSp, 0.001f)
+
+        val roomy = TypesetLayoutEngine.layout(
+            TypesetInput(
+                "Merhaba",
+                BubbleBox(0, 0, 200, 200),
+                minFontSizeSp = 8f,
+                maxFontSizeSp = 10f,
+            ),
+            measurer,
+        )
+        assertTrue(roomy.fontSizeSp >= 8f)
+        assertTrue(roomy.fontSizeSp <= 10f)
+        assertFalse(roomy.isOverflow)
+    }
+
+    @Test
     fun `ortak punto min olur`() {
         assertEquals(12f, TypesetLayoutEngine.commonFontSize(12f, 18f), 0.001f)
         assertEquals(12f, TypesetLayoutEngine.commonFontSize(18f, 12f), 0.001f)

@@ -32,7 +32,40 @@ class TranslationInputPreprocessorTest {
     @Test
     fun `yanittaki fazla bos satirlar temizlenir`() {
         val result = TranslationInputPreprocessor.cleanupResponse("a\n\n\n\nb  \n")
-        assertEquals("a\n\nb", result)
+        assertEquals("a b", result)
+    }
+
+    @Test
+    fun `kaynak satirlari tek paragraf cumle duzenine cevrilir`() {
+        val result = TranslationInputPreprocessor.preprocess(
+            "BEFORE THAT, IS\nTHERE ANYTHING YOU\nWANT TO BE HONEST\nWITH ME?",
+        )
+        assertEquals("Before that, is there anything you want to be honest with me?", result)
+    }
+
+    @Test
+    fun `yanit satir baslari ve ALL CAPS kosular duzeltilir`() {
+        val lined = TranslationInputPreprocessor.cleanupResponse(
+            "Bundan önce,\nBana karşı\nDürüst olmak istediğin\nBir şey var mı?",
+            targetLanguage = "tr",
+        )
+        assertEquals("Bundan önce, bana karşı dürüst olmak istediğin bir şey var mı?", lined)
+
+        val caps = TranslationInputPreprocessor.cleanupResponse(
+            "Sana SÖYLEYECEK HİÇBİR ŞEYİM YOK, VE Shirley'nin de yok.",
+            targetLanguage = "tr",
+        )
+        assertEquals("Sana söyleyecek hiçbir şeyim yok, ve Shirley'nin de yok.", caps)
+    }
+
+    @Test
+    fun `turkce locale ile HICBIR YIL ISTANBUL donusumu`() {
+        val result = TranslationInputPreprocessor.cleanupResponse(
+            "İSTANBUL YIL HİÇBİR",
+            targetLanguage = "tr",
+        )
+        assertEquals("İstanbul yıl hiçbir", result)
+        assertFalse(result.contains("\u0307"))
     }
 
     @Test

@@ -322,4 +322,53 @@ class InpaintingPixelOutputTest {
         val framePainted = fixture.framePixels.count { alpha(fixture.patchColor(result, it)) != 0 }
         assertEquals("dis cerceve seffaf (alpha=0) kalmali", 0, framePainted)
     }
+
+    @Test
+    fun `sayfa ust kenarina degen kesik harfler kenar paddingi ile silinir`() = runBlocking {
+        val width = 200
+        val height = 140
+        val darkPage = 0xFF333333.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        val pixels = IntArray(width * height) { darkPage }
+        // Sayfanin en ustunden baslayan beyaz baloncuk (ust cerceve sayfa disi).
+        for (y in 0 until 100) {
+            for (x in 40 until 160) pixels[y * width + x] = white
+        }
+        for (y in 0 until 100) {
+            pixels[y * width + 40] = black
+            pixels[y * width + 159] = black
+        }
+        for (x in 40 until 160) {
+            pixels[99 * width + x] = black
+        }
+        // Ust kenara dayanan kesik harf govdeleri.
+        for (y in 0 until 14) {
+            for (x in 70 until 76) pixels[y * width + x] = black
+            for (x in 110 until 116) pixels[y * width + x] = black
+        }
+        val page = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        val file = temp.newFile("edge-page.png")
+        try {
+            FileOutputStream(file).use { out ->
+                assertTrue(page.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            page.recycle()
+        }
+
+        val edgeBubble = bubble(file, BubbleBox(40, 0, 160, 100))
+            .copy(touchesTop = true)
+        val result = FakeInpainter().inpaint(file.absolutePath, edgeBubble, CleanMethod.AUTO)
+        requireNotNull(result) { "yama uretilmeli" }
+
+        fun patchAt(pageX: Int, pageY: Int): Int =
+            result.patchBitmap.getPixel(pageX - result.cropRect.left, pageY - result.cropRect.top)
+
+        val fragment = patchAt(72, 2)
+        assertEquals("kesik harf ust pikseli beyaz opak olmali", 255, alpha(fragment))
+        assertTrue("kesik harf silinmeli", red(fragment) >= 230 && green(fragment) >= 230 && blue(fragment) >= 230)
+        val frame = patchAt(40, 50)
+        assertEquals("sayfa ici cerceve seffaf kalmali", 0, alpha(frame))
+    }
 }

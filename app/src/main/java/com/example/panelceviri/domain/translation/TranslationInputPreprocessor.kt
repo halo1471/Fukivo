@@ -12,7 +12,6 @@ import java.util.Locale
 object TranslationInputPreprocessor {
 
     private val hyphenBreak = Regex("([A-Za-z0-9])-\\s*\\r?\\n\\s*([A-Za-z0-9])")
-    private val multiBlank = Regex("\\n{3,}")
 
     /** Gonderilecek metni temizler. */
     fun preprocess(raw: String, glossary: Map<String, String> = emptyMap()): String {
@@ -24,37 +23,122 @@ object TranslationInputPreprocessor {
     }
 
     /**
-     * Tamami buyuk harf olan satirlari dogal cumle duzenine cevirir.
+     * Buyuk harfli satirlari dogal cumle duzenine cevirir. Ardışık satırlar
+     * tek paragraf sayılır: cumle buyuk harfi yalnizca metin basinda ve
+     * cumle sonlarindan sonra gelir (satir basi buyutulmez).
      * Sozlukteki ozel isim/unvanlar orijinal yazimlariyla korunur.
+     * Kaynak metin Locale.ROOT ile islenir.
      */
     fun normalizeCaps(text: String, glossary: Map<String, String> = emptyMap()): String {
         val preserved = glossary.values
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase(Locale.ROOT) }
 
-        return text.lines().joinToString("\n") { line ->
-            val trimmed = line.trim()
-            if (!isAllCaps(trimmed)) {
-                line
+        val lines = text.lines()
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < lines.size) {
+            if (isMostlyAllCaps(lines[i])) {
+                val paragraph = StringBuilder()
+                while (i < lines.size && isMostlyAllCaps(lines[i])) {
+                    if (paragraph.isNotEmpty()) paragraph.append(' ')
+                    paragraph.append(lines[i].trim())
+                    i += 1
+                }
+                out += sentenceCase(resolveCaps(paragraph.toString(), preserved), preserved)
             } else {
-                sentenceCase(resolveCaps(trimmed, preserved), preserved)
+                out += lines[i]
+                i += 1
             }
         }
+        return out.joinToString("\n")
     }
 
-    /** Motor yanitindaki fazla bos satirlari ve kenar bosluklarini temizler. */
-    fun cleanupResponse(raw: String): String {
+    /**
+     * Motor yanitini temizler: tek paragrafa indirir ve buyuk-kucuk harf
+     * gürültüsünü düzeltir (satır başı büyük harfler + ALL CAPS koşular).
+     * Türkçe hedefte Turkish locale kullanılır ("HİÇBİR" -> "hiçbir",
+     * "YIL" -> "yıl"); sözlük değerleri ve kesme işaretli özel isimler korunur.
+     */
+    fun cleanupResponse(
+        raw: String,
+        glossary: Map<String, String> = emptyMap(),
+        targetLanguage: String = "tr",
+    ): String {
         if (raw.isBlank()) return ""
-        var text = raw.replace("\r\n", "\n").replace('\r', '\n')
-        text = text.lines().joinToString("\n") { it.trimEnd() }
-        text = multiBlank.replace(text, "\n\n")
-        return text.trim()
+        val locale = if (targetLanguage.equals("tr", ignoreCase = true)) {
+            Locale("tr", "TR")
+        } else {
+            Locale.ROOT
+        }
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val preserved = glossary.values
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+
+        val tokens = mutableListOf<String>()
+        val lineStarts = mutableListOf<Boolean>()
+        for (line in text.lines()) {
+            val parts = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            parts.forEachIndexed { index, token ->
+                tokens += token
+                lineStarts += index == 0
+            }
+        }
+        if (tokens.isEmpty()) return ""
+
+        val sentenceStart = BooleanArray(tokens.size)
+        for (index in tokens.indices) {
+            if (index == 0) {
+                sentenceStart[index] = true
+            } else {
+                val prev = tokens[index - 1].trimEnd('"', '\'', ')', ']', '”', '’')
+                sentenceStart[index] = prev.lastOrNull() in listOf('.', '!', '?')
+            }
+        }
+
+        val cleaned = tokens.mapIndexed { index, token ->
+            val prefixLength = token.indexOfFirst { it.isLetterOrDigit() }
+                .let { if (it < 0) token.length else it }
+            val suffixLength = token.takeLastWhile { it in ".,;:?!\"')”’»]}%" }.length
+            val lead = token.substring(0, prefixLength)
+            val core = token.substring(prefixLength, token.length - suffixLength)
+            val trail = token.substring(token.length - suffixLength)
+            if (core.isEmpty()) {
+                token
+            } else {
+                val preservedWord = core.contains('\'') || core.contains('’') ||
+                    preserved.any {
+                        it.equals(core, ignoreCase = true) ||
+                            core.startsWith(it + "'", ignoreCase = true)
+                    }
+                val letters = core.filter { it.isLetter() }
+                val allCaps = letters.length >= 2 && letters.all { it.isUpperCase() }
+                var newCore = core
+                if (!preservedWord) {
+                    if (allCaps) {
+                        newCore = core.lowercase(locale)
+                        if (sentenceStart[index]) {
+                            newCore = newCore.replaceFirstChar { it.titlecase(locale) }
+                        }
+                    } else if (lineStarts[index] && !sentenceStart[index] &&
+                        core.firstOrNull()?.isUpperCase() == true
+                    ) {
+                        newCore = core.replaceFirstChar { it.lowercase(locale) }
+                    }
+                }
+                lead + newCore + trail
+            }
+        }
+        return cleaned.joinToString(" ").trim()
     }
 
-    private fun isAllCaps(line: String): Boolean {
+    /** Satırdaki harflerin en az %80'i büyük harf mi? (OCR durum gürültüsüne dayanıklı). */
+    private fun isMostlyAllCaps(line: String): Boolean {
         val letters = line.filter { it.isLetter() }
         if (letters.length < 2) return false
-        return letters.all { it.isUpperCase() }
+        val uppercase = letters.count { it.isUpperCase() }
+        return uppercase.toFloat() / letters.length.toFloat() >= 0.80f
     }
 
     /** Sozlukteki ozel isimleri once korumaya alir (buyuk harf eslesmesi). */

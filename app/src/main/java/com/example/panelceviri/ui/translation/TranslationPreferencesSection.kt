@@ -192,12 +192,27 @@ fun TranslationPreferencesSection(
             )
         }
     }
-    Text("Yazı boyutu: ${settings.overlayFontSize.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+    Text(
+        "Minimum yazı boyutu: ${(settings.overlayMinFontSize * 10).roundToInt() / 10f} sp",
+        style = MaterialTheme.typography.bodySmall,
+    )
     Slider(
-        value = settings.overlayFontSize,
-        onValueChange = { onUpdate(settings.copy(overlayFontSize = it)) },
-        valueRange = 10f..32f,
-        steps = 21,
+        value = settings.overlayMinFontSize,
+        onValueChange = {
+            onUpdate(settings.copy(overlayMinFontSize = it.coerceAtMost(settings.overlayMaxFontSize)))
+        },
+        valueRange = 4f..settings.overlayMaxFontSize,
+    )
+    Text(
+        "Maksimum yazı boyutu: ${(settings.overlayMaxFontSize * 10).roundToInt() / 10f} sp",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Slider(
+        value = settings.overlayMaxFontSize,
+        onValueChange = {
+            onUpdate(settings.copy(overlayMaxFontSize = it.coerceAtLeast(settings.overlayMinFontSize)))
+        },
+        valueRange = settings.overlayMinFontSize..32f,
     )
 
     if (showSeriesNote) {

@@ -1431,11 +1431,15 @@ internal suspend fun resolveReaderStitchParts(
     bubbleById: suspend (String) -> DetectedBubble?,
 ): List<DetectedBubble>? {
     val resolved = mutableListOf<DetectedBubble>()
-    for (part in parts) {
+    parts.forEachIndexed { index, part ->
         val bubble = currentPageBubbles.firstOrNull { it.id == part.bubbleId }
             ?: bubbleById(part.bubbleId)
             ?: return null
-        resolved += bubble.withBox(part.box)
+        // Uzatılmış parça kutusu sayfa kenarına değiyor; bayraklar da taşınsın.
+        resolved += bubble.withBox(part.box).copy(
+            touchesTop = bubble.touchesTop || part.box.top == 0 || index == parts.lastIndex,
+            touchesBottom = bubble.touchesBottom || index == 0,
+        )
     }
     return resolved
 }

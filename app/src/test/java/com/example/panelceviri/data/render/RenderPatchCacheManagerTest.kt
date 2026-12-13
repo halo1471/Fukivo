@@ -19,10 +19,14 @@ class RenderPatchCacheManagerTest {
         val c = RenderPatchCacheManager.inputHash("/p/1.jpg", 1, 0, 0, 10, 10, "baska", "AUTO", null)
         val d = RenderPatchCacheManager.inputHash("/p/1.jpg", 1, 0, 0, 10, 10, "metin", "TELEA", null)
         val e = RenderPatchCacheManager.inputHash("/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null, fontName = "SERIF")
+        val f = RenderPatchCacheManager.inputHash(
+            "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null, minFontSizeSp = 8f, maxFontSizeSp = 18f,
+        )
         assertEquals(a, b)
         assertFalse(a == c)
         assertFalse(a == d)
         assertFalse(a == e)
+        assertFalse(a == f)
         assertEquals(64, a.length) // SHA-256 hex
     }
 

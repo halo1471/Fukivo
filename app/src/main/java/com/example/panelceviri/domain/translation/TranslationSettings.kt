@@ -32,7 +32,10 @@ data class TranslationSettings(
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
     val overlayFont: TranslationFont = TranslationFont.PATRICK_HAND,
-    val overlayFontSize: Float = 16f,
+    /** Yerleştirme noktasının otomatik alt sınırı (sp). */
+    val overlayMinFontSize: Float = 5.5f,
+    /** Yerleştirme noktasının otomatik üst sınırı (sp); her zaman min <= max. */
+    val overlayMaxFontSize: Float = 21f,
 ) {
 
     fun normalized(): TranslationSettings {
@@ -44,13 +47,16 @@ data class TranslationSettings(
             !imageSendingEnabled || !imageSendingConsent -> TranslationMode.TEXT_ONLY
             else -> mode
         }
+        val cleanMinFontSize = overlayMinFontSize.coerceIn(4f, 32f)
+        val cleanMaxFontSize = overlayMaxFontSize.coerceIn(cleanMinFontSize, 32f)
         return copy(
             activeProfileId = activeProfileId?.trim()?.takeIf { it.isNotEmpty() },
             mode = cleanMode,
             sourceLanguage = cleanSource,
             targetLanguage = cleanTarget,
             replaceSfx = replaceSfx && translateSfx,
-            overlayFontSize = overlayFontSize.coerceIn(10f, 32f),
+            overlayMinFontSize = cleanMinFontSize,
+            overlayMaxFontSize = cleanMaxFontSize,
         )
     }
 

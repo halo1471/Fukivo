@@ -69,14 +69,21 @@ class TranslationSettingsStoreTest {
                 targetLanguage = "en",
                 translateSfx = true,
                 replaceSfx = true,
-                overlayFontSize = 99f,
+                overlayMinFontSize = 1f,
+                overlayMaxFontSize = 99f,
             )
         }
         val loaded = store.settings.first()
         assertEquals("en", loaded.targetLanguage)
         assertTrue(loaded.translateSfx)
         assertTrue(loaded.replaceSfx)
-        assertEquals(32f, loaded.overlayFontSize)
+        assertEquals(4f, loaded.overlayMinFontSize)
+        assertEquals(32f, loaded.overlayMaxFontSize)
+
+        store.update { it.copy(overlayMinFontSize = 30f, overlayMaxFontSize = 10f) }
+        val clamped = store.settings.first()
+        assertEquals(30f, clamped.overlayMinFontSize)
+        assertEquals(30f, clamped.overlayMaxFontSize)
     }
 
     @Test

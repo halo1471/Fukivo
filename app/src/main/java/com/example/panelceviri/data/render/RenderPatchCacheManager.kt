@@ -90,8 +90,8 @@ class RenderPatchCacheManager(
     companion object {
         const val DIR_NAME = "render_patches"
         const val DEFAULT_MAX_BYTES: Long = 200L * 1024 * 1024
-        /** Hash girdisi sürüm damgası: clean=v15 | layout=v6 | fallbackClean=v5. */
-        const val VERSION_STAMP = "clean=v15|layout=v6|fallbackClean=v5"
+        /** Hash girdisi sürüm damgası: clean=v16 | layout=v6 | fallbackClean=v5. */
+        const val VERSION_STAMP = "clean=v16|layout=v6|fallbackClean=v5"
 
         fun inputHash(
             pagePath: String,
@@ -104,6 +104,8 @@ class RenderPatchCacheManager(
             cleanMethod: String,
             manualFontSizeSp: Float?,
             fontName: String = "PATRICK_HAND",
+            minFontSizeSp: Float = 5.5f,
+            maxFontSizeSp: Float = 21f,
         ): String {
             val raw = listOf(
                 VERSION_STAMP,
@@ -114,6 +116,8 @@ class RenderPatchCacheManager(
                 cleanMethod,
                 manualFontSizeSp?.toString() ?: "-",
                 fontName,
+                minFontSizeSp.toString(),
+                maxFontSizeSp.toString(),
             ).joinToString("|")
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }

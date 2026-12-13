@@ -72,6 +72,8 @@ class RenderPatchGenerator @Inject constructor(
                     shape = inpainted.shape,
                     manualFontSizeSp = bubble.manualFontSizeSp,
                     font = settings.overlayFont,
+                    minFontSizeSp = settings.overlayMinFontSize,
+                    maxFontSizeSp = settings.overlayMaxFontSize,
                 ),
             )
         } else {
@@ -88,6 +90,8 @@ class RenderPatchGenerator @Inject constructor(
             cleanMethod = inpainted.method.name,
             manualFontSizeSp = bubble.manualFontSizeSp,
             fontName = settings.overlayFont.name,
+            minFontSizeSp = settings.overlayMinFontSize,
+            maxFontSizeSp = settings.overlayMaxFontSize,
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
         val patchKey = if (stitchGroupId != null) {

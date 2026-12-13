@@ -20,6 +20,10 @@ data class TypesetInput(
     /** Seçili yazı stili (ayarlar); ölçüm fontu bunu kullanır. */
     val font: com.example.panelceviri.domain.translation.TranslationFont =
         com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND,
+    /** Otomatik puntunun alt sınırı (sp); ayarlardan gelir. */
+    val minFontSizeSp: Float = TypesetLayoutEngine.MIN_SP,
+    /** Otomatik puntunun üst sınırı (sp); ayarlardan gelir. */
+    val maxFontSizeSp: Float = TypesetLayoutEngine.AUTO_MAX_SP,
 )
 
 data class TypesetResult(
@@ -123,8 +127,10 @@ object TypesetLayoutEngine {
         val text = input.text.trim()
         val inner = innerBox(input.box, input.shape)
         val textRect = effectiveTextRect(input.box, inner, input.shape)
+        val maxSp = input.maxFontSizeSp.coerceAtLeast(1f)
+        val minSp = input.minFontSizeSp.coerceIn(1f, maxSp)
         if (text.isEmpty()) {
-            val size = input.manualFontSizeSp ?: AUTO_MAX_SP
+            val size = input.manualFontSizeSp ?: maxSp
             return TypesetResult(size, emptyList(), LINE_SPACING_MIN, inner, inner, false, false)
         }
 
@@ -144,10 +150,10 @@ object TypesetLayoutEngine {
             return TypesetResult(manual, lines, spacing, inner, inner, true, false)
         }
 
-        // Binary search: MIN_SP..AUTO_MAX_SP arasında sığan en büyük punto.
-        var low = MIN_SP
-        var high = AUTO_MAX_SP
-        var bestSize = MIN_SP
+        // Binary search: min..max arasında sığan en büyük punto.
+        var low = minSp
+        var high = maxSp
+        var bestSize = minSp
         var bestLines: List<String> = emptyList()
         var bestSpacing = LINE_SPACING_MIN
         var found = false
@@ -170,8 +176,8 @@ object TypesetLayoutEngine {
         }
 
         // Son çare: alt tabanda karakter bölme (allowWordBreak=true).
-        val (lines, spacing, fits, _) = tryFit(text, textRect, MIN_SP, measurer, allowWordBreak = true)
-        return TypesetResult(MIN_SP, lines, spacing, inner, inner, !fits, true)
+        val (lines, spacing, fits, _) = tryFit(text, textRect, minSp, measurer, allowWordBreak = true)
+        return TypesetResult(minSp, lines, spacing, inner, inner, !fits, true)
     }
 
     private fun effectiveTextRect(box: BubbleBox, inner: BubbleBox, shape: BubbleShapeKind): BubbleBox {

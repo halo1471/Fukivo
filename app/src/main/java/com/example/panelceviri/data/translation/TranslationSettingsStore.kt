@@ -75,7 +75,8 @@ private data class TranslationSettingsDto(
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
     val overlayFont: String = "PATRICK_HAND",
-    val overlayFontSize: Float = 16f,
+    val overlayMinFontSize: Float = 5.5f,
+    val overlayMaxFontSize: Float = 21f,
 )
 
 private fun TranslationSettings.toDto(): TranslationSettingsDto = TranslationSettingsDto(
@@ -90,7 +91,8 @@ private fun TranslationSettings.toDto(): TranslationSettingsDto = TranslationSet
     imageSendingEnabled = imageSendingEnabled,
     imageSendingConsent = imageSendingConsent,
     overlayFont = overlayFont.name,
-    overlayFontSize = overlayFontSize,
+    overlayMinFontSize = overlayMinFontSize,
+    overlayMaxFontSize = overlayMaxFontSize,
 )
 
 private fun TranslationSettingsDto.toDomain(): TranslationSettings = TranslationSettings(
@@ -107,5 +109,6 @@ private fun TranslationSettingsDto.toDomain(): TranslationSettings = Translation
     imageSendingConsent = imageSendingConsent,
     overlayFont = runCatching { com.example.panelceviri.domain.translation.TranslationFont.valueOf(overlayFont) }
         .getOrDefault(com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND),
-    overlayFontSize = overlayFontSize,
+    overlayMinFontSize = overlayMinFontSize,
+    overlayMaxFontSize = overlayMaxFontSize,
 )

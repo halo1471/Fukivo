@@ -32,19 +32,20 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                     pageHeight = pageHeight,
                 )
                 val crop = CropBitmaps.decodeCrop(pagePath, cropRect) ?: return@runCatching null
+                val (workCrop, workRect) = CropBitmaps.padPageEdgeCrop(crop, cropRect, pageHeight)
                 try {
-                    val w = crop.width
-                    val h = crop.height
+                    val w = workCrop.width
+                    val h = workCrop.height
                     val pixels = IntArray(w * h)
-                    crop.getPixels(pixels, 0, w, 0, 0, w, h)
+                    workCrop.getPixels(pixels, 0, w, 0, 0, w, h)
                     val core = InpaintPixelCore.compute(
                         pixels, w, h,
-                        CropBitmaps.paramsFor(bubble, forcedMethod, cropRect),
+                        CropBitmaps.paramsFor(bubble, forcedMethod, workRect),
                     )
                     val filled: IntArray
                     var resolvedMethod = core.method
                     if (core.method == CleanMethod.TELEA && ensureOpenCv()) {
-                        val telea = inpaintTelea(crop, core.mask, w, h)
+                        val telea = inpaintTelea(workCrop, core.mask, w, h)
                         if (telea != null) {
                             filled = telea
                         } else {
@@ -60,12 +61,13 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                         patchBitmap = patch,
                         maskBitmap = maskBitmap,
                         method = resolvedMethod,
-                        cropRect = cropRect,
-                        targetRect = CropBitmaps.offsetRect(core.targetRect, cropRect),
+                        cropRect = workRect,
+                        targetRect = CropBitmaps.offsetRect(core.targetRect, workRect),
                         shape = core.shape,
                         carvedCorner = core.carvedCorner,
                     )
                 } finally {
+                    if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()
                     if (!crop.isRecycled) crop.recycle()
                 }
             }.getOrNull()
@@ -131,9 +133,11 @@ class FakeInpainter @Inject constructor() : Inpainter {
                     pageHeight = pageHeight,
                 )
                 val crop = CropBitmaps.decodeCrop(pagePath, cropRect) ?: return@runCatching null
+                val (workCrop, workRect) = CropBitmaps.padPageEdgeCrop(crop, cropRect, pageHeight)
                 try {
-                    runInpaintCore(crop, bubble, forcedMethod, cropRect).second
+                    runInpaintCore(workCrop, bubble, forcedMethod, workRect).second
                 } finally {
+                    if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()
                     if (!crop.isRecycled) crop.recycle()
                 }
             }.getOrNull()

@@ -1,6 +1,9 @@
 package com.example.panelceviri.ml.render
 
 import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
 import kotlin.math.pow
@@ -130,6 +133,40 @@ class InpaintPixelCoreTest {
         assertTrue("istisnasiz da ust satir harfi temizlenmeli", masked(withoutException, w, 20, 2))
         assertTrue(masked(withException, w, 20, 20))
         assertFalse("cerceve korunmali", masked(withException, w, 20, 0))
+    }
+
+    @Test
+    fun `fallback rect 4px genisletilir dikdortgen disi uc harf maskelenir`() {
+        val w = 60
+        val h = 60
+        val pixels = canvas(w, h)
+        val rect = BubbleBox(10, 10, 50, 30)
+        fillRect(pixels, w, BubbleBox(15, 15, 20, 25), black)
+        // Dikdörtgenin 2px altında, ana gövdeden kopuk harf ucu.
+        fillRect(pixels, w, BubbleBox(15, 30, 20, 33), black)
+
+        val bubble = DetectedBubble(
+            id = "b1", chapterId = 1L, pagePath = "p.png", pageIndex = 0,
+            box = rect, type = BubbleType.FREE_TEXT, detectionSource = DetectionSource.FALLBACK,
+        )
+        val expanded = CropBitmaps.paramsFor(bubble, CleanMethod.AUTO, BubbleBox(0, 0, w, h))
+        assertEquals(BubbleBox(6, 6, 54, 34), expanded.bubbleRect)
+
+        val withExpansion = InpaintPixelCore.compute(pixels, w, h, expanded)
+        assertTrue("genisletilmis rect icindeki uc maskelenmeli", masked(withExpansion, w, 17, 31))
+
+        val withoutExpansion = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = rect, fallbackLike = true),
+        )
+        assertFalse("genisletilmeden uc duvar sayilmali", masked(withoutExpansion, w, 17, 31))
+
+        val onnxParams = CropBitmaps.paramsFor(
+            bubble.copy(type = BubbleType.BUBBLE, detectionSource = DetectionSource.ONNX),
+            CleanMethod.AUTO,
+            BubbleBox(0, 0, w, h),
+        )
+        assertEquals(rect, onnxParams.bubbleRect)
     }
 
     @Test

@@ -212,7 +212,7 @@ class TranslatePageUseCase @Inject constructor(
         )
         val result = resolved.translator.translate(request)
         val translated = result.bubbles.firstOrNull()?.text
-            ?.let { TranslationInputPreprocessor.cleanupResponse(it) }
+            ?.let { TranslationInputPreprocessor.cleanupResponse(it, glossary, settings.targetLanguage) }
             ?.takeIf { it.isNotBlank() }
             ?: return null
         val fresh = source.bubble(bubble.id) ?: bubble
@@ -279,7 +279,9 @@ class TranslatePageUseCase @Inject constructor(
         var appliedBubbles = 0
         var appliedStitches = 0
         for (item in result.bubbles) {
-            val text = TranslationInputPreprocessor.cleanupResponse(item.text)
+            val text = TranslationInputPreprocessor.cleanupResponse(
+                item.text, glossary, settings.targetLanguage,
+            )
             if (text.isBlank()) continue
             bubbleById[item.id]?.let { bubble ->
                 if (applyBubbleTranslation(bubble.id, text)) appliedBubbles += 1
@@ -354,9 +356,14 @@ class TranslatePageUseCase @Inject constructor(
         }
         for (stitch in stitches) {
             val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: continue
-            // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
-            val parts = stitch.parts.mapNotNull { part ->
-                source.bubble(part.bubbleId)?.withBox(part.box)
+            // Temizleme, kenara uzatılmış parça kutuları ve kenar bayraklarıyla yapılır.
+            val parts = stitch.parts.mapIndexedNotNull { index, part ->
+                val bubble = source.bubble(part.bubbleId) ?: return@mapIndexedNotNull null
+                bubble.withBox(part.box).copy(
+                    touchesTop = bubble.touchesTop || part.box.top == 0 ||
+                        index == stitch.parts.lastIndex,
+                    touchesBottom = bubble.touchesBottom || index == 0,
+                )
             }
             if (parts.isEmpty()) continue
             val weights = parts.map { it.box.area.toFloat().coerceAtLeast(1f) }
