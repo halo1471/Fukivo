@@ -33,6 +33,12 @@ data class InpaintCoreResult(
     val targetRect: BubbleBox,
     val carvedCorner: Boolean,
     val shape: BubbleShapeKind,
+    /** Tanı sayaçları (maske=0 günlüğü için). */
+    val enclosedRegion: Boolean = false,
+    val floodActive: Boolean = false,
+    val glyphCount: Int = 0,
+    val wallCount: Int = 0,
+    val maskCount: Int = 0,
 )
 
 /**
@@ -60,6 +66,9 @@ object InpaintPixelCore {
      * bırakmıştır, yani kapalı kontur yoktur ve flood zemini yutmuştur.
      */
     const val ENCLOSED_REGION_MIN_FRACTION = 0.02f
+
+    /** Çekirdeksiz karma bileşen ayrımında çerçeve sayılan kenar bandı (px). */
+    const val FRAME_SPLIT_BAND_PX = 6
 
     fun exteriorTolerance(fallbackLike: Boolean): Float =
         if (fallbackLike) BASE_EXTERIOR_TOLERANCE * FALLBACK_TOLERANCE_FACTOR
@@ -243,6 +252,11 @@ object InpaintPixelCore {
             targetRect = targetRect,
             carvedCorner = carved,
             shape = shape,
+            enclosedRegion = enclosedRegion,
+            floodActive = floodActive,
+            glyphCount = glyph.count { it },
+            wallCount = wallMask.count { it },
+            maskCount = mask.count { it },
         )
     }
 
@@ -749,8 +763,24 @@ object InpaintPixelCore {
             if (!hasSeed) {
                 // Erozyonda tamamen kaybolan ince gövde: bileşen bütünlüğüyle karar ver.
                 val wall = isWall(comp)
-                for (p in comp) {
-                    if (wall) wallMask[p] = true else letterGlyph[p] = true
+                if (wall && !frameLike && !outsideRect(comp)) {
+                    // İnce çerçeve + değen harfler tek bileşense piksel piksel ayır:
+                    // rect dışı / geniş kenar bandındaki pikseller duvar, derin iç harf.
+                    for (p in comp) {
+                        val x = p % width
+                        val y = p / width
+                        val inBand = x < rect.left + FRAME_SPLIT_BAND_PX ||
+                            x >= rect.right - FRAME_SPLIT_BAND_PX ||
+                            y < rect.top + FRAME_SPLIT_BAND_PX ||
+                            y >= rect.bottom - FRAME_SPLIT_BAND_PX
+                        val outside = x < rect.left || x >= rect.right ||
+                            y < rect.top || y >= rect.bottom
+                        if (inBand || outside) wallMask[p] = true else letterGlyph[p] = true
+                    }
+                } else {
+                    for (p in comp) {
+                        if (wall) wallMask[p] = true else letterGlyph[p] = true
+                    }
                 }
                 return@forEachIndexed
             }

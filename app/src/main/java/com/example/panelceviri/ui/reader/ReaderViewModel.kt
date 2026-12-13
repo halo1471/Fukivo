@@ -110,6 +110,9 @@ class ReaderViewModel @Inject constructor(
     private var seriesSettingsJob: Job? = null
     private var translationGlossaryJob: Job? = null
     private var renderItemsJob: Job? = null
+
+    @Volatile
+    private var pendingRenderCenter: Int? = null
     private var pageTranslationJob: Job? = null
     private var liveTranslateJob: Job? = null
     private val autoTranslatedPaths = mutableSetOf<String>()
@@ -410,7 +413,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Katman anahtarı (10-b): cleanRead'den bağımsız çalışır. */
     fun setRenderLayerMode(mode: RenderLayerMode) {
-        _state.update { it.copy(renderLayerMode = mode) }
+        _state.update { it.copy(renderLayerMode = mode, showOriginalWhilePressed = false) }
         if (mode != RenderLayerMode.ORIGINAL) ensureRenderItemsForCurrentPage()
     }
 
@@ -428,84 +431,122 @@ class ReaderViewModel @Inject constructor(
      * overlay'i hâlâ eski bitmap'i çiziyor olabilir.
      */
     fun ensureRenderItemsForCurrentPage() {
-        val generator = renderPatchGenerator ?: return
+        if (renderPatchGenerator == null) return
         val snapshot = _state.value
         val pages = snapshot.pages
         if (pages.isEmpty()) return
         val center = snapshot.currentIndex.coerceIn(0, pages.lastIndex)
-        val window = ((center - 2)..(center + 5)).filter { it in pages.indices }
-        val generation = renderGeneration
-        renderItemsJob?.cancel()
+        // İptal-restart yok: aktif iş varken yalnız en güncel merkez işaretlenir;
+        // iş sayfa sayfa yayınlayarak ilerler, arada kalan merkezler atlanır.
+        pendingRenderCenter = center
+        if (renderItemsJob?.isActive == true) return
         renderItemsJob = viewModelScope.launch(Dispatchers.Default) {
-            val settings = _state.value.translationSettings
-            val renderedOnly = _state.value.renderLayerMode == RenderLayerMode.RENDERED
-            val chapterId = _state.value.chapterId
-            val stitches = if (chapterId > 0L) {
-                runCatching { analysisRepository?.getStitchGroups(chapterId) }
-                    .getOrNull().orEmpty()
-            } else {
-                emptyList()
-            }
-            val stitchGroupsByPage = mutableMapOf<String, MutableList<StitchedBubble>>()
-            stitches.forEach { stitch ->
-                stitch.parts.map { it.pagePath }.distinct().forEach { path ->
-                    stitchGroupsByPage.getOrPut(path) { mutableListOf() }.add(stitch)
-                }
-            }
-            val coveredBubbleIds = stitches.flatMap { stitch -> stitch.parts.map { it.bubbleId } }.toSet()
-
-            val produced = mutableMapOf<String, List<TranslationRenderItem>>()
-            for (position in window) {
-                if (generation != renderGeneration) return@launch
-                val page = pages.getOrNull(position) ?: continue
-                if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
-                val bubbles = runCatching { analysisRepository?.getBubblesByPage(page.path) }
-                    .getOrNull().orEmpty()
-                val items = mutableListOf<TranslationRenderItem>()
-
-                // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
-                stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
-                    val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
-                    // Parçalar sayfalar arası olabilir: ait oldukları sayfadan çöz.
-                    // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
-                    val parts = resolveReaderStitchParts(stitch.parts, bubbles) { bubbleId ->
-                        analysisRepository?.getBubbleById(bubbleId)
-                    } ?: return@forEach
-                    val texts = BoundaryTextSplitter.split(combined, stitchWeights(parts))
-                    val generated = runCatching {
-                        generator.generateForStitchParts(parts, texts, settings, stitch.groupId)
-                    }.getOrNull().orEmpty()
-                    items += buildRenderItems(generated.filter { it.patch.pagePath == page.path })
-                }
-
-                // 2) Tekil baloncuklar. Birleşik grubun parçaları mükerrer çizilmez.
-                val singles = bubbles.filter { bubble ->
-                    !bubble.isIgnored &&
-                        bubble.id !in coveredBubbleIds &&
-                        (!renderedOnly ||
-                            !bubble.translatedText.isNullOrBlank() ||
-                            !bubble.translateOverride.isNullOrBlank())
-                }
-                val generatedSingles = singles.mapNotNull { bubble ->
-                    runCatching { generator.generate(bubble, settings) }.getOrNull()
-                }
-                items += buildRenderItems(generatedSingles)
-                produced[page.path] = items
-            }
-
-            val keepPaths = ((center - 2)..(center + 5))
-                .mapNotNull { pages.getOrNull(it)?.path }
-                .toSet()
-            _state.update { state ->
-                if (generation != renderGeneration) {
-                    state
-                } else {
-                    state.copy(
-                        renderItemsByPage = state.renderItemsByPage
-                            .filterKeys { it in keepPaths && it !in produced.keys } + produced,
+            while (true) {
+                val currentCenter = pendingRenderCenter ?: break
+                pendingRenderCenter = null
+                val generation = renderGeneration
+                val settings = _state.value.translationSettings
+                val renderedOnly = _state.value.renderLayerMode == RenderLayerMode.RENDERED
+                val window = orderedRenderWindow(currentCenter, pages.size)
+                val keepPaths = window.mapNotNull { pages.getOrNull(it)?.path }.toSet()
+                _state.update { state ->
+                    if (generation != renderGeneration) state
+                    else state.copy(
+                        renderItemsByPage = state.renderItemsByPage.filterKeys { it in keepPaths },
                     )
                 }
+                produceRenderPositions(
+                    positions = window,
+                    pages = pages,
+                    settings = settings,
+                    renderedOnly = renderedOnly,
+                    shouldContinue = {
+                        generation == renderGeneration &&
+                            (pendingRenderCenter == null || pendingRenderCenter == currentCenter)
+                    },
+                    onPageProduced = { path, items ->
+                        _state.update { state ->
+                            if (generation == renderGeneration) {
+                                state.copy(renderItemsByPage = state.renderItemsByPage + (path to items))
+                            } else {
+                                state
+                            }
+                        }
+                    },
+                )
+                if (pendingRenderCenter == null) break
             }
+        }
+    }
+
+    /** İleri kaydırma öncelikli pencere sırası: merkez, +1..+5, sonra -1,-2. */
+    private fun orderedRenderWindow(center: Int, pageCount: Int): List<Int> {
+        val forward = (center..(center + 5)).filter { it in 0 until pageCount }
+        val backward = (center - 1 downTo center - 2).filter { it in 0 until pageCount }
+        return forward + backward
+    }
+
+    /** Verilen konumların yamalarını üretir; her sayfa hazır oldukça yayınlar. */
+    private suspend fun produceRenderPositions(
+        positions: List<Int>,
+        pages: List<ReaderPage>,
+        settings: TranslationSettings,
+        renderedOnly: Boolean,
+        shouldContinue: () -> Boolean,
+        onPageProduced: (String, List<TranslationRenderItem>) -> Unit,
+    ) {
+        val generator = renderPatchGenerator ?: return
+        val chapterId = _state.value.chapterId
+        val stitches = if (chapterId > 0L) {
+            runCatching { analysisRepository?.getStitchGroups(chapterId) }
+                .getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
+        val stitchGroupsByPage = mutableMapOf<String, MutableList<StitchedBubble>>()
+        stitches.forEach { stitch ->
+            stitch.parts.map { it.pagePath }.distinct().forEach { path ->
+                stitchGroupsByPage.getOrPut(path) { mutableListOf() }.add(stitch)
+            }
+        }
+        val coveredBubbleIds = stitches.flatMap { stitch -> stitch.parts.map { it.bubbleId } }.toSet()
+
+        for (position in positions) {
+            if (!shouldContinue()) return
+            val page = pages.getOrNull(position) ?: continue
+            if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
+            val bubbles = runCatching { analysisRepository?.getBubblesByPage(page.path) }
+                .getOrNull().orEmpty()
+            val items = mutableListOf<TranslationRenderItem>()
+
+            // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
+            stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
+                val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
+                // Parçalar sayfalar arası olabilir: ait oldukları sayfadan çöz.
+                // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
+                val parts = resolveReaderStitchParts(stitch.parts, bubbles) { bubbleId ->
+                    analysisRepository?.getBubbleById(bubbleId)
+                } ?: return@forEach
+                val texts = BoundaryTextSplitter.split(combined, stitchWeights(parts))
+                val generated = runCatching {
+                    generator.generateForStitchParts(parts, texts, settings, stitch.groupId)
+                }.getOrNull().orEmpty()
+                items += buildRenderItems(generated.filter { it.patch.pagePath == page.path })
+            }
+
+            // 2) Tekil baloncuklar. Birleşik grubun parçaları mükerrer çizilmez.
+            val singles = bubbles.filter { bubble ->
+                !bubble.isIgnored &&
+                    bubble.id !in coveredBubbleIds &&
+                    (!renderedOnly ||
+                        !bubble.translatedText.isNullOrBlank() ||
+                        !bubble.translateOverride.isNullOrBlank())
+            }
+            val generatedSingles = singles.mapNotNull { bubble ->
+                runCatching { generator.generate(bubble, settings) }.getOrNull()
+            }
+            items += buildRenderItems(generatedSingles)
+            onPageProduced(page.path, items)
         }
     }
 
@@ -533,15 +574,12 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Birleşik çeviriyi parçalara dağıtırken kullanılan ağırlıklar. Üst/alt %18
-     * payı düşülerek gerçek yazı alanı oranı esas alınır.
+     * Birleşik çeviriyi parçalara dağıtırken kullanılan ağırlıklar; yazıcı
+     * yolundaki (TranslatePageUseCase) alan oranıyla birebir aynıdır ki
+     * parça metinleri ve dolayısıyla inputHash'leri eşleşsin.
      */
-    private fun stitchWeights(parts: List<DetectedBubble>): List<Float> = parts.map { part ->
-        val box = part.box
-        val verticalPad = (box.height * 0.18f).toInt()
-        val textHeight = (box.height - verticalPad * 2).coerceAtLeast(1)
-        (box.width.toFloat() * textHeight).coerceAtLeast(1f)
-    }
+    private fun stitchWeights(parts: List<DetectedBubble>): List<Float> =
+        parts.map { it.box.area.toFloat().coerceAtLeast(1f) }
 
     /**
      * "Bu sayfayı çevir" (üst çubuk) / canlı otomatik çeviri tetikleyicisi.
@@ -842,19 +880,40 @@ class ReaderViewModel @Inject constructor(
             }
             if (token != generation || loadRenderGeneration != renderGeneration) return@launch
 
+            val finalMode = autoRenderLayerMode(hasTranslatedContent, _state.value.renderLayerMode)
+            val readerPages = pages.map { page ->
+                ReaderPage(
+                    id = page.id,
+                    index = page.index,
+                    path = page.originalPath,
+                    width = page.width,
+                    height = page.height,
+                )
+            }
+            // İlk kareden itibaren Türkçe: yalnız görünür sayfa (+sonraki) senkron üretilir;
+            // kalan pencere arka planda kuyrukla gelir.
+            val initialItems = mutableMapOf<String, List<TranslationRenderItem>>()
+            if (finalMode != RenderLayerMode.ORIGINAL && readerPages.isNotEmpty()) {
+                val initialPositions = listOf(restored, restored + 1)
+                    .filter { it in readerPages.indices }
+                produceRenderPositions(
+                    positions = initialPositions,
+                    pages = readerPages,
+                    settings = _state.value.translationSettings,
+                    renderedOnly = finalMode == RenderLayerMode.RENDERED,
+                    shouldContinue = {
+                        token == generation && loadRenderGeneration == renderGeneration
+                    },
+                    onPageProduced = { path, items -> initialItems[path] = items },
+                )
+            }
+            if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+
             _state.update {
                 it.copy(
                     chapterId = chapterId,
                     chapterTitle = chapter.title,
-                    pages = pages.map { page ->
-                        ReaderPage(
-                            id = page.id,
-                            index = page.index,
-                            path = page.originalPath,
-                            width = page.width,
-                            height = page.height,
-                        )
-                    },
+                    pages = readerPages,
                     currentIndex = restored,
                     restoredPosition = restored,
                     isLoading = false,
@@ -863,7 +922,8 @@ class ReaderViewModel @Inject constructor(
                     hasPrevious = previous != null,
                     nextChapterId = next?.id,
                     previousChapterId = previous?.id,
-                    renderLayerMode = autoRenderLayerMode(hasTranslatedContent, it.renderLayerMode),
+                    renderLayerMode = finalMode,
+                    renderItemsByPage = initialItems,
                     fullscreen = it.settings.fullscreen,
                     toolbarVisible = !it.settings.fullscreen,
                 )

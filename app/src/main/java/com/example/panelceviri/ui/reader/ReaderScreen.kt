@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -109,7 +110,9 @@ import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 
 /** Yakınlaştırma üst sınırı. */
@@ -204,7 +207,10 @@ fun ReaderScreen(
         }
     }
     DisposableEffect(target) {
-        onDispose { viewModel.cancelPrefetch() }
+        onDispose {
+            viewModel.cancelPrefetch()
+            viewModel.setShowOriginalWhilePressed(false)
+        }
     }
 
     BackHandler(onBack = onBack)
@@ -1123,36 +1129,47 @@ private fun ZoomablePage(
                     },
                 )
                 .then(
-                    // Basılı tutunca anlık orijinal: olayı tüketmeden yalnızca gözlemler;
-                    // dokunma bölgeleri ve kaydırma etkilenmez.
+                    // Basılı tutunca anlık orijinal: zamanlayıcılı pasif gözlemci.
+                    // Olay tüketmez; tap/double-tap/zoom/scroll aynen çalışır.
+                    // Up/cancel/dispose her çıkışında finally ile gizleme garanti edilir.
                     if (renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL) {
                         Modifier.pointerInput(page.path) {
                             awaitEachGesture {
-                                var downTimeNanos = 0L
-                                var downPosition = androidx.compose.ui.geometry.Offset.Zero
-                                var shown = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull() ?: break
-                                    if (change.pressed && !change.previousPressed) {
-                                        downTimeNanos = System.nanoTime()
-                                        downPosition = change.position
-                                    } else if (change.pressed && !shown) {
-                                        val elapsedMs = (System.nanoTime() - downTimeNanos) / 1_000_000
-                                        val moved = (change.position - downPosition).getDistance()
-                                        if (elapsedMs > 300 && moved < 24f) {
-                                            shown = true
-                                            onPressChange(true)
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val tracker = HoldToOriginalTracker()
+                                tracker.down(down.position.x, down.position.y)
+                                try {
+                                    var shownByTimer = false
+                                    while (true) {
+                                        val event = if (shownByTimer) {
+                                            awaitPointerEvent()
+                                        } else {
+                                            try {
+                                                withTimeout(HoldToOriginalTracker.HOLD_MS) {
+                                                    awaitPointerEvent()
+                                                }
+                                            } catch (timeout: TimeoutCancellationException) {
+                                                if (tracker.timerFired()) {
+                                                    shownByTimer = true
+                                                    onPressChange(true)
+                                                }
+                                                continue
+                                            }
                                         }
-                                    } else if (!change.pressed) {
-                                        if (shown) {
-                                            shown = false
-                                            onPressChange(false)
-                                        }
-                                        break
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (!change.pressed) break
+                                        val hide = tracker.move(
+                                            change.position.x,
+                                            change.position.y,
+                                            event.changes.count { it.pressed },
+                                        )
+                                        if (hide) onPressChange(false)
+                                        if (tracker.moved) break
                                     }
+                                } finally {
+                                    if (tracker.reset()) onPressChange(false)
                                 }
-                                if (shown) onPressChange(false)
                             }
                         }
                     } else {

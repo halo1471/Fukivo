@@ -167,6 +167,49 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `ince cerceveye degen ince harfler dikenlerle birlikte silinir cerceve korunur`() {
+        val w = 160
+        val h = 110
+        val gray = 0xFF808080.toInt()
+        val dark = 0xFF222222.toInt()
+        val pixels = canvas(w, h, gray)
+        // Alt köşede koyu arka plan.
+        fillRect(pixels, w, BubbleBox(0, 88, w, h), dark)
+        // Beyaz iç alan + ince (2px) çerçeve.
+        fillRect(pixels, w, BubbleBox(30, 25, 130, 86), white)
+        val frame = BubbleBox(30, 25, 130, 86)
+        for (x in frame.left until frame.right) {
+            put(pixels, w, x, frame.top, black); put(pixels, w, x, frame.top + 1, black)
+            put(pixels, w, x, frame.bottom - 2, black); put(pixels, w, x, frame.bottom - 1, black)
+        }
+        for (y in frame.top until frame.bottom) {
+            put(pixels, w, frame.left, y, black); put(pixels, w, frame.left + 1, y, black)
+            put(pixels, w, frame.right - 2, y, black); put(pixels, w, frame.right - 1, y, black)
+        }
+        // Dikenler: çerçeveden dışa ince çubuklar.
+        for (x in listOf(38, 58, 78, 98)) {
+            fillRect(pixels, w, BubbleBox(x, 13, x + 3, 25), black)
+            fillRect(pixels, w, BubbleBox(x, 86, x + 3, 98), black)
+        }
+        // İnce harf gövdeleri: üst/alt çerçeveye değiyor + merkezde ayrı harf.
+        fillRect(pixels, w, BubbleBox(50, 26, 53, 40), black)
+        fillRect(pixels, w, BubbleBox(90, 70, 93, 85), black)
+        fillRect(pixels, w, BubbleBox(78, 48, 81, 62), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(26, 21, 134, 90), fallbackLike = true),
+        )
+
+        assertTrue("cerceveye degen ust harf silinmeli", masked(result, w, 51, 34))
+        assertTrue("cerceveye degen alt harf silinmeli", masked(result, w, 91, 76))
+        assertTrue("merkez harfi silinmeli", masked(result, w, 79, 55))
+        assertFalse("ince cerceve korunmali", masked(result, w, 60, 25))
+        assertFalse("diken korunmali", masked(result, w, 59, 16))
+        assertFalse("baloncuk zemini maskelenmemeli", masked(result, w, 65, 55))
+    }
+
+    @Test
     fun `fallback rect 4px genisletilir dikdortgen disi uc harf maskelenir`() {
         val w = 60
         val h = 60

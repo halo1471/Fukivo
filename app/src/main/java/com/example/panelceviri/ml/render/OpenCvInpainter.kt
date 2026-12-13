@@ -42,6 +42,7 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                         pixels, w, h,
                         CropBitmaps.paramsFor(bubble, forcedMethod, workRect),
                     )
+                    CropBitmaps.logMaskDiagnostics(bubble, core)
                     val filled: IntArray
                     var resolvedMethod = core.method
                     if (core.method == CleanMethod.TELEA && ensureOpenCv()) {
