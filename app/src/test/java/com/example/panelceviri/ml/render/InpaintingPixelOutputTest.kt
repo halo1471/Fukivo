@@ -357,7 +357,8 @@ class InpaintingPixelOutputTest {
             page.recycle()
         }
 
-        val edgeBubble = bubble(file, BubbleBox(40, 0, 160, 100))
+        // FALLBACK sıkı metin kutusu (çerçeve kutunun dışında kalır).
+        val edgeBubble = bubble(file, BubbleBox(52, 0, 148, 100))
             .copy(touchesTop = true)
         val result = FakeInpainter().inpaint(file.absolutePath, edgeBubble, CleanMethod.AUTO)
         requireNotNull(result) { "yama uretilmeli" }

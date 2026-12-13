@@ -136,6 +136,37 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `dikenli cerceve ceplerindeki harfler duvar sayilmadan silinir cerceve korunur`() {
+        val w = 140
+        val h = 100
+        val gray = 0xFF808080.toInt()
+        val pixels = canvas(w, h, gray)
+        // Beyaz iç alan.
+        fillRect(pixels, w, BubbleBox(30, 25, 110, 76), white)
+        // Dışa taşan dikenler (aralarında gri dış cepler kalır).
+        for (x in listOf(32, 48, 64, 80, 96)) {
+            fillRect(pixels, w, BubbleBox(x, 14, x + 3, 25), black)
+            fillRect(pixels, w, BubbleBox(x, 76, x + 3, 87), black)
+        }
+        // Kenarlara yakın harf gövdeleri (üstte/ altta, diken ceplerinin yanında).
+        fillRect(pixels, w, BubbleBox(37, 24, 43, 36), black)
+        fillRect(pixels, w, BubbleBox(68, 64, 74, 76), black)
+        // Merkez kontrol harfi.
+        fillRect(pixels, w, BubbleBox(70, 44, 76, 56), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(26, 20, 114, 80), fallbackLike = true),
+        )
+
+        assertTrue("ust kenar harfi silinmeli", masked(result, w, 39, 28))
+        assertTrue("alt kenar harfi silinmeli", masked(result, w, 70, 70))
+        assertTrue("merkez harfi silinmeli", masked(result, w, 72, 50))
+        assertFalse("diken cercevesi korunmali", masked(result, w, 33, 16))
+        assertFalse("baloncuk zemini maskelenmemeli", masked(result, w, 60, 50))
+    }
+
+    @Test
     fun `fallback rect 4px genisletilir dikdortgen disi uc harf maskelenir`() {
         val w = 60
         val h = 60

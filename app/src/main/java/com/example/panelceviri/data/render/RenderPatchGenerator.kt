@@ -5,14 +5,18 @@ import android.graphics.BitmapFactory
 import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
 import com.example.panelceviri.domain.render.RenderEligibility
 import com.example.panelceviri.domain.render.RenderPatch
 import com.example.panelceviri.domain.translation.TranslationSettings
+import com.example.panelceviri.ml.render.CropBitmaps
+import com.example.panelceviri.ml.render.InpaintPixelCore
 import com.example.panelceviri.ml.render.Inpainter
 import com.example.panelceviri.ml.typeset.TypesetInput
 import com.example.panelceviri.ml.typeset.TypesetResult
 import com.example.panelceviri.ml.typeset.Typesetter
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -61,9 +65,16 @@ class RenderPatchGenerator @Inject constructor(
         if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
             return null
         }
+        val text = textOverride ?: RenderEligibility.displayText(bubble)
+        val patchKey = if (stitchGroupId != null) {
+            RenderPatch.stitchKey(stitchGroupId, bubble.pageIndex)
+        } else {
+            RenderPatch.bubbleKey(bubble.id)
+        }
+        // Hash'i güncel disk yaması varsa inpaint atlanır (kaydırma akıcılığı).
+        tryDiskPatch(bubble, settings, text, patchKey)?.let { return it }
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
         val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: return null
-        val text = textOverride ?: RenderEligibility.displayText(bubble)
         val typeset = if (!text.isNullOrBlank()) {
             typesetter.layout(
                 TypesetInput(
@@ -94,11 +105,6 @@ class RenderPatchGenerator @Inject constructor(
             maxFontSizeSp = settings.overlayMaxFontSize,
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
-        val patchKey = if (stitchGroupId != null) {
-            RenderPatch.stitchKey(stitchGroupId, bubble.pageIndex)
-        } else {
-            RenderPatch.bubbleKey(bubble.id)
-        }
         val patch = RenderPatch(
             patchKey = patchKey,
             chapterId = bubble.chapterId,
@@ -123,6 +129,146 @@ class RenderPatchGenerator @Inject constructor(
             typeset = typeset,
             cropRect = inpainted.cropRect,
         )
+    }
+
+    /**
+     * DB'deki yama satırı güncel girdilerle aynı hash'i üretiyorsa ve WebP
+     * dosyası varsa inpaint çalıştırmadan diskten döndürür. Typeset yalnızca
+     * ölçümle (ucuz) yeniden hesaplanır; punto kayıtlı boyuta sabitlenir.
+     */
+    private suspend fun tryDiskPatch(
+        bubble: DetectedBubble,
+        settings: TranslationSettings,
+        text: String?,
+        patchKey: String,
+    ): GeneratedPatch? {
+        val existing = runCatching { patchDao.getByKey(patchKey) }.getOrNull()
+            ?.toDomain() ?: return null
+        val manualCandidates = listOfNotNull(
+            bubble.manualFontSizeSp,
+            existing.fontSizeSp.takeIf { it > 0f },
+        ).distinct() + listOf<Float?>(null)
+        val matchedIndex = manualCandidates.indexOfFirst { manual ->
+            RenderPatchCacheManager.inputHash(
+                pagePath = bubble.pagePath,
+                pageIndex = bubble.pageIndex,
+                left = bubble.box.left,
+                top = bubble.box.top,
+                right = bubble.box.right,
+                bottom = bubble.box.bottom,
+                text = text.orEmpty(),
+                cleanMethod = existing.cleanMethod.name,
+                manualFontSizeSp = manual,
+                fontName = settings.overlayFont.name,
+                minFontSizeSp = settings.overlayMinFontSize,
+                maxFontSizeSp = settings.overlayMaxFontSize,
+            ) == existing.inputHash
+        }
+        if (matchedIndex < 0) return null
+        val matched = manualCandidates[matchedIndex]
+
+        val file = File(existing.patchFilePath)
+        if (!file.exists()) return null
+        val bitmap = decodePatchBitmap(file.absolutePath) ?: return null
+        val (pageWidth, pageHeight) = CropBitmaps.pageSize(bubble.pagePath)
+            ?: run {
+                bitmap.recycle()
+                return null
+            }
+        val expectedCropRect = expectedCropRect(bubble, pageWidth, pageHeight)
+        if (bitmap.width != expectedCropRect.width || bitmap.height != expectedCropRect.height) {
+            bitmap.recycle()
+            return null
+        }
+        val shape = inferShape(bubble)
+        val typeset = if (!text.isNullOrBlank()) {
+            typesetter.layout(
+                TypesetInput(
+                    text = text,
+                    box = inverseInnerBox(existing.innerBox, shape),
+                    shape = shape,
+                    manualFontSizeSp = matched ?: existing.fontSizeSp.takeIf { it > 0f },
+                    font = settings.overlayFont,
+                    minFontSizeSp = settings.overlayMinFontSize,
+                    maxFontSizeSp = settings.overlayMaxFontSize,
+                ),
+            )
+        } else {
+            null
+        }
+        return GeneratedPatch(
+            patch = existing,
+            patchBitmap = bitmap,
+            maskBitmap = deriveMaskBitmap(bitmap),
+            typeset = typeset,
+            cropRect = expectedCropRect,
+        )
+    }
+
+    private fun expectedCropRect(
+        bubble: DetectedBubble,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): com.example.panelceviri.domain.analysis.BubbleBox {
+        val expanded = InpaintPixelCore.expandCropRect(
+            box = bubble.box,
+            fallbackLike = CropBitmaps.fallbackLike(bubble),
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+        )
+        val padTop = if (expanded.top <= 0) CropBitmaps.PAGE_EDGE_PAD_PX else 0
+        val padBottom = if (expanded.bottom >= pageHeight) CropBitmaps.PAGE_EDGE_PAD_PX else 0
+        return com.example.panelceviri.domain.analysis.BubbleBox.of(
+            expanded.left,
+            expanded.top - padTop,
+            expanded.right,
+            expanded.bottom + padBottom,
+        )
+    }
+
+    private fun inferShape(bubble: DetectedBubble): BubbleShapeKind = when {
+        CropBitmaps.onnxBubble(bubble) -> BubbleShapeKind.OVAL_BUBBLE
+        bubble.hasBubbleRegion -> BubbleShapeKind.ELLIPSE
+        else -> BubbleShapeKind.RECTANGLE
+    }
+
+    /** Kayıtlı iç kutudan yaklaşık dış kutuyu geri kurar (typeset tekrarı için). */
+    private fun inverseInnerBox(
+        inner: com.example.panelceviri.domain.analysis.BubbleBox,
+        shape: BubbleShapeKind,
+    ): com.example.panelceviri.domain.analysis.BubbleBox {
+        val widthFactor = if (shape == BubbleShapeKind.RECTANGLE) {
+            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
+        } else {
+            com.example.panelceviri.ml.typeset.TypesetLayoutEngine.ELLIPSE_WIDTH_FACTOR
+        }
+        val heightFactor = if (shape == BubbleShapeKind.RECTANGLE) {
+            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
+        } else {
+            com.example.panelceviri.ml.typeset.TypesetLayoutEngine.ELLIPSE_HEIGHT_FACTOR
+        }
+        val outerWidth = inner.width / widthFactor
+        val outerHeight = inner.height / heightFactor
+        val centerX = (inner.left + inner.right) / 2f
+        val centerY = (inner.top + inner.bottom) / 2f
+        return com.example.panelceviri.domain.analysis.BubbleBox.of(
+            (centerX - outerWidth / 2f).toInt(),
+            (centerY - outerHeight / 2f).toInt(),
+            (centerX + outerWidth / 2f).toInt(),
+            (centerY + outerHeight / 2f).toInt(),
+        )
+    }
+
+    /** Yama alpha'sından maske bitmap'i türetir (opaque alan = maske). */
+    private fun deriveMaskBitmap(patchBitmap: Bitmap): Bitmap {
+        val width = patchBitmap.width
+        val height = patchBitmap.height
+        val pixels = IntArray(width * height)
+        patchBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val maskPixels = IntArray(pixels.size) { index ->
+            if (((pixels[index] ushr 24) and 0xFF) == 0xFF) 0xFFFFFFFF.toInt() else 0
+        }
+        return Bitmap.createBitmap(maskPixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     /**

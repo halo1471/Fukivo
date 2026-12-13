@@ -693,14 +693,20 @@ object InpaintPixelCore {
         // Sızıntıda rect ile kesişen bileşen (kenarı aşan harf) yalnızca sızmış
         // exterior komşuluğuyla duvar sayılmaz; rect dışındaki çerçeve
         // parçaları komşuluk duvarı olarak korunmaya devam eder.
+        // Dikenli/tüylü çerçevede dış cepler rect içindeki harflere yaklaşır:
+        // çerçeve-benzeri olmayan yolda yalnızca kenar bandına değen ya da
+        // rect dışında kalan bileşenler komşulukla duvar sayılır; iç harf
+        // çekirdekleri korunur. ONNX/doğrulanmış konturda eski davranış sürer.
         fun isWall(component: List<Int>): Boolean =
             (adjacentToExterior(component) &&
+                (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
                 (frameLike && touchesRectBand(component)) ||
                 (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
             (adjacentToExteriorDilated(component) &&
+                (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
                 (frameLike && touchesRectBand(component)) ||
                 (protectOutsideRect && outsideRect(component))

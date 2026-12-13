@@ -420,9 +420,10 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Görünen sayfa ve komşularının (current ±1) yamalarını üretir (10-c, #40).
+     * İleriye dönük ön-yükleme penceresi (current-2 .. current+5) yamalarını
+     * üretir. Diskte güncel yama varsa inpaint atlanır (bkz. RenderPatchGenerator).
      *
-     * Pencere dışına çıkan (current ±2 dışı) sayfalar haritadan **çıkarılır**;
+     * Pencere dışına çıkan sayfalar haritadan **çıkarılır**;
      * bitmap'ler GC'ye bırakılır. Burada elle `recycle()` çağrılmaz: Compose
      * overlay'i hâlâ eski bitmap'i çiziyor olabilir.
      */
@@ -432,7 +433,7 @@ class ReaderViewModel @Inject constructor(
         val pages = snapshot.pages
         if (pages.isEmpty()) return
         val center = snapshot.currentIndex.coerceIn(0, pages.lastIndex)
-        val window = ((center - 1)..(center + 1)).filter { it in pages.indices }
+        val window = ((center - 2)..(center + 5)).filter { it in pages.indices }
         val generation = renderGeneration
         renderItemsJob?.cancel()
         renderItemsJob = viewModelScope.launch(Dispatchers.Default) {
@@ -492,7 +493,7 @@ class ReaderViewModel @Inject constructor(
                 produced[page.path] = items
             }
 
-            val keepPaths = ((center - 2)..(center + 2))
+            val keepPaths = ((center - 2)..(center + 5))
                 .mapNotNull { pages.getOrNull(it)?.path }
                 .toSet()
             _state.update { state ->

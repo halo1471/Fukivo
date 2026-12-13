@@ -1,5 +1,6 @@
 package com.example.panelceviri.ml.translation
 
+import android.util.Log
 import com.example.panelceviri.domain.translation.EngineProfile
 import com.example.panelceviri.domain.translation.GoogleFreeFallback
 import com.example.panelceviri.domain.translation.TranslationBubbleResult
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import kotlinx.coroutines.CancellationException
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** WebView ile ceviri yapan yedek motorlar (Google/DeepL). */
@@ -50,7 +52,12 @@ class DeepLFreeTranslator(
         val bubbles = request.bubbles.filter { request.includeSfx || !it.isSfx }
         if (bubbles.isEmpty()) return TranslationResult(emptyList(), engineLabel)
 
-        val results = bubbles.map { bubble ->
+        // Tek baloncuk hatası tüm sayfayı düşürmez: başarısız baloncuk
+        // loglanıp atlanır; yalnız hepsi başarısızsa hata fırlatılır.
+        val results = mutableListOf<TranslationBubbleResult>()
+        var firstError: Throwable? = null
+        for (bubble in bubbles) {
+            try {
             val target = request.targetLanguage
             val translated = if (profile.deepLxUrl.isNotBlank()) {
                 translateViaDeepLx(bubble.text, request.sourceLanguage, target)
@@ -73,7 +80,20 @@ class DeepLFreeTranslator(
                     "DeepL boş yanıt döndürdü.",
                 )
             }
-            TranslationBubbleResult(id = bubble.id, text = text)
+            results += TranslationBubbleResult(id = bubble.id, text = text)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                if (firstError == null) firstError = throwable
+                Log.w(TAG, "Baloncuk çevrilemedi, atlanıyor: ${bubble.id}", throwable)
+            }
+        }
+        if (results.isEmpty()) {
+            throw (firstError as? TranslationException)
+                ?: TranslationException(
+                    TranslationErrorKind.TRANSIENT,
+                    firstError?.message ?: "DeepL bos yanit dondurdu.",
+                )
         }
         return TranslationResult(results, engineLabel)
     }
@@ -121,6 +141,7 @@ class DeepLFreeTranslator(
     }
 
     private companion object {
+        const val TAG = "DeepLFreeTranslator"
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }

@@ -1,5 +1,6 @@
 package com.example.panelceviri.ml.translation
 
+import android.util.Log
 import com.example.panelceviri.domain.translation.EngineProfile
 import com.example.panelceviri.domain.translation.GoogleFreeFallback
 import com.example.panelceviri.domain.translation.GoogleHttpCooldown
@@ -10,6 +11,7 @@ import com.example.panelceviri.domain.translation.TranslationRequest
 import com.example.panelceviri.domain.translation.TranslationResult
 import com.example.panelceviri.domain.translation.Translator
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,16 +42,33 @@ class GoogleFreeTranslator(
         if (bubbles.isEmpty()) return TranslationResult(emptyList(), engineLabel)
 
         // Bir istekte ilk baloncuk HTTP'yi tükettiyse kalanlar boşuna beklemez.
+        // Tek baloncuk hatası tüm sayfayı düşürmez; yalnız hepsi başarısızsa fırlatılır.
         var skipHttp = GoogleHttpCooldown.isActive()
-        val results = bubbles.map { bubble ->
-            val outcome = translateOne(
-                text = bubble.text,
-                source = request.sourceLanguage,
-                target = request.targetLanguage,
-                allowHttp = !skipHttp,
-            )
-            if (outcome.rateLimited) skipHttp = true
-            TranslationBubbleResult(id = bubble.id, text = outcome.text)
+        val results = mutableListOf<TranslationBubbleResult>()
+        var firstError: Throwable? = null
+        for (bubble in bubbles) {
+            try {
+                val outcome = translateOne(
+                    text = bubble.text,
+                    source = request.sourceLanguage,
+                    target = request.targetLanguage,
+                    allowHttp = !skipHttp,
+                )
+                if (outcome.rateLimited) skipHttp = true
+                results += TranslationBubbleResult(id = bubble.id, text = outcome.text)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                if (firstError == null) firstError = throwable
+                Log.w(TAG, "Baloncuk çevrilemedi, atlanıyor: ${bubble.id}", throwable)
+            }
+        }
+        if (results.isEmpty()) {
+            throw (firstError as? TranslationException)
+                ?: TranslationException(
+                    TranslationErrorKind.TRANSIENT,
+                    firstError?.message ?: "Google bos yanit dondurdu.",
+                )
         }
         return TranslationResult(results, engineLabel)
     }
@@ -164,6 +183,7 @@ class GoogleFreeTranslator(
     private data class Outcome(val text: String, val rateLimited: Boolean)
 
     private companion object {
+        const val TAG = "GoogleFreeTranslator"
         val HOSTS = listOf(
             "https://translate.googleapis.com",
             "https://translate.google.com",
