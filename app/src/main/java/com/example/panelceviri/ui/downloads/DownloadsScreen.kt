@@ -235,7 +235,7 @@ private fun TranslationQueueList(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "Bölüm #${entry.chapterId}",
+                    text = entry.chapterTitle.ifBlank { "Bölüm #${entry.chapterId}" },
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(

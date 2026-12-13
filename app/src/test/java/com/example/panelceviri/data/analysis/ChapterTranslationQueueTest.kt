@@ -1,8 +1,12 @@
 package com.example.panelceviri.data.analysis
 
+import com.example.panelceviri.data.local.ChapterDao
+import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.domain.analysis.AnalysisProgress
 import com.example.panelceviri.domain.analysis.PageAnalysisResult
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -99,6 +103,28 @@ class ChapterTranslationQueueTest {
         return queue
     }
 
+    private class FakeChapterDao(private val titles: Map<Long, String>) : ChapterDao {
+        override suspend fun getById(id: Long): ChapterEntity? =
+            titles[id]?.let { title ->
+                ChapterEntity(id = id, folderId = 1L, title = title, status = "RAW", createdAt = 0L)
+            }
+
+        override fun observeByFolder(folderId: Long): Flow<List<ChapterEntity>> = flowOf(emptyList())
+        override suspend fun getByFolder(folderId: Long): List<ChapterEntity> = emptyList()
+        override suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity? = null
+        override suspend fun getByChapterUrl(chapterUrl: String): ChapterEntity? = null
+        override fun observeChapterUrlsByManga(mangaUrl: String): Flow<List<String>> = flowOf(emptyList())
+        override fun observeByMangaUrl(mangaUrl: String): Flow<List<ChapterEntity>> = flowOf(emptyList())
+        override suspend fun insert(chapter: ChapterEntity): Long = chapter.id
+        override suspend fun insertAll(chapters: List<ChapterEntity>): List<Long> = chapters.map { it.id }
+        override suspend fun update(chapter: ChapterEntity) = Unit
+        override suspend fun delete(chapter: ChapterEntity) = Unit
+        override suspend fun deleteById(id: Long) = Unit
+        override suspend fun deleteByFolder(folderId: Long) = Unit
+        override fun observeById(id: Long): Flow<ChapterEntity?> = flowOf(null)
+        override suspend fun updateStatus(id: Long, status: String) = Unit
+    }
+
     private suspend fun waitUntil(condition: () -> Boolean) {
         withTimeout(10_000) {
             while (!condition()) delay(20)
@@ -176,6 +202,45 @@ class ChapterTranslationQueueTest {
         assertTrue(shouldStartForeground(TranslationQueueMode.TRANSLATE))
         assertFalse(shouldStartForeground(TranslationQueueMode.CLEAR_TRANSLATION))
         assertFalse(shouldStartForeground(TranslationQueueMode.CLEAR_DETECTION))
+    }
+
+    @Test
+    fun `hata artigi yeni istegi engellemez aktif is engeller`() = runBlocking {
+        val engine = FakeEngine().apply { failChapterId = 11L }
+        val queue = newQueue(engine)
+
+        assertTrue(queue.enqueue(11L, TranslationQueueMode.SCAN))
+        waitUntil { queue.entries.value[11L]?.error != null && queue.entries.value[11L]?.active == false }
+
+        // Hata artığı varken yeni istek (kapatmadan) kabul edilmeli.
+        engine.failChapterId = null
+        assertTrue(queue.enqueue(11L, TranslationQueueMode.SCAN))
+        waitUntil { queue.entries.value.isEmpty() }
+        assertEquals(2, engine.analyzed.count { it == 11L })
+
+        // Çalışan iş varken ikinci istek reddedilmeli.
+        engine.hangChapterId = 12L
+        assertTrue(queue.enqueue(12L, TranslationQueueMode.SCAN))
+        waitUntil { queue.entries.value[12L]?.active == true }
+        assertFalse(queue.enqueue(12L, TranslationQueueMode.TRANSLATE))
+        queue.cancel(12L)
+        waitUntil { queue.entries.value[12L] == null }
+    }
+
+    @Test
+    fun `kuyruk girisi bolum basligini tasir`() = runBlocking {
+        val engine = FakeEngine()
+        val queue = ChapterTranslationQueue(
+            engine,
+            FakeChapterDao(mapOf(21L to "Chapter 121 Memory Probing")),
+            null,
+            NoopChapterTranslationRunner,
+        )
+        engine.queue = queue
+
+        assertTrue(queue.enqueue(21L, TranslationQueueMode.SCAN))
+        assertEquals("Chapter 121 Memory Probing", queue.entries.value[21L]?.chapterTitle)
+        waitUntil { queue.entries.value.isEmpty() }
     }
 
     @Test

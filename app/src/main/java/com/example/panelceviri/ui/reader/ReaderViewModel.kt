@@ -23,6 +23,7 @@ import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.translation.TranslatorResolver
 import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.StitchPart
 import com.example.panelceviri.domain.analysis.StitchedBubble
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
@@ -298,6 +299,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Temiz okuma ayrımı: Kitap ikonu true, satır ortası/analiz false gönderir. */
     fun setCleanRead(clean: Boolean) {
+        val flipsToRendered = clean && _state.value.renderLayerMode == RenderLayerMode.ORIGINAL
         _state.update {
             it.copy(
                 cleanRead = clean,
@@ -310,6 +312,8 @@ class ReaderViewModel @Inject constructor(
                 },
             )
         }
+        // Bayrağı çevirmek yetmez; yamalar da üretilsin (sayfalar yüklüyse).
+        if (flipsToRendered) ensureRenderItemsForCurrentPage()
     }
 
     /**
@@ -461,12 +465,11 @@ class ReaderViewModel @Inject constructor(
                 // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
                 stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
                     val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val orderedParts = stitch.parts.map { part ->
-                        // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
-                        bubbles.firstOrNull { it.id == part.bubbleId }?.withBox(part.box)
-                    }
-                    if (orderedParts.any { it == null }) return@forEach
-                    val parts = orderedParts.filterNotNull()
+                    // Parçalar sayfalar arası olabilir: ait oldukları sayfadan çöz.
+                    // Temizleme, kenara uzatılmış parça kutularıyla yapılır.
+                    val parts = resolveReaderStitchParts(stitch.parts, bubbles) { bubbleId ->
+                        analysisRepository?.getBubbleById(bubbleId)
+                    } ?: return@forEach
                     val texts = BoundaryTextSplitter.split(combined, stitchWeights(parts))
                     val generated = runCatching {
                         generator.generateForStitchParts(parts, texts, settings, stitch.groupId)
@@ -820,6 +823,24 @@ class ReaderViewModel @Inject constructor(
             if (token != generation || loadRenderGeneration != renderGeneration) return@launch
             bindSeriesKey(readerSeriesKeyForLocalChapter(chapter), token)
 
+            // Çevrilmiş içerik varsa açılışta katman otomatik "Yerleştirilmiş" olur
+            // (kitap ikonu/satır ortası fark etmez); sonradan elle seçim ezilmez.
+            val hasTranslatedContent = try {
+                val repo = analysisRepository
+                repo != null && pages.isNotEmpty() && (
+                    repo.getStitchGroups(chapterId).any { !it.translatedText.isNullOrBlank() } ||
+                        pages.any { page ->
+                            repo.getBubblesByPage(page.originalPath)
+                                .any { !it.translatedText.isNullOrBlank() }
+                        }
+                    )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
+            }
+            if (token != generation || loadRenderGeneration != renderGeneration) return@launch
+
             _state.update {
                 it.copy(
                     chapterId = chapterId,
@@ -841,9 +862,13 @@ class ReaderViewModel @Inject constructor(
                     hasPrevious = previous != null,
                     nextChapterId = next?.id,
                     previousChapterId = previous?.id,
+                    renderLayerMode = autoRenderLayerMode(hasTranslatedContent, it.renderLayerMode),
                     fullscreen = it.settings.fullscreen,
                     toolbarVisible = !it.settings.fullscreen,
                 )
+            }
+            if (_state.value.renderLayerMode != RenderLayerMode.ORIGINAL) {
+                ensureRenderItemsForCurrentPage()
             }
         }
     }
@@ -1378,4 +1403,39 @@ class ReaderViewModel @Inject constructor(
         const val MAX_CONCURRENT_DOWNLOADS = 3
         val historyFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
+}
+
+/**
+ * Açılışta otomatik katman kararı: çevrilmiş içerik varsa ve kullanıcı bu
+ * oturumda başka seçim yapmadıysa (hâlâ ORIGINAL) katman RENDERED olur;
+ * elle seçilmiş CLEANED/RENDERED korunur.
+ */
+internal fun autoRenderLayerMode(
+    hasTranslatedContent: Boolean,
+    current: RenderLayerMode,
+): RenderLayerMode =
+    if (hasTranslatedContent && current == RenderLayerMode.ORIGINAL) {
+        RenderLayerMode.RENDERED
+    } else {
+        current
+    }
+
+/**
+ * Birleşik (stitched) parçaları ait oldukları sayfalardaki baloncuklarla
+ * çözer: önce o anki sayfa listesine, yoksa ID ile veritabanına bakar.
+ * Her parça parça kutusuyla (kenara uzatılmış) döner; biri bulunamazsa null.
+ */
+internal suspend fun resolveReaderStitchParts(
+    parts: List<StitchPart>,
+    currentPageBubbles: List<DetectedBubble>,
+    bubbleById: suspend (String) -> DetectedBubble?,
+): List<DetectedBubble>? {
+    val resolved = mutableListOf<DetectedBubble>()
+    for (part in parts) {
+        val bubble = currentPageBubbles.firstOrNull { it.id == part.bubbleId }
+            ?: bubbleById(part.bubbleId)
+            ?: return null
+        resolved += bubble.withBox(part.box)
+    }
+    return resolved
 }

@@ -35,6 +35,7 @@ fun shouldStartForeground(mode: TranslationQueueMode): Boolean =
 
 data class TranslationQueueEntry(
     val chapterId: Long,
+    val chapterTitle: String = "",
     val mode: TranslationQueueMode,
     val stage: String = "Sırada",
     val percent: Int = 0,
@@ -107,12 +108,21 @@ class ChapterTranslationQueue @Inject constructor(
         mode: TranslationQueueMode,
         pageFilter: Set<Int> = emptySet(),
     ): Boolean {
+        val chapterTitle = runCatching { chapterDao?.getById(chapterId)?.title }
+            .getOrNull().orEmpty()
         val added = mutex.withLock {
-            if (_entries.value.containsKey(chapterId)) {
+            val existing = _entries.value[chapterId]
+            // Yalnız gerçekten bekleyen/çalışan iş varken reddet; hata/yarım
+            // artığı (active=false) yeni isteğin önüne geçmemeli.
+            val busy = existing != null &&
+                (existing.active || activeChapterId == chapterId ||
+                    pending.any { it.entry.chapterId == chapterId })
+            if (busy) {
                 false
             } else {
                 val entry = TranslationQueueEntry(
                     chapterId = chapterId,
+                    chapterTitle = chapterTitle,
                     mode = mode,
                     pageFilter = pageFilter,
                 )
