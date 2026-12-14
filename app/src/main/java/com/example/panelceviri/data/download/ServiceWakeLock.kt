@@ -11,10 +11,11 @@ import android.os.PowerManager
  * acquire bir timeout ile sınırlıdır, yenileme aynı kilidi yeniden acquire eder.
  */
 internal class ServiceWakeLock(
-    context: Context,
+    // Context yalnızca saklanır; applicationContext, attach sonrası (onCreate'te)
+    // ilk acquire'da çözülür. Servis constructor'ında çözmek NPE üretir (mBase null).
+    private val context: Context,
     private val tag: String,
 ) {
-    private val appContext = context.applicationContext
     private var wakeLock: PowerManager.WakeLock? = null
 
     fun acquire(timeoutMs: Long) {
@@ -32,7 +33,8 @@ internal class ServiceWakeLock(
     }
 
     private fun newLock(): PowerManager.WakeLock {
-        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val powerManager =
+            context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
         return powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply {
             setReferenceCounted(false)
         }
