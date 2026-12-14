@@ -234,6 +234,37 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `kapali kontur bolgesinde sizan ince antialias cebi de maskelenir`() {
+        val w = 80
+        val h = 60
+        val pale = 0xFFECECEC.toInt()
+        val pixels = canvas(w, h)
+        // Kapalı ince siyah kontur; sağ kenarda 1px kırık.
+        fillRect(pixels, w, BubbleBox(10, 5, 70, 6), black)
+        fillRect(pixels, w, BubbleBox(10, 54, 70, 55), black)
+        fillRect(pixels, w, BubbleBox(10, 5, 11, 55), black)
+        fillRect(pixels, w, BubbleBox(69, 5, 70, 30), black)
+        fillRect(pixels, w, BubbleBox(69, 31, 70, 55), black)
+        // Kırıktan içeri giren, duvarlarla çevrili ince açık gri cep.
+        fillRect(pixels, w, BubbleBox(60, 29, 69, 30), black)
+        fillRect(pixels, w, BubbleBox(60, 30, 69, 31), pale)
+        fillRect(pixels, w, BubbleBox(60, 31, 69, 32), black)
+        // Harf gövdesi cebin ucuna değiyor (1px antialias halkası cebe düşer).
+        fillRect(pixels, w, BubbleBox(55, 15, 60, 46), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(11, 6, 72, 56)),
+        )
+
+        assertTrue("kapali kontur beklenir", result.enclosedRegion)
+        assertTrue("harf govdesi silinmeli", masked(result, w, 57, 30))
+        assertTrue("sizan cep 1px maskelenmeli", masked(result, w, 60, 30))
+        assertTrue("sizan cep 2px maskelenmeli", masked(result, w, 61, 30))
+        assertFalse("baloncuk zemini maskelenmemeli", masked(result, w, 30, 20))
+    }
+
+    @Test
     fun `fallback rect 4px genisletilir dikdortgen disi uc harf maskelenir`() {
         val w = 60
         val h = 60

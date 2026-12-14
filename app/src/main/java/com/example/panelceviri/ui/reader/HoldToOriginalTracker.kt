@@ -4,7 +4,8 @@ package com.example.panelceviri.ui.reader
  * Basılı tutunca anlık orijinal gösterme durum makinesi (saf mantık).
  * İki tetik yolu vardır: olay gelirse [onEvent] süre kontrolüyle gösterir
  * (sürekli olay akışı zamanlayıcıyı aç bırakmaz), olay gelmezse Compose
- * tarafındaki zaman aşımı [timerFired] çağırır. [reset] her çıkış yolunda
+ * tarafındaki zaman aşımı [timerFired] çağırır. Kayma eşiği [down] ile verilen
+ * `viewConfiguration.touchSlop` değeridir. [reset] her çıkış yolunda
  * (up/cancel/dispose) çağrılır.
  */
 internal class HoldToOriginalTracker {
@@ -21,14 +22,20 @@ internal class HoldToOriginalTracker {
     private var downTimeMs: Long = 0L
     private var downX: Float = 0f
     private var downY: Float = 0f
+    private var slopPx: Float = DEFAULT_SLOP_PX
 
-    fun down(timeMs: Long, x: Float, y: Float) {
+    /**
+     * Yeni jest başlangıcı. [slopPx] Compose `viewConfiguration.touchSlop`
+     * değeridir (dp tabanlı standart eşik); verilmezse testler için sabit.
+     */
+    fun down(timeMs: Long, x: Float, y: Float, slopPx: Float = DEFAULT_SLOP_PX) {
         active = true
         shown = false
         moved = false
         downTimeMs = timeMs
         downX = x
         downY = y
+        this.slopPx = slopPx.coerceAtLeast(MIN_SLOP_PX)
     }
 
     /** Pointer olayı kararı: süre dolduysa SHOW, slop/2. parmak varsa HIDE. */
@@ -36,7 +43,7 @@ internal class HoldToOriginalTracker {
         if (!active) return Action.NONE
         val dx = x - downX
         val dy = y - downY
-        if (activePointers > 1 || dx * dx + dy * dy > SLOP_PX * SLOP_PX) {
+        if (activePointers > 1 || dx * dx + dy * dy > slopPx * slopPx) {
             moved = true
         }
         if (moved) {
@@ -74,6 +81,11 @@ internal class HoldToOriginalTracker {
 
     companion object {
         const val HOLD_MS = 280L
-        const val SLOP_PX = 24f
+
+        /** Compose touchSlop verilmediğinde (birim test) kullanılan varsayılan. */
+        const val DEFAULT_SLOP_PX = 24f
+
+        /** Aşırı küçük/sıfır slop'a karşı taban (yanlışlıkla anında iptal olmasın). */
+        const val MIN_SLOP_PX = 8f
     }
 }

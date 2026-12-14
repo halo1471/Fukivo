@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,9 +112,7 @@ import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 
 /** Yakınlaştırma üst sınırı. */
@@ -779,6 +778,26 @@ fun ReaderScreen(
                     }
                 }
 
+                // Basılı tutma geri bildirimi: üstte küçük "Orijinal" göstergesi.
+                // Dokunma yakalamaz; sayfa jestleri aynen sürer.
+                if (state.showOriginalWhilePressed) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 56.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Orijinal",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                    }
+                }
+
                 if (settings.showPageNumber && !state.isLoading && state.error == null &&
                     (state.fullscreen || !state.toolbarVisible) && state.pageCount > 0
                 ) {
@@ -1002,6 +1021,7 @@ private fun ZoomablePage(
     val context = LocalContext.current
     val density = LocalDensity.current
     val currentOnTapFraction by rememberUpdatedState(onTapFraction)
+    val currentOnPressChange by rememberUpdatedState(onPressChange)
     val widthFraction = settings.minWidthPercent.coerceIn(50, 100) / 100f
 
     when (page.pageState) {
@@ -1054,6 +1074,15 @@ private fun ZoomablePage(
         // Sayfa genişliği/yüksekliği henüz bilinmiyorsa (0 ise) yüklenen
         // painter'ın gerçek boyutu yedek olarak kullanılır (#40).
         var loadedIntrinsic by remember(page.path) { mutableStateOf<Pair<Int, Int>?>(null) }
+        // Basılı tutma gösterildiyse o jestin bırakılışında onTap bastırılır
+        // (yanlışlıkla araç çubuğu/sayfa dönüşü tetiklenmez). pointerInput
+        // anahtarına dahil edilmez; yalnız durum nesnesi paylaşılır.
+        val suppressTapAfterHold = remember(page.path) { mutableStateOf(false) }
+        LaunchedEffect(renderLayerMode, page.path) {
+            if (renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL) {
+                suppressTapAfterHold.value = false
+            }
+        }
         val overlayPageWidth = page.width.takeIf { it > 0 } ?: loadedIntrinsic?.first ?: 0
         val overlayPageHeight = page.height.takeIf { it > 0 } ?: loadedIntrinsic?.second ?: 0
         LaunchedEffect(settings.disableZoom) {
@@ -1094,10 +1123,15 @@ private fun ZoomablePage(
                 .pointerInput(page.path, settings.disableZoom, settings.disableDoubleTapZoom) {
                     detectTapGestures(
                         onTap = { offset ->
-                            currentOnTapFraction(
-                                if (size.width > 0) offset.x / size.width else 0.5f,
-                                if (size.height > 0) offset.y / size.height else 0.5f,
-                            )
+                            if (suppressTapAfterHold.value) {
+                                // Basılı tutma gösterildi: bu bırakılış dokunma sayılmaz.
+                                suppressTapAfterHold.value = false
+                            } else {
+                                currentOnTapFraction(
+                                    if (size.width > 0) offset.x / size.width else 0.5f,
+                                    if (size.height > 0) offset.y / size.height else 0.5f,
+                                )
+                            }
                         },
                         onDoubleTap = if (!settings.disableZoom && !settings.disableDoubleTapZoom) {
                             { scale = if (scale > 1f) 1f else 2f }
@@ -1131,8 +1165,10 @@ private fun ZoomablePage(
                 )
                 .then(
                     // Basılı tutunca anlık orijinal: zamanlayıcılı pasif gözlemci.
-                    // Olay tüketmez; tap/double-tap/zoom/scroll aynen çalışır.
-                    // Up/cancel/dispose her çıkışında finally ile gizleme garanti edilir.
+                    // Initial pass'te dinler; normalde olay tüketmez (tap/zoom/kaydırma
+                    // aynen çalışır). Gösterim açıldıysa bırakılış tap'e dönüşmesin
+                    // diye Up tüketilir; Up/Cancel/dispose her çıkışında finally ile
+                    // gizleme garanti edilir.
                     if (renderLayerMode != com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL) {
                         Modifier.pointerInput(page.path) {
                             awaitEachGesture {
@@ -1140,8 +1176,15 @@ private fun ZoomablePage(
                                     requireUnconsumed = false,
                                     pass = PointerEventPass.Initial,
                                 )
+                                // Yeni jest: önceki tutuştan kalan bastırma bayrağını temizle.
+                                suppressTapAfterHold.value = false
                                 val tracker = HoldToOriginalTracker()
-                                tracker.down(down.uptimeMillis, down.position.x, down.position.y)
+                                tracker.down(
+                                    down.uptimeMillis,
+                                    down.position.x,
+                                    down.position.y,
+                                    slopPx = viewConfiguration.touchSlop,
+                                )
                                 try {
                                     var shownByTimer = false
                                     while (true) {
@@ -1152,17 +1195,22 @@ private fun ZoomablePage(
                                                 withTimeout(HoldToOriginalTracker.HOLD_MS) {
                                                     awaitPointerEvent(PointerEventPass.Initial)
                                                 }
-                                            } catch (timeout: TimeoutCancellationException) {
+                                            } catch (timeout: PointerEventTimeoutCancellationException) {
                                                 if (tracker.timerFired()) {
                                                     shownByTimer = true
-                                                    onPressChange(true)
+                                                    suppressTapAfterHold.value = true
+                                                    currentOnPressChange(true)
                                                 }
                                                 continue
                                             }
                                         }
                                         val change = event.changes.firstOrNull { it.id == down.id }
                                             ?: break
-                                        if (!change.pressed) break
+                                        if (!change.pressed) {
+                                            // Gösterim açıksa bırakılış tap'e dönüşmesin.
+                                            if (tracker.shown) change.consume()
+                                            break
+                                        }
                                         when (
                                             tracker.onEvent(
                                                 change.uptimeMillis,
@@ -1173,15 +1221,17 @@ private fun ZoomablePage(
                                         ) {
                                             HoldToOriginalTracker.Action.SHOW -> {
                                                 shownByTimer = true
-                                                onPressChange(true)
+                                                suppressTapAfterHold.value = true
+                                                currentOnPressChange(true)
                                             }
-                                            HoldToOriginalTracker.Action.HIDE -> onPressChange(false)
+                                            HoldToOriginalTracker.Action.HIDE ->
+                                                currentOnPressChange(false)
                                             HoldToOriginalTracker.Action.NONE -> Unit
                                         }
                                         if (tracker.moved) break
                                     }
                                 } finally {
-                                    if (tracker.reset()) onPressChange(false)
+                                    if (tracker.reset()) currentOnPressChange(false)
                                 }
                             }
                         }

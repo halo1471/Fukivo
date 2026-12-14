@@ -60,6 +60,27 @@ class HoldToOriginalTrackerTest {
     }
 
     @Test
+    fun `slop parametresi esik ustu ve alti kaymayi ayirir`() {
+        val inside = HoldToOriginalTracker()
+        inside.down(0L, 0f, 0f, slopPx = 60f)
+        assertEquals(
+            HoldToOriginalTracker.Action.NONE,
+            inside.onEvent(100L, 55f, 0f, 1),
+        )
+        assertFalse(inside.moved)
+        assertEquals(
+            HoldToOriginalTracker.Action.SHOW,
+            inside.onEvent(300L, 55f, 0f, 1),
+        )
+
+        val outside = HoldToOriginalTracker()
+        outside.down(0L, 0f, 0f, slopPx = 60f)
+        outside.onEvent(100L, 65f, 0f, 1)
+        assertTrue(outside.moved)
+        assertFalse(outside.timerFired())
+    }
+
+    @Test
     fun `reset yalnizca bir kez gizleme sinyali verir`() {
         val tracker = HoldToOriginalTracker()
         tracker.down(0L, 10f, 10f)

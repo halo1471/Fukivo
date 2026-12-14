@@ -120,20 +120,28 @@ internal object CropBitmaps {
 
     private const val TAG = "Inpainter"
 
-    /** Maske tamamen boşsa tek satır sayısal tanı günlüğü (metin/geçerli veri yok). */
-    fun logMaskDiagnostics(bubble: DetectedBubble, core: InpaintCoreResult) {
-        if (core.maskCount != 0) return
-        Log.w(
-            TAG,
-            "maskCount=0 dominantBg=%08X enclosed=%s floodActive=%s glyphCount=%d wallCount=%d box=%s".format(
-                core.dominantBg,
-                core.enclosedRegion,
-                core.floodActive,
-                core.glyphCount,
-                core.wallCount,
-                bubble.box,
-            ),
-        )
+    /**
+     * Yama tanı günlüğü: seçilen yöntem (SOLID/TELEA) ve maske sayaçları.
+     * Maske boşsa W (uyarı), doluysa D seviyesinde tek satır; metin/veri yok.
+     */
+    fun logMaskDiagnostics(
+        bubble: DetectedBubble,
+        core: InpaintCoreResult,
+        method: CleanMethod = core.method,
+    ) {
+        val line =
+            "method=%s maskCount=%d dominantBg=%08X enclosed=%s floodActive=%s glyphCount=%d wallCount=%d box=%s"
+                .format(
+                    method,
+                    core.maskCount,
+                    core.dominantBg,
+                    core.enclosedRegion,
+                    core.floodActive,
+                    core.glyphCount,
+                    core.wallCount,
+                    bubble.box,
+                )
+        if (core.maskCount == 0) Log.w(TAG, line) else Log.d(TAG, line)
     }
 
     /**
@@ -199,7 +207,7 @@ internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: 
     val pixels = IntArray(w * h)
     crop.getPixels(pixels, 0, w, 0, 0, w, h)
     val core = InpaintPixelCore.compute(pixels, w, h, CropBitmaps.paramsFor(bubble, forcedMethod, cropRect))
-    CropBitmaps.logMaskDiagnostics(bubble, core)
+    CropBitmaps.logMaskDiagnostics(bubble, core, CleanMethod.SOLID)
     val filled = pixels.copyOf()
     fillSolid(filled, core.mask, core.dominantBg)
     val (patch, maskBitmap) = CropBitmaps.buildResult(filled, core.mask, w, h)

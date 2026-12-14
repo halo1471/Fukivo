@@ -195,15 +195,16 @@ object InpaintPixelCore {
         val floodActive = exterior.any { it }
         val interior = BooleanArray(n) { !exterior[it] }
 
-        // Sızıntı durumu: kapalı kontur yokken exterior, kutu içindeki baskın
-        // renkli zemine sızmışsa (kontur boşluğu + aynı renk iç/dış zemin)
-        // harf bileşenleri bu yüzden duvar sanılmamalı; dilatasyon ve hedef
-        // hesabı da kutu içinde zemini interior kabul etmelidir.
+        // Sızıntı durumu: exterior kutu içindeki baskın renkli zemine sızmışsa
+        // (kontur boşluğu/tüylü kenar + aynı renk iç/dış zemin) harf
+        // bileşenleri bu yüzden duvar sanılmamalı; dilatasyon ve hedef hesabı
+        // da kutu içinde zemini interior kabul etmelidir. Kapalı kontur
+        // bölgesinde de görülebilir (kontur kırığından sızan ince cep).
         fun inRect(x: Int, y: Int, pad: Int = 0): Boolean =
             x in rect.left - pad until rect.right + pad &&
                 y in rect.top - pad until rect.bottom + pad
 
-        val leakedIntoRect = !enclosedRegion && (0 until n).any { i ->
+        val leakedIntoRect = (0 until n).any { i ->
             exterior[i] && inRect(i % width, i / width) &&
                 colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE
         }
@@ -237,7 +238,11 @@ object InpaintPixelCore {
             rect = rect,
             frameLike = params.onnxBubble || params.contourVerified,
             protectOutsideRect = !floodActive,
-            ignoreRectExterior = leakedIntoRect,
+            // Sınıflandırma eski davranışı korur: yalnız kapalı konturun
+            // doğrulanamadığı sızıntıda rect içi exterior yok sayılır; kapalı
+            // konturda çerçeve korunur (sızıntı yalnız dilatasyon/nihai kapıda
+            // ve hedef hesabında dikkate alınır).
+            ignoreRectExterior = leakedIntoRect && !enclosedRegion,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
