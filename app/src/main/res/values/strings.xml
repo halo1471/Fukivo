@@ -136,4 +136,17 @@
     <string name="nav_extension_store">Uzantı Mağazası</string>
     <string name="nav_source_browse">Kaynak Tarama</string>
     <string name="nav_manga_detail">Seri Detayı</string>
+
+    <string name="archive_export">Dışa aktar</string>
+    <string name="archive_export_title">Dışa aktar</string>
+    <string name="archive_export_message">Arşiv biçimini seçin.</string>
+    <string name="archive_export_cbz">CBZ — yalnız orijinal sayfalar</string>
+    <string name="archive_export_ptz">PTZ — sayfalar + çeviri verisi</string>
+    <string name="archive_import">İçe aktar</string>
+    <string name="archive_import_title">İçe aktar</string>
+    <string name="archive_import_message">İçe aktarılacak kaynağı seçin.</string>
+    <string name="archive_import_archive">Arşiv dosyası (.cbz / .ptz)</string>
+    <string name="archive_import_folder">Görsel klasörü</string>
+    <string name="archive_busy_title">Arşiv işleniyor</string>
+    <string name="archive_bulk_export">Toplu dışa aktar</string>
 </resources>

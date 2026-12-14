@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
  * - "Çevir": gerçek çeviri kuyruğuna alır; motor yoksa uyarı gösterilir.
  * - "Çeviriyi temizle": OCR/kutular korunur, bölüm ANALYZED olur.
  * - "Algılamayı (OCR) temizle": onay diyaloğundan sonra tam sıfırlama, bölüm RAW.
+ * - "Dışa aktar": bölümü `.cbz`/`.ptz` arşivi olarak kaydeder.
  */
 @Composable
 fun ChapterActionsMenuItems(
@@ -19,6 +20,7 @@ fun ChapterActionsMenuItems(
     onTranslate: () -> Unit,
     onClearTranslation: () -> Unit,
     onClearDetection: () -> Unit,
+    onExport: () -> Unit = {},
 ) {
     DropdownMenuItem(
         text = { Text("Baloncukları tara (OCR)") },
@@ -27,6 +29,10 @@ fun ChapterActionsMenuItems(
     DropdownMenuItem(
         text = { Text("Çevir") },
         onClick = onTranslate,
+    )
+    DropdownMenuItem(
+        text = { Text("Dışa aktar") },
+        onClick = onExport,
     )
     DropdownMenuItem(
         text = { Text("Çeviriyi temizle") },

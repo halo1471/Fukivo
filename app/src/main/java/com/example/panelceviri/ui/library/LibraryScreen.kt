@@ -3,6 +3,8 @@
 package com.example.panelceviri.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -71,6 +73,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.data.analysis.TranslationQueueEntry
+import com.example.panelceviri.data.archive.ArchiveExportSelection
 import com.example.panelceviri.domain.library.LibraryNaming
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.model.Chapter
@@ -86,6 +89,8 @@ fun DownloadsLibraryScreen(
     onOpenDownloads: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val archiveViewModel: ArchiveViewModel = hiltViewModel()
+    val archiveState by archiveViewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.library_error_generic)
     val invalidMoveError = stringResource(R.string.library_error_invalid_move)
@@ -102,6 +107,45 @@ fun DownloadsLibraryScreen(
     var chapterBulkDeleteOpen by remember { mutableStateOf(false) }
     var chapterBulkClearTranslationsOpen by remember { mutableStateOf(false) }
     var chapterBulkClearDetectionOpen by remember { mutableStateOf(false) }
+    var exportTarget by remember { mutableStateOf<ArchiveExportTarget?>(null) }
+    var pendingExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
+    var importSourceOpen by remember { mutableStateOf(false) }
+
+    // SAF: MIME `application/octet-stream` seçilir; Android dosya adına `.zip` eklemez.
+    val createArchiveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val pending = pendingExport
+        pendingExport = null
+        if (uri != null && pending != null) {
+            archiveViewModel.export(
+                target = uri,
+                selection = pending.target.selection,
+                format = pending.format,
+                suggestedName = pending.fileName,
+            )
+        }
+    }
+    val openArchiveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            archiveViewModel.importArchives(uris, state.currentFolderId)
+        }
+    }
+    val openFolderTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            archiveViewModel.importFolder(uri, state.currentFolderId)
+        }
+    }
+
+    LaunchedEffect(archiveState.message, archiveState.error) {
+        val text = archiveState.error ?: archiveState.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(text)
+        archiveViewModel.clearTransient()
+    }
 
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
@@ -204,6 +248,9 @@ fun DownloadsLibraryScreen(
                         )
                     },
                     actions = {
+                        TextButton(onClick = { importSourceOpen = true }) {
+                            Text(stringResource(R.string.archive_import))
+                        }
                         DownloadsBadgeIcon(count = downloadBadgeCount, onClick = onOpenDownloads)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -271,6 +318,14 @@ fun DownloadsLibraryScreen(
                             onDelete = { chapterBulkDeleteOpen = true },
                             onClearTranslations = { chapterBulkClearTranslationsOpen = true },
                             onClearDetection = { chapterBulkClearDetectionOpen = true },
+                            onExport = {
+                                exportTarget = ArchiveExportTarget(
+                                    selection = ArchiveExportSelection.Chapters(
+                                        state.selectedChapterIds.toList(),
+                                    ),
+                                    suggestedBaseName = "Seçili bölümler",
+                                )
+                            },
                         )
                     }
                     LazyColumn(
@@ -299,6 +354,12 @@ fun DownloadsLibraryScreen(
                                 onRename = { renameTarget = folder },
                                 onMove = { moveTargetIds = setOf(folder.id) },
                                 onDelete = { deleteTargetIds = setOf(folder.id) },
+                                onExport = {
+                                    exportTarget = ArchiveExportTarget(
+                                        selection = ArchiveExportSelection.FolderTree(folder.id),
+                                        suggestedBaseName = folder.name,
+                                    )
+                                },
                             )
                         }
 
@@ -342,6 +403,14 @@ fun DownloadsLibraryScreen(
                                     onRename = { chapterRenameTarget = chapter },
                                     onMove = { chapterMoveTarget = chapter },
                                     onDelete = { chapterDeleteTarget = chapter },
+                                    onExport = {
+                                        exportTarget = ArchiveExportTarget(
+                                            selection = ArchiveExportSelection.Chapters(
+                                                listOf(chapter.id),
+                                            ),
+                                            suggestedBaseName = chapter.title,
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -508,6 +577,36 @@ fun DownloadsLibraryScreen(
             },
         )
     }
+
+    exportTarget?.let { target ->
+        ArchiveFormatDialog(
+            onDismiss = { exportTarget = null },
+            onSelect = { format ->
+                exportTarget = null
+                val pending = PendingArchiveExport(target = target, format = format)
+                pendingExport = pending
+                createArchiveLauncher.launch(pending.fileName)
+            },
+        )
+    }
+
+    if (importSourceOpen) {
+        ArchiveImportSourceDialog(
+            onDismiss = { importSourceOpen = false },
+            onPickArchive = {
+                importSourceOpen = false
+                openArchiveLauncher.launch(arrayOf("*/*"))
+            },
+            onPickFolder = {
+                importSourceOpen = false
+                openFolderTreeLauncher.launch(null)
+            },
+        )
+    }
+
+    if (archiveState.busy) {
+        ArchiveBusyDialog(title = archiveState.title, detail = archiveState.detail)
+    }
 }
 
 @Composable
@@ -587,6 +686,7 @@ private fun FolderRow(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onExport: () -> Unit = {},
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
@@ -670,6 +770,13 @@ private fun FolderRow(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.archive_export)) },
+                            onClick = {
+                                menuOpen = false
+                                onExport()
+                            },
+                        )
+                        DropdownMenuItem(
                             text = {
                                 Text(
                                     text = stringResource(R.string.library_delete),
@@ -713,6 +820,7 @@ private fun ChapterRow(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onExport: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var showClearDetectionConfirm by remember { mutableStateOf(false) }
@@ -835,6 +943,10 @@ private fun ChapterRow(
                                 menuOpen = false
                                 showClearDetectionConfirm = true
                             },
+                            onExport = {
+                                menuOpen = false
+                                onExport()
+                            },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.library_rename)) },
@@ -946,6 +1058,7 @@ private fun ChapterBulkActionBar(
     onDelete: () -> Unit,
     onClearTranslations: () -> Unit = {},
     onClearDetection: () -> Unit = {},
+    onExport: () -> Unit = {},
 ) {
     var extraMenuOpen by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)) {
@@ -990,6 +1103,13 @@ private fun ChapterBulkActionBar(
                         onClick = {
                             extraMenuOpen = false
                             onClearTranslations()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.archive_export)) },
+                        onClick = {
+                            extraMenuOpen = false
+                            onExport()
                         },
                     )
                     DropdownMenuItem(
