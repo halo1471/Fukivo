@@ -15,6 +15,7 @@ class SfxClassifierTest {
         angle: Float = 0f,
         lineHeight: Int = 10,
         pageWidth: Int = 1000,
+        enclosed: Boolean = false,
     ) = SfxEvidence(
         text = text,
         detectionSource = source,
@@ -22,6 +23,7 @@ class SfxClassifierTest {
         maxLineAngleDeg = angle,
         maxLineHeightPx = lineHeight,
         pageWidth = pageWidth,
+        enclosedByBubble = enclosed,
     )
 
     @Test
@@ -47,17 +49,54 @@ class SfxClassifierTest {
     }
 
     @Test
-    fun `dogrulanmis ONNX bolgesi SFX sayilmaz kurtarma sayilir`() {
+    fun `dogrulanmis kapali bolge kaynaktan bagimsiz SFX sayilmaz`() {
         assertFalse(
             SfxClassifier.isSfx(
                 evidence(source = DetectionSource.ONNX, regionPresent = true, angle = 40f),
             ),
         )
-        assertTrue(
+        assertFalse(
             SfxClassifier.isSfx(
                 evidence(source = DetectionSource.MLKIT_RESCUE, regionPresent = true, angle = 40f),
             ),
         )
+        assertFalse(
+            SfxClassifier.isSfx(
+                evidence(source = DetectionSource.FALLBACK, enclosed = true, angle = 40f),
+            ),
+        )
+        assertFalse(
+            SfxClassifier.isSfx(
+                evidence(source = DetectionSource.MLKIT_RESCUE, enclosed = true, angle = 40f),
+            ),
+        )
+    }
+
+    @Test
+    fun `genis pencerede dogrulanan kapali zemin kisa egik diyalogu SFX yapmaz`() {
+        assertFalse(
+            SfxClassifier.isSfx(
+                evidence(text = "HER MAJESTY", angle = 20f, enclosed = true),
+            ),
+        )
+        assertFalse(
+            SfxClassifier.isSfx(
+                evidence(text = "YOU!", lineHeight = 80, enclosed = true),
+            ),
+        )
+        assertTrue(
+            SfxClassifier.isSfx(
+                evidence(text = "YOU!", lineHeight = 80, enclosed = false),
+            ),
+        )
+    }
+
+    @Test
+    fun `wouldBeSfx bolge dogrulamasindan once metin ve tetikleri ayirir`() {
+        assertFalse(SfxClassifier.wouldBeSfx("one two three", 40f, 10, 1000))
+        assertFalse(SfxClassifier.wouldBeSfx("BAM", 6f, 44, 1000))
+        assertTrue(SfxClassifier.wouldBeSfx("BAM", 7f, 10, 1000))
+        assertTrue(SfxClassifier.wouldBeSfx("BAM", 0f, 45, 1000))
     }
 
     @Test

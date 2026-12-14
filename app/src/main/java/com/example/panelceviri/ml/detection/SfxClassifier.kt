@@ -11,15 +11,22 @@ data class SfxEvidence(
     val maxLineAngleDeg: Float,
     val maxLineHeightPx: Int,
     val pageWidth: Int,
+    /**
+     * Görüntüden geniş pencerede doğrulanan kapalı baloncuk zemini. Kutuyu
+     * kapsayan kapalı kontur bulunduysa metin konuşma baloncuğu içindedir;
+     * kaynak ne olursa olsun SFX sayılmaz (varsayılan: doğrulama yok).
+     */
+    val enclosedByBubble: Boolean = false,
 )
 
 /**
  * SFX (ses efekti) sınıflandırıcı.
  *
- * Yalnızca ONNX bölgesi doğrulanamayan (`bubbleRegion == null`) ve
- * MLKIT_RESCUE kutularında çalışır: ML Kit satır açısı `> 6°` veya dev punto
- * (`>= 0.045 * pageWidth`) SFX sayılır. [isDisqualifiedFromSfx] koşulları
- * asla SFX olamaz.
+ * Metin elemesini geçen ve kutusu kapalı bir baloncuk zeminiyle çevrili
+ * olmayan kutularda iki ucuz tetik aranır: ML Kit satır açısı `> 6°` veya
+ * dev punto (`>= 0.045 * pageWidth`). Doğrulanmış bölge (ONNX ya da geniş
+ * pencere) varsa kutu diyalog kabul edilir; [isDisqualifiedFromSfx]
+ * koşulları asla SFX olamaz.
  */
 object SfxClassifier {
 
@@ -36,14 +43,28 @@ object SfxClassifier {
         return clean.any { it in DISQUALIFYING_PUNCTUATION }
     }
 
+    /** Bölge doğrulaması yapılmadan önceki saf SFX tetik kontrolü (pahalı doğrulama filtresi). */
+    fun wouldBeSfx(
+        text: String?,
+        maxLineAngleDeg: Float,
+        maxLineHeightPx: Int,
+        pageWidth: Int,
+    ): Boolean {
+        if (isDisqualifiedFromSfx(text)) return false
+        if (maxLineAngleDeg > ANGLE_THRESHOLD_DEG) return true
+        return pageWidth > 0 && maxLineHeightPx >= HUGE_FONT_RATIO * pageWidth
+    }
+
     fun isSfx(evidence: SfxEvidence): Boolean {
+        if (evidence.enclosedByBubble) return false
         if (isDisqualifiedFromSfx(evidence.text)) return false
-        val eligible = !evidence.bubbleRegionPresent ||
-            evidence.detectionSource == DetectionSource.MLKIT_RESCUE
-        if (!eligible) return false
-        if (evidence.maxLineAngleDeg > ANGLE_THRESHOLD_DEG) return true
-        return evidence.pageWidth > 0 &&
-            evidence.maxLineHeightPx >= HUGE_FONT_RATIO * evidence.pageWidth
+        if (evidence.bubbleRegionPresent) return false
+        return wouldBeSfx(
+            text = evidence.text,
+            maxLineAngleDeg = evidence.maxLineAngleDeg,
+            maxLineHeightPx = evidence.maxLineHeightPx,
+            pageWidth = evidence.pageWidth,
+        )
     }
 
     /** SFX ise SFX, değilse mevcut türü döner. */

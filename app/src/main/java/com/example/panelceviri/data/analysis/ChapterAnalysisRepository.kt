@@ -42,6 +42,7 @@ import com.example.panelceviri.ml.detection.PageSlicePlanner
 import com.example.panelceviri.ml.detection.PageSliceProcessor
 import com.example.panelceviri.ml.detection.RawDetection
 import com.example.panelceviri.ml.detection.SfxClassifier
+import com.example.panelceviri.ml.detection.SfxEnclosureWindow
 import com.example.panelceviri.ml.detection.SfxEvidence
 import com.example.panelceviri.ml.ocr.MlKitOcrEngine
 import com.example.panelceviri.ml.ocr.OcrResult
@@ -572,6 +573,24 @@ class ChapterAnalysisRepository @Inject constructor(
             return null
         }
 
+        // SFX kararı öncesi görüntü kanıtı: bölge doğrulanamadıysa ve kutu metin/
+        // geometri olarak SFX'e adaysa, 8% kırpımın dışına taşan daha geniş bir
+        // pencerede kapalı baloncuk zemini ara. Ferah/dikenli baloncukların konturu
+        // küçük kırpımda görünmediği için SFX tetikleri tek başına karar veriyordu.
+        val sfxCandidate = !regionPresent &&
+            SfxClassifier.wouldBeSfx(cleaned, maxAngle, maxLineHeight, pageWidth)
+        val enclosedByBubble = if (sfxCandidate) {
+            val enclosed = verifyBubbleEnclosure(candidate.box, pagePath, pageWidth, pageHeight)
+            Log.d(
+                SFX_TAG,
+                "box=${candidate.box} angle=$maxAngle lineH=$maxLineHeight " +
+                    "pageW=$pageWidth enclosed=$enclosed",
+            )
+            enclosed
+        } else {
+            false
+        }
+
         val evidence = SfxEvidence(
             text = cleaned,
             detectionSource = candidate.detectionSource,
@@ -579,6 +598,7 @@ class ChapterAnalysisRepository @Inject constructor(
             maxLineAngleDeg = maxAngle,
             maxLineHeightPx = maxLineHeight,
             pageWidth = pageWidth,
+            enclosedByBubble = enclosedByBubble,
         )
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
@@ -594,6 +614,38 @@ class ChapterAnalysisRepository @Inject constructor(
             hasBubbleRegion = regionPresent,
             bubbleRegionPoints = regionPoints,
         )
+    }
+
+    /**
+     * Geniş pencerede kapalı baloncuk zemini doğrular (SFX öncesi görüntü kanıtı).
+     * Orijinal sayfa yalnız okunur; geçici bitmap `finally` ile bırakılır.
+     */
+    private suspend fun verifyBubbleEnclosure(
+        box: com.example.panelceviri.domain.analysis.BubbleBox,
+        pagePath: String,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): Boolean {
+        val window = SfxEnclosureWindow.around(box, pageWidth, pageHeight)
+        if (window.width < 8 || window.height < 8) return false
+        val crop = sliceProcessor.crop(pagePath, window) ?: return false
+        return try {
+            val scaleX = if (window.width > 0) crop.width.toFloat() / window.width else 1f
+            val scaleY = if (window.height > 0) crop.height.toFloat() / window.height else 1f
+            val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                ((box.left - window.left) * scaleX).toInt(),
+                ((box.top - window.top) * scaleY).toInt(),
+                ((box.right - window.left) * scaleX).toInt(),
+                ((box.bottom - window.top) * scaleY).toInt(),
+            ).clampTo(crop.width, crop.height)
+            regionExpander.expand(
+                bitmap = crop,
+                box = localBox,
+                contextFraction = BubbleRegionExpander.USE_FULL_BITMAP,
+            ) != null
+        } finally {
+            crop.recycle()
+        }
     }
 
     /** Beyaz padding + ikili eşik + invert varyantlarıyla ikinci geçiş OCR. */
@@ -917,6 +969,7 @@ class ChapterAnalysisRepository @Inject constructor(
 
     companion object {
         private const val TAG = "ChapterAnalysis"
+        private const val SFX_TAG = "Sfx"
 
         const val STAGE_ANALYZING = "Analiz ediliyor"
         const val STAGE_DONE = "Analiz tamamlandı"

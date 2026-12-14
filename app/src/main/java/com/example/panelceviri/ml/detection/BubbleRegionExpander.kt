@@ -26,42 +26,102 @@ data class BubbleRegion(
  * Kapalı baloncuk konturunu doğrular ve konturun üzerinden akan beyaz
  * dış hattı kontrol eder. OpenCV başlatılamazsa/başarısızsa null döner;
  * çağıran taraf `hasBubbleRegion = false` ile ilerler.
+ *
+ * [contextFraction] kırpımın kutu çevresine eklenecek pay oranıdır (varsayılan
+ * %25). Çağıran geniş bir pencere bitmap'i verdiğinde [USE_FULL_BITMAP] ile
+ * pencerenin tamamı kullanılır; böylece ferah baloncukların konturu görünür.
  */
 @Singleton
 class BubbleRegionExpander @Inject constructor() {
 
-    suspend fun expand(bitmap: Bitmap, box: BubbleBox): BubbleRegion? =
+    suspend fun expand(
+        bitmap: Bitmap,
+        box: BubbleBox,
+        contextFraction: Float = DEFAULT_CONTEXT_FRACTION,
+    ): BubbleRegion? =
         withContext(Dispatchers.Default) {
-            runCatching { expandInternal(bitmap, box) }.getOrNull()
+            runCatching { expandInternal(bitmap, box, contextFraction) }.getOrNull()
         }
 
-    private fun expandInternal(bitmap: Bitmap, box: BubbleBox): BubbleRegion? {
+    private fun expandInternal(bitmap: Bitmap, box: BubbleBox, contextFraction: Float): BubbleRegion? {
         if (!ensureOpenCv()) return null
-        val padX = (box.width * 0.25f).toInt().coerceAtLeast(4)
-        val padY = (box.height * 0.25f).toInt().coerceAtLeast(4)
-        val cropBox = BubbleBox.of(
-            box.left - padX,
-            box.top - padY,
-            box.right + padX,
-            box.bottom + padY,
-        ).clampTo(bitmap.width, bitmap.height)
+        val cropBox = if (contextFraction < 0f) {
+            BubbleBox(0, 0, bitmap.width, bitmap.height)
+        } else {
+            val padX = (box.width * contextFraction).toInt()
+                .coerceAtLeast(if (contextFraction > 0f) 4 else 0)
+            val padY = (box.height * contextFraction).toInt()
+                .coerceAtLeast(if (contextFraction > 0f) 4 else 0)
+            BubbleBox.of(
+                box.left - padX,
+                box.top - padY,
+                box.right + padX,
+                box.bottom + padY,
+            ).clampTo(bitmap.width, bitmap.height)
+        }
         if (cropBox.width < 8 || cropBox.height < 8) return null
 
         val crop = Bitmap.createBitmap(bitmap, cropBox.left, cropBox.top, cropBox.width, cropBox.height)
         return try {
             val mat = Mat()
-            Utils.bitmapToMat(crop, mat)
             val gray = Mat()
-            Imgproc.cvtColor(mat, gray, Imgproc.COLOR_RGBA2GRAY)
-            val binary = Mat()
-            Imgproc.threshold(gray, binary, 190.0, 255.0, Imgproc.THRESH_BINARY)
-            val contours = ArrayList<MatOfPoint>()
-            val hierarchy = Mat()
-            Imgproc.findContours(binary, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+            try {
+                Utils.bitmapToMat(crop, mat)
+                Imgproc.cvtColor(mat, gray, Imgproc.COLOR_RGBA2GRAY)
+                val centerLocal = Point(
+                    (box.centerX - cropBox.left).toDouble(),
+                    (box.centerY - cropBox.top).toDouble(),
+                )
+                // Otsu açık gri zeminlerde sabit eşikten daha güvenilir; sabit eşik
+                // yalnız Otsu geçerli kontur bulamazsa denenir.
+                var chosen: MatOfPoint? = null
+                for (useOtsu in listOf(true, false)) {
+                    val binary = Mat()
+                    try {
+                        if (useOtsu) {
+                            Imgproc.threshold(
+                                gray, binary, 0.0, 255.0,
+                                Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU,
+                            )
+                        } else {
+                            Imgproc.threshold(
+                                gray, binary, FIXED_BINARY_THRESHOLD, 255.0, Imgproc.THRESH_BINARY,
+                            )
+                        }
+                        chosen = bestContour(binary, centerLocal, cropBox, box)
+                    } finally {
+                        binary.release()
+                    }
+                    if (chosen != null) break
+                }
+                val contour = chosen ?: return null
+                val rect: Rect = Imgproc.boundingRect(contour)
+                val whiteOutline = hasWhiteOutlineOverArtwork(gray, rect)
+                val points = contour.toArray().map { point ->
+                    (point.x + cropBox.left).toInt() to (point.y + cropBox.top).toInt()
+                }
+                if (points.size < 8) null else BubbleRegion(points, whiteOutline)
+            } finally {
+                gray.release()
+                mat.release()
+            }
+        } finally {
+            crop.recycle()
+        }
+    }
 
-            val centerLocal = Point(
-                (box.centerX - cropBox.left).toDouble(),
-                (box.centerY - cropBox.top).toDouble(),
+    private fun bestContour(
+        binary: Mat,
+        centerLocal: Point,
+        cropBox: BubbleBox,
+        box: BubbleBox,
+    ): MatOfPoint? {
+        val contours = ArrayList<MatOfPoint>()
+        val hierarchy = Mat()
+        try {
+            Imgproc.findContours(
+                binary, contours, hierarchy,
+                Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE,
             )
             var best: MatOfPoint? = null
             var bestArea = 0.0
@@ -74,15 +134,9 @@ class BubbleRegionExpander @Inject constructor() {
                 best = contour
                 bestArea = area
             }
-            val chosen = best ?: return null
-            val rect: Rect = Imgproc.boundingRect(chosen)
-            val whiteOutline = hasWhiteOutlineOverArtwork(gray, rect)
-            val points = chosen.toArray().map { point ->
-                (point.x + cropBox.left).toInt() to (point.y + cropBox.top).toInt()
-            }
-            if (points.size < 8) null else BubbleRegion(points, whiteOutline)
+            return best
         } finally {
-            crop.recycle()
+            hierarchy.release()
         }
     }
 
@@ -103,6 +157,11 @@ class BubbleRegionExpander @Inject constructor() {
 
     companion object {
         const val WHITE_OUTLINE_MEAN = 165.0
+        const val FIXED_BINARY_THRESHOLD = 190.0
+        const val DEFAULT_CONTEXT_FRACTION = 0.25f
+
+        /** Geniş pencere çağrısı: verilen bitmap'in tamamı bağlamdır. */
+        const val USE_FULL_BITMAP = -1f
 
         @Volatile
         private var openCvReady: Boolean? = null
@@ -119,19 +178,31 @@ class BubbleRegionExpander @Inject constructor() {
 /** Saf kontur doğrulama ölçütleri (birim test edilebilir çekirdek). */
 object ContourVerification {
 
+    /** Kontur dolgu oranı alt sınırı (dikenli/oyuklu baloncuklar için). */
+    const val MIN_CONTOUR_RATIO = 0.40
+    const val MAX_CONTOUR_RATIO = 0.98
+
+    /** Kontur alanı metin kutusundan en az bu kadar büyük olmalı. */
+    const val MIN_BOX_COVERAGE = 0.60
+
+    /** Metin kutusunun kontur sınırlayıcısı tarafından kapsanma oranı. */
+    const val TEXT_BOX_CONTAINMENT = 0.85
+
     fun verifyClosedBubbleContour(
         contourArea: Double,
         centerInside: Boolean,
+        textBoxCovered: Boolean,
         boundingBoxArea: Double,
         boxArea: Double,
     ): Boolean {
         if (contourArea <= 0.0 || boundingBoxArea <= 0.0 || boxArea <= 0.0) return false
-        if (!centerInside) return false
+        if (!centerInside || !textBoxCovered) return false
         val contourRatio = contourArea / boundingBoxArea
-        // Oval/daire kontur dolgu oranı kabaca 0.55..0.95 arasındadır.
-        if (contourRatio !in 0.45..0.98) return false
-        val coverage = contourArea / boxArea
-        return coverage in 0.6..2.5
+        // Oval/daire/dikenli kontur dolgu oranı kabaca 0.40..0.98 arasındadır.
+        if (contourRatio !in MIN_CONTOUR_RATIO..MAX_CONTOUR_RATIO) return false
+        // Geniş baloncukta kontur alanı metin kutusunun çok üstünde olabilir;
+        // bu yüzden yalnız alt sınır vardır (üst sınır ferah baloncuğu eliyordu).
+        return contourArea / boxArea >= MIN_BOX_COVERAGE
     }
 
     fun verifyClosedBubbleContour(
@@ -151,6 +222,24 @@ object ContourVerification {
             rect.x + rect.width >= cropBox.width - 1 ||
             rect.y + rect.height >= cropBox.height - 1
         if (touchesCropEdge) return false
-        return verifyClosedBubbleContour(contourArea, inside, boundingArea, box.area.toDouble())
+        // Metin kutusu (kırpım koordinatına çevrilir) konturun sınırlayıcı
+        // dikdörtgeni tarafından yeterince kapsanmalı: baloncuk metni içine alır.
+        val localLeft = (box.left - cropBox.left).toDouble()
+        val localTop = (box.top - cropBox.top).toDouble()
+        val localRight = (box.right - cropBox.left).toDouble()
+        val localBottom = (box.bottom - cropBox.top).toDouble()
+        val coveredWidth = (minOf(rect.x + rect.width.toDouble(), localRight) -
+            maxOf(rect.x.toDouble(), localLeft)).coerceAtLeast(0.0)
+        val coveredHeight = (minOf(rect.y + rect.height.toDouble(), localBottom) -
+            maxOf(rect.y.toDouble(), localTop)).coerceAtLeast(0.0)
+        val textBoxArea = box.area.toDouble()
+        val containment = if (textBoxArea > 0.0) coveredWidth * coveredHeight / textBoxArea else 0.0
+        return verifyClosedBubbleContour(
+            contourArea = contourArea,
+            centerInside = inside,
+            textBoxCovered = containment >= TEXT_BOX_CONTAINMENT,
+            boundingBoxArea = boundingArea,
+            boxArea = textBoxArea,
+        )
     }
 }

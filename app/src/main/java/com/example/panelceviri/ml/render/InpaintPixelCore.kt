@@ -45,8 +45,9 @@ data class InpaintCoreResult(
  * Temizleme çekirdeği (saf Kotlin, OpenCV/Bitmap bağımlılığı yok).
  *
  * Sıra: kaba (filtresiz) exterior flood ile kapalı kontur tespiti → baskın arka plan
- * (kapalı kontur varsa interior, yoksa ham kutu histogramı) → dominanttan farklı
- * kenarlardan exterior flood → 5×5 çoklu tohumlu bgFlood → interior glif kümesi →
+ * (flood zemini yuttuysa kutunun flood'a gitmiş zemin rengi, kapalı kontur varsa
+ * interior, yoksa ham kutu histogramı) → dominanttan farklı kenarlardan exterior
+ * flood → 5×5 çoklu tohumlu bgFlood → interior glif kümesi →
  * 2px dengeli (açma) erozyon + kenar-bağlı bileşen filtresi → 3px renkli harf
  * dilatasyonu. Parlaklık bazlı duvar atlaması yapılmaz;
  * yalnızca gerçek bağlı kontur bileşenleri (borderConnectedWallMask) ve
@@ -70,32 +71,30 @@ object InpaintPixelCore {
     /** Çekirdeksiz karma bileşen ayrımında çerçeve sayılan kenar bandı (px). */
     const val FRAME_SPLIT_BAND_PX = 6
 
+    /**
+     * Kapalı kontur dalında baskın rengi ham kutu histogramından almaya karar
+     * verme eşiği: bir rengin kutu içindeki piksellerinin bu kadarı kaba flood'a
+     * gittiyse o renk zemin, interior ise yalnız mürekkebi bırakmıştır.
+     */
+    const val GROUND_FLOODED_MIN_FRACTION = 0.60f
+
+    /** Ham histogramda zemin adayı için gereken en küçük piksel payı (kutu alanına göre). */
+    private const val MIN_FLOODED_BUCKET_FRACTION = 0.05f
+
+    /** Flood'a gitmiş zemin adayının kutu alanındaki en küçük payı. */
+    private const val MIN_GROUND_SHARE = 0.30f
+
+    /**
+     * Interior baskın renginin "katı zemin" sayılması için 2 px erozyondan sonra
+     * kutu alanının en az bu kadarını kaplaması gerekir. İnce/uzun harf gövdeleri
+     * erozyonda küçülür; dolu zemin bölgesi ayakta kalır. Bu ayrım, flood zemini
+     * yuttuğunda interior'un yalnız mürekkebi göstermesini yakalar.
+     */
+    const val SOLID_CORE_MIN_FRACTION = 0.08f
+
     fun exteriorTolerance(fallbackLike: Boolean): Float =
         if (fallbackLike) BASE_EXTERIOR_TOLERANCE * FALLBACK_TOLERANCE_FACTOR
         else BASE_EXTERIOR_TOLERANCE
-
-    /** Rect içindeki piksellerin ne kadarının [color]a yakın olduğu (0..1). */
-    private fun nearDominantFraction(
-        pixels: IntArray,
-        width: Int,
-        height: Int,
-        rect: BubbleBox,
-        color: Int,
-    ): Float {
-        val left = rect.left.coerceIn(0, width)
-        val right = rect.right.coerceIn(left, width)
-        val top = rect.top.coerceIn(0, height)
-        val bottom = rect.bottom.coerceIn(top, height)
-        val total = (right - left) * (bottom - top)
-        if (total <= 0) return 0f
-        var near = 0
-        for (y in top until bottom) {
-            for (x in left until right) {
-                if (colorDistance(pixels[y * width + x], color) <= BG_TOLERANCE) near++
-            }
-        }
-        return near.toFloat() / total.toFloat()
-    }
 
     /**
      * Kırpım genişletme (#31): FALLBACK/STITCH kutularında komşu-sınırlı geniş
@@ -153,37 +152,31 @@ object InpaintPixelCore {
         )
 
         // 2) Baskın arka plan rengi.
-        //    - Kapalı kontur varsa flood zemini kesmiştir; baskın renk güvenilir biçimde
-        //      interior ∩ kutu çoğunluğudur (dokulu sayfa çevresi histogramı ele geçirmez).
-        //    - Kontur yoksa (kırpım büyük baloncuğun/siyah bandın içinde) hayatta kalan
-        //      interior yalnız harflerdir; baskın renk kutunun HAM histogramından alınır
-        //      (metin kutusunda piksellerin çoğunluğu her zaman arka plandır).
+        //    - Kapalı kontur varsa flood zemini kesmiştir; baskın renk interior ∩ kutu
+        //      çoğunluğudur (dokulu sayfa çevresi histogramı ele geçirmez).
+        //    - Ancak flood zemini kutu içinde de yuttuysa interior yalnız mürekkebi
+        //      bırakır; interior histogramı o zaman harfi "baskın renk" seçer. Bunu
+        //      ayırt etmek için interior baskın renginin "katı zemin çekirdeği" ölçülür:
+        //      dolu zemin 2 px erozyonda kutu alanının belirgin bir kısmını korur,
+        //      ince/uzun harf gövdeleri koruyamaz. Zemin değilse flood'a gitmiş
+        //      (gerçek zemin) renk, yoksa ham kutu çoğunluğu kullanılır.
+        //    - Kontur yoksa (kırpım büyük baloncuğun/siyah bandın içinde) baskın renk
+        //      kutunun HAM histogramından alınır (metin kutusunda çoğunluk arka plandır).
         var dominantBg: Int
         var exterior: BooleanArray
         if (enclosedRegion) {
-            dominantBg = dominantFromInterior(pixels, width, height, roughInterior, rect, workRect)
-            exterior = roughExterior
-            // Kırpım kenarını kesen baloncukta kaba flood iç zemini yutmuş olabilir;
-            // interior∩rect yalnız mürekkebi gösteriyorsa baskın renk rect çoğunluğu
-            // olamaz (zemin her zaman çoğunluktur) ve interior kapsama da düşüktür.
-            // İkisi birden tutarsızsa ham histogramdan al.
-            val rectLeft = rect.left.coerceIn(0, width)
-            val rectRight = rect.right.coerceIn(rectLeft, width)
-            val rectTop = rect.top.coerceIn(0, height)
-            val rectBottom = rect.bottom.coerceIn(rectTop, height)
-            val rectTotal = (rectRight - rectLeft) * (rectBottom - rectTop)
-            var interiorInRect = 0
-            for (y in rectTop until rectBottom) {
-                for (x in rectLeft until rectRight) {
-                    if (roughInterior[y * width + x]) interiorInRect++
-                }
-            }
-            val interiorCoverage =
-                if (rectTotal > 0) interiorInRect.toFloat() / rectTotal.toFloat() else 0f
-            if (interiorCoverage < 0.30f &&
-                nearDominantFraction(pixels, width, height, rect, dominantBg) < 0.35f
-            ) {
-                dominantBg = dominantFromRect(pixels, width, height, rect, workRect)
+            val interiorDominant =
+                dominantFromInterior(pixels, width, height, roughInterior, rect, workRect)
+            val rawDominant = dominantFromRect(pixels, width, height, rect, workRect)
+            val interiorIsGround = interiorDominant == rawDominant ||
+                solidCoreFraction(pixels, width, height, rect, interiorDominant) >=
+                SOLID_CORE_MIN_FRACTION
+            if (interiorIsGround) {
+                dominantBg = interiorDominant
+                exterior = roughExterior
+            } else {
+                dominantBg = floodedGroundColor(pixels, width, height, rect, roughExterior)
+                    ?: rawDominant
                 exterior = floodFromBorders(pixels, width, height, tolerance, dominantBg)
             }
         } else {
@@ -449,6 +442,127 @@ object InpaintPixelCore {
             }
         }
         return visited
+    }
+
+    /**
+     * Ham kutu histogramında, kaba flood'un **kutu içinde yuttuğu** zemin rengi.
+     *
+     * Kapalı kontur dalında interior histogramı flood zemini yuttuysa yalnız
+     * mürekkebi görür ve baskın rengi harfe düşürür (küçük/kalın kutularda "O"
+     * deliğinin boyanması). Zemin, tanımı gereği kutunun içinde exterior kalmış
+     * renktir; bu yüzden aday, ham histogramda piksellerinin yeterli payı
+     * exterior olan renktir. En çok exterior piksele sahip aday kazanır; böylece
+     * ince antialias halkası değil gerçek zemin seçilir.
+     *
+     * Hiçbir aday eşiği geçmezse null döner (flood zemini yutmamıştır; interior
+     * histogramı güvenilirdir).
+     */
+    private fun floodedGroundColor(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        exterior: BooleanArray,
+    ): Int? {
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(left, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(top, height)
+        val total = (right - left) * (bottom - top)
+        if (total <= 0) return null
+
+        val counts = HashMap<Int, Int>()
+        val sums = HashMap<Int, LongArray>()
+        for (y in top until bottom) {
+            for (x in left until right) {
+                val c = pixels[y * width + x]
+                val key = ((c shr 16) and 0xF0) shl 20 or (((c shr 8) and 0xF0) shl 12) or ((c and 0xF0) shl 4)
+                counts[key] = (counts[key] ?: 0) + 1
+                val acc = sums.getOrPut(key) { LongArray(3) }
+                acc[0] += (c shr 16) and 0xFF
+                acc[1] += (c shr 8) and 0xFF
+                acc[2] += c and 0xFF
+            }
+        }
+
+        val minMatches = max(12, (total * MIN_FLOODED_BUCKET_FRACTION).toInt())
+        val minGroundMatches = max(minMatches, (total * MIN_GROUND_SHARE).toInt())
+        var best: Int? = null
+        var bestMatches = 0
+        for ((key, count) in counts) {
+            if (count < minGroundMatches) continue
+            val acc = sums.getValue(key)
+            val bucketSize = count.toLong()
+            val mean = (0xFF shl 24) or
+                ((acc[0] / bucketSize).toInt().coerceIn(0, 255) shl 16) or
+                ((acc[1] / bucketSize).toInt().coerceIn(0, 255) shl 8) or
+                (acc[2] / bucketSize).toInt().coerceIn(0, 255)
+            var matches = 0
+            var flooded = 0
+            for (y in top until bottom) {
+                for (x in left until right) {
+                    val i = y * width + x
+                    if (colorDistance(pixels[i], mean) <= BG_TOLERANCE) {
+                        matches++
+                        if (exterior[i]) flooded++
+                    }
+                }
+            }
+            if (matches < minGroundMatches) continue
+            val fraction = flooded.toFloat() / matches.toFloat()
+            // En çok exterior piksel değil, kutu içinde EN BÜYÜK payı olan zemin
+            // rengi kazanır: kırpımın içine sarkan sayfa dokusu yalnız kenardaysa
+            // gerçek zeminin yerini almaz.
+            if (fraction >= GROUND_FLOODED_MIN_FRACTION && matches > bestMatches) {
+                bestMatches = matches
+                best = mean
+            }
+        }
+        return best
+    }
+
+    /**
+     * [color] piksellerinin 2 px erozyondan sonra kutu alanının ne kadarını
+     * kapladığı (0..1). Dolu zemin bölgesi ayakta kalır; ince/uzun harf
+     * gövdeleri erozyonda neredeyse tümüyle kaybolur.
+     */
+    private fun solidCoreFraction(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        color: Int,
+        radius: Int = 2,
+    ): Float {
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(left, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(top, height)
+        val total = (right - left) * (bottom - top)
+        if (total <= 0) return 0f
+
+        fun solidAt(x: Int, y: Int): Boolean {
+            for (dy in -radius..radius) {
+                val ny = y + dy
+                if (ny < 0 || ny >= height) return false
+                for (dx in -radius..radius) {
+                    val nx = x + dx
+                    if (nx < 0 || nx >= width) return false
+                    if (colorDistance(pixels[ny * width + nx], color) > BG_TOLERANCE) return false
+                }
+            }
+            return true
+        }
+
+        var core = 0
+        for (y in top until bottom) {
+            for (x in left until right) {
+                if (colorDistance(pixels[y * width + x], color) <= BG_TOLERANCE && solidAt(x, y)) {
+                    core++
+                }
+            }
+        }
+        return core.toFloat() / total.toFloat()
     }
 
     /**

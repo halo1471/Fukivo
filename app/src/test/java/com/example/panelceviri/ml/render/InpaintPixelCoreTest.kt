@@ -599,4 +599,57 @@ class InpaintPixelCoreTest {
         assertEquals(CleanMethod.SOLID, result.method)
         assertFixtureMasked(fixture, result, "SIYAH BANT")
     }
+
+    // ---- Regresyon: küçük/kalın "OH." kutusunda flood zemini yutarsa ----
+
+    /**
+     * Küçük ve kalın harf bloğu: kırpım tamamen baloncuk zemini iken kütü kutusunun
+     * içindeki zemin de kaba flood'a gider. Eski kod interior∩kutu histogramından
+     * mürekkebi baskın renk seçiyor, "O" deliğini de boyuyordu.
+     */
+    private fun boldOhPixels(ground: Int, ink: Int): IntArray {
+        val w = 100
+        val h = 80
+        val pixels = canvas(w, h, ground)
+        // O: kalın halka + zeminden oluşan delik.
+        fillRect(pixels, w, BubbleBox(44, 33, 62, 57), ink)
+        fillRect(pixels, w, BubbleBox(47, 36, 59, 54), ground)
+        // H: iki kalın dikey + orta çubuk.
+        fillRect(pixels, w, BubbleBox(66, 33, 70, 57), ink)
+        fillRect(pixels, w, BubbleBox(76, 33, 80, 57), ink)
+        fillRect(pixels, w, BubbleBox(70, 43, 76, 47), ink)
+        return pixels
+    }
+
+    private val boldOhBox = BubbleBox(40, 30, 80, 60)
+
+    @Test
+    fun `kucuk kalin kutu flood zeminini yutsa da baskin renk zemin kalir`() {
+        val pixels = boldOhPixels(ground = white, ink = black)
+        val result = InpaintPixelCore.compute(
+            pixels, 100, 80,
+            InpaintCoreParams(bubbleRect = boldOhBox),
+        )
+
+        assertTrue("kapali bolge beklenir", result.enclosedRegion)
+        assertEquals("baskin renk beyaz zemin kalmali", white, result.dominantBg)
+        assertTrue("O halkasi maskelenmeli", masked(result, 100, 45, 45))
+        assertTrue("H govdesi maskelenmeli", masked(result, 100, 68, 45))
+        assertFalse("O deligi boyanmamali", masked(result, 100, 53, 45))
+    }
+
+    @Test
+    fun `kucuk kalin kutuda siyah zemin de korunur kural renk agnostik`() {
+        val pixels = boldOhPixels(ground = black, ink = white)
+        val result = InpaintPixelCore.compute(
+            pixels, 100, 80,
+            InpaintCoreParams(bubbleRect = boldOhBox),
+        )
+
+        assertTrue("kapali bolge beklenir", result.enclosedRegion)
+        assertEquals("baskin renk siyah zemin kalmali", black, result.dominantBg)
+        assertTrue("acik harf govdesi maskelenmeli", masked(result, 100, 45, 45))
+        assertTrue("acik harf govdesi maskelenmeli", masked(result, 100, 68, 45))
+        assertFalse("O deligi (siyah zemin) boyanmamali", masked(result, 100, 53, 45))
+    }
 }
