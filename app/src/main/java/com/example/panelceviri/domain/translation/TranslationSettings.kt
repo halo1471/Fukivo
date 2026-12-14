@@ -33,9 +33,9 @@ data class TranslationSettings(
     val imageSendingConsent: Boolean = false,
     val overlayFont: TranslationFont = TranslationFont.PATRICK_HAND,
     /** Yerleştirme noktasının otomatik alt sınırı (sp). */
-    val overlayMinFontSize: Float = 5.5f,
+    val overlayMinFontSize: Float = 11f,
     /** Yerleştirme noktasının otomatik üst sınırı (sp); her zaman min <= max. */
-    val overlayMaxFontSize: Float = 21f,
+    val overlayMaxFontSize: Float = 25f,
     /** Kullanıcının SAF ile yüklediği özel font dosyasının yolu (cihaza özel). */
     val customFontPath: String? = null,
 ) {
@@ -49,8 +49,20 @@ data class TranslationSettings(
             !imageSendingEnabled || !imageSendingConsent -> TranslationMode.TEXT_ONLY
             else -> mode
         }
-        val cleanMinFontSize = overlayMinFontSize.coerceIn(4f, 32f)
-        val cleanMaxFontSize = overlayMaxFontSize.coerceIn(cleanMinFontSize, 32f)
+        // Eski varsayılanlar (min<=5.5 ve max==21) kayıtsız yükseltilir;
+        // kullanıcı ayarı sıfırlamadan yeni punto sınırlarını görür.
+        val upgradedMin = if (overlayMinFontSize <= 5.5f && overlayMaxFontSize == 21f) {
+            11f
+        } else {
+            overlayMinFontSize
+        }
+        val upgradedMax = if (overlayMinFontSize <= 5.5f && overlayMaxFontSize == 21f) {
+            25f
+        } else {
+            overlayMaxFontSize
+        }
+        val cleanMinFontSize = upgradedMin.coerceIn(8f, 32f)
+        val cleanMaxFontSize = upgradedMax.coerceIn(cleanMinFontSize, 32f)
         return copy(
             customFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() },
             activeProfileId = activeProfileId?.trim()?.takeIf { it.isNotEmpty() },

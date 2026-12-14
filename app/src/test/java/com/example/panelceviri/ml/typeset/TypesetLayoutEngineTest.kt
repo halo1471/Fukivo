@@ -72,13 +72,13 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
-    fun `alt taban 5_5sp ve manual punto korunur`() {
+    fun `alt taban 8sp ve manual punto korunur`() {
         val tiny = TypesetLayoutEngine.layout(
             TypesetInput("cok uzun bir metin burada sigmayacak kadar uzun", BubbleBox(0, 0, 40, 40)),
             measurer,
         )
         assertTrue(tiny.fontSizeSp >= TypesetLayoutEngine.MIN_SP - 0.001f)
-        assertEquals(TypesetLayoutEngine.MIN_SP, 5.5f, 0.0f)
+        assertEquals(TypesetLayoutEngine.MIN_SP, 8f, 0.0f)
 
         val manual = TypesetLayoutEngine.layout(
             TypesetInput("Kısa", BubbleBox(0, 0, 200, 200), manualFontSizeSp = 9f),

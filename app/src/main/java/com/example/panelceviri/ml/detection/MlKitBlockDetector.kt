@@ -109,6 +109,9 @@ class MlKitBlockDetector(
                     textHint = block.text,
                     maxLineAngleDeg = block.maxAngleDeg,
                     maxLineHeightPx = block.maxLineHeightPx,
+                    bgLum = block.bgLum,
+                    bgVariance = block.bgVariance,
+                    bgSaturation = block.bgSaturation,
                 )
             }
         }
@@ -239,9 +242,8 @@ class MlKitBlockDetector(
 
         const val LIGHT_BG_BARRIER_DROP = 60f
         const val DARK_BG_BARRIER_RISE = 70f
-        const val RAY_BLOCK_FRACTION = 0.45f
-        const val RAY_MIN_RUN = 3
-        const val RAYS_TO_BARRIER = 5
+        const val RAY_BLOCK_FRACTION = 0.60f
+        const val RAYS_TO_BARRIER = 7
 
         fun luminanceOf(pixel: Int): Float =
             0.299f * Color.red(pixel) + 0.587f * Color.green(pixel) + 0.114f * Color.blue(pixel)
@@ -265,10 +267,7 @@ class MlKitBlockDetector(
             val y0 = (box.top - ring).coerceAtLeast(0)
             val y1 = (box.bottom + ring).coerceAtMost(height - 1)
             if (x1 < x0 || y1 < y0) return null
-            var count = 0
-            var sumL = 0.0
-            var sumSat = 0.0
-            val lums = mutableListOf<Float>()
+            val samples = mutableListOf<Pair<Float, Float>>()
             for (y in y0..y1 step 2) {
                 for (x in x0..x1 step 2) {
                     val inside = x in box.left..box.right && y in box.top..box.bottom
@@ -280,23 +279,31 @@ class MlKitBlockDetector(
                     val lum = 0.299f * r + 0.587f * g + 0.114f * b
                     val maxC = maxOf(r, g, b)
                     val sat = if (maxC > 1f) (maxC - minOf(r, g, b)) / maxC else 0f
-                    lums += lum
-                    sumL += lum
-                    sumSat += sat
-                    count++
+                    samples += lum to sat
                 }
             }
-            if (count == 0) return null
-            val meanL = sumL / count
-            val variance = kotlin.math.sqrt(lums.sumOf { (it - meanL) * (it - meanL) } / count).toFloat()
-            return BgStats(meanL.toFloat(), variance, (sumSat / count).toFloat())
+            if (samples.isEmpty()) return null
+            // Mürekkep hariç: medyana yakın (zemin) piksellerle istatistik.
+            val median = samples.map { it.first }.sorted()[samples.size / 2]
+            val bg = samples.filter { kotlin.math.abs(it.first - median) <= 40f }
+            val effective = if (bg.isEmpty()) samples else bg
+            val meanL = effective.sumOf { it.first.toDouble() } / effective.size
+            val variance = kotlin.math.sqrt(
+                effective.sumOf { (it.first - meanL) * (it.first - meanL) } / effective.size,
+            ).toFloat()
+            val meanSat = effective.sumOf { it.second.toDouble() } / effective.size
+            return BgStats(meanL.toFloat(), variance, meanSat.toFloat())
         }
 
         /**
-         * İki satır arası 9 ışınlı (7 dikey + 2 çapraz) bariyer taraması (#48):
-         * açık zeminde `lum < bgLum - 60`, koyuda `lum > bgLum + 70` pikselleri
-         * bariyer sayılır; ışın, bloklu oranı >= %45 veya ardışık 3+ ise kapalıdır.
-         * En az 5 ışın kapalıysa birleştirme yasaktır.
+         * İki satır arası 9 ışınlı (7 dikey + 2 çapraz) bariyer taraması (#48).
+         *
+         * Yalnızca koridorun ORTA BANDI örneklenir: satır kutularına yakın
+         * kenarlarda harf ascender/descender uçları bulunur ve bunlar sahte
+         * bariyer üretmemelidir. Orta bantta açık zeminde `lum < bgLum - 60`,
+         * koyuda `lum > bgLum + 70` pikselleri bariyer sayılır; ışın, orta
+         * bandın >= %60'ı blokluysa kapalıdır ve en az 7/9 ışın kapalıysa
+         * (koridoru boydan boya ayıran gerçek kontur) birleştirme yasaktır.
          */
         fun raysFormBarrier(
             sampleLum: (Int, Int) -> Float,
@@ -306,9 +313,14 @@ class MlKitBlockDetector(
             lower: BubbleBox,
             bgLum: Float,
         ): Boolean {
-            val yTop = upper.bottom + 1
-            val yBottom = lower.top - 1
-            if (yBottom < yTop || yTop < 0 || yBottom >= height) return false
+            val gapTop = upper.bottom + 1
+            val gapBottom = lower.top - 1
+            if (gapBottom < gapTop || gapTop < 0 || gapBottom >= height) return false
+            val gapHeight = gapBottom - gapTop + 1
+            val inset = maxOf(3, (gapHeight * 0.25f).toInt())
+            val yTop = gapTop + inset
+            val yBottom = gapBottom - inset
+            if (yBottom < yTop) return false
             var x0 = maxOf(upper.left, lower.left)
             var x1 = minOf(upper.right, lower.right)
             if (x1 <= x0) {
@@ -323,21 +335,15 @@ class MlKitBlockDetector(
             fun rayBlocked(fromX: Float, toX: Float): Boolean {
                 val steps = (yBottom - yTop + 1).coerceAtLeast(1)
                 var blocked = 0
-                var run = 0
-                var longestRun = 0
                 for (i in 0 until steps) {
                     val f = if (steps == 1) 0f else i.toFloat() / (steps - 1)
                     val x = (fromX + (toX - fromX) * f).toInt().coerceIn(0, width - 1)
                     val y = yTop + i
                     if (isBarrierPixel(sampleLum(x, y))) {
                         blocked++
-                        run++
-                        if (run > longestRun) longestRun = run
-                    } else {
-                        run = 0
                     }
                 }
-                return blocked.toFloat() / steps >= RAY_BLOCK_FRACTION || longestRun >= RAY_MIN_RUN
+                return blocked.toFloat() / steps >= RAY_BLOCK_FRACTION
             }
 
             var blockedRays = 0

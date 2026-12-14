@@ -25,6 +25,9 @@ data class MergedTextBlock(
     val maxAngleDeg: Float,
     val maxLineHeightPx: Int,
     val lines: List<TextLineBox>,
+    val bgLum: Float? = null,
+    val bgVariance: Float? = null,
+    val bgSaturation: Float? = null,
 )
 
 /**
@@ -75,6 +78,9 @@ object BlockMerger {
                 maxAngleDeg = current.maxOfOrNull { it.angleDeg } ?: 0f,
                 maxLineHeightPx = current.maxOf { it.box.height },
                 lines = current.toList(),
+                bgLum = current.mapNotNull { it.bgLum }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
+                bgVariance = current.mapNotNull { it.bgVariance }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
+                bgSaturation = current.mapNotNull { it.bgSaturation }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
             )
             current = mutableListOf()
         }

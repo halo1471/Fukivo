@@ -16,10 +16,36 @@ class BubbleTextStyleTest {
     }
 
     @Test
-    fun `acik zeminde siyah metin ve beyaz stroke`() {
+    fun `acik zeminde koyu metin ve stroke yok`() {
         val bg = argb(245, 240, 230)
-        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.resolveTextColor(bg))
-        assertEquals(BubbleTextStyle.WHITE, BubbleTextStyle.strokeColorFor(BubbleTextStyle.BLACK))
+        assertEquals(BubbleTextStyle.DARK_TEXT, BubbleTextStyle.resolveTextColor(bg))
+        val (text, stroke) = BubbleTextStyle.analyze(bg)
+        assertEquals(BubbleTextStyle.DARK_TEXT, text)
+        assertEquals(null, stroke)
+    }
+
+    @Test
+    fun `analyze koyu zeminde beyaz metin ve siyah stroke uretir`() {
+        val (text, stroke) = BubbleTextStyle.analyze(argb(8, 8, 10))
+        assertEquals(BubbleTextStyle.WHITE, text)
+        assertEquals(BubbleTextStyle.BLACK, stroke)
+    }
+
+    @Test
+    fun `seffaf pikseller baskin rengi kirletemez`() {
+        // Kenar halkası şeffaf siyah (0x00000000), içi beyaz: baskın beyaz kalmalı.
+        val white = argb(250, 250, 250)
+        val pixels = IntArray(100) { i ->
+            val x = i % 10
+            val y = i / 10
+            val onBorder = x < 2 || y < 2 || x >= 8 || y >= 8
+            if (onBorder) 0 else white
+        }
+        val dominant = BubbleTextStyle.dominantBorderColor(pixels, 10, 10)
+        // Opak piksel yoksa beyaz döner -> düz koyu metin, strokesuz.
+        val (text, stroke) = BubbleTextStyle.analyze(dominant)
+        assertEquals(BubbleTextStyle.DARK_TEXT, text)
+        assertEquals(null, stroke)
     }
 
     @Test
@@ -33,7 +59,7 @@ class BubbleTextStyleTest {
             if (x in 2..7 && y in 2..7) black else white
         }
         val dominant = BubbleTextStyle.dominantBorderColor(pixels, 10, 10)
-        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.resolveTextColor(dominant))
+        assertEquals(BubbleTextStyle.DARK_TEXT, BubbleTextStyle.resolveTextColor(dominant))
 
         // Kenar halkası siyah, içi beyaz -> baskın siyah -> metin beyaz.
         val inverted = IntArray(100) { i ->

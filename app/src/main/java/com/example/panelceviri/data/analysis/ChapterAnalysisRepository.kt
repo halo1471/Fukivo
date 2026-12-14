@@ -621,6 +621,14 @@ class ChapterAnalysisRepository @Inject constructor(
             lowConfidence = lowConfidence,
             hasBubbleRegion = regionPresent,
             bubbleRegionPoints = regionPoints,
+            // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
+            isIgnored = candidate.isIgnored || DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = regionPresent,
+                bgVariance = hint?.bgVariance,
+                bgSaturation = hint?.bgSaturation,
+                boxWidth = candidate.box.width,
+                boxHeight = candidate.box.height,
+            ),
         )
     }
 

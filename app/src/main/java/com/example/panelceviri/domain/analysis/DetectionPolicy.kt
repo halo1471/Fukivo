@@ -88,6 +88,26 @@ object DetectionPolicy {
 
     fun priorityRank(bubble: DetectedBubble): Int =
         priorityRank(bubble.detectionSource, bubble.effectiveType, bubble.isManual, bubble.manualType)
+
+    /**
+     * Arka plan dekoratif/tabela yazısı kararı (#50): kapalı baloncuk konturu
+     * yoksa ve zemin gerçekten dokulu/renkli çizimse (ya da çok küçük gürültü
+     * kutusu ise) yazı yok sayılır. Düz zeminli gerçek yazılar asla elenmez:
+     * güvenli eşikler varyans >= 80 veya (doygunluk >= 0.38 ve varyans >= 45).
+     */
+    fun shouldIgnoreBackgroundText(
+        hasBubbleRegion: Boolean,
+        bgVariance: Float?,
+        bgSaturation: Float?,
+        boxWidth: Int,
+        boxHeight: Int,
+    ): Boolean {
+        if (hasBubbleRegion) return false
+        if (boxWidth < 48 && boxHeight < 20) return true
+        val variance = bgVariance ?: return false
+        val saturation = bgSaturation ?: 0f
+        return variance >= 80f || (saturation >= 0.38f && variance >= 45f)
+    }
 }
 
 /**

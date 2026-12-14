@@ -66,6 +66,7 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                         targetRect = CropBitmaps.offsetRect(core.targetRect, workRect),
                         shape = core.shape,
                         carvedCorner = core.carvedCorner,
+                        dominantBg = core.dominantBg,
                     )
                 } finally {
                     if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()

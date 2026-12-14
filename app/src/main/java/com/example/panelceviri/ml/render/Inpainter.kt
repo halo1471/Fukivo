@@ -22,6 +22,8 @@ data class InpaintResult(
     val targetRect: BubbleBox,
     val shape: BubbleShapeKind,
     val carvedCorner: Boolean,
+    /** Çekirdeğin gerçek baskın zemin rengi (metin rengi buradan çözülür). */
+    val dominantBg: Int = 0xFFFFFFFF.toInt(),
 )
 
 interface Inpainter {
@@ -219,6 +221,7 @@ internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: 
         targetRect = CropBitmaps.offsetRect(core.targetRect, cropRect),
         shape = core.shape,
         carvedCorner = core.carvedCorner,
+        dominantBg = core.dominantBg,
     )
     return core to result
 }

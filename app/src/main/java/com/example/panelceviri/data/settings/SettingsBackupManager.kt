@@ -74,8 +74,8 @@ internal data class TranslationSettingsBackupDto(
     val imageSendingEnabled: Boolean = false,
     val imageSendingConsent: Boolean = false,
     val overlayFont: String = "PATRICK_HAND",
-    val overlayMinFontSize: Float = 5.5f,
-    val overlayMaxFontSize: Float = 21f,
+    val overlayMinFontSize: Float = 11f,
+    val overlayMaxFontSize: Float = 25f,
     val customFontPath: String? = null,
 )
 

@@ -90,8 +90,8 @@ class RenderPatchCacheManager(
     companion object {
         const val DIR_NAME = "render_patches"
         const val DEFAULT_MAX_BYTES: Long = 200L * 1024 * 1024
-        /** Hash girdisi sürüm damgası: clean=v21 | layout=v7 | fallbackClean=v6. */
-        const val VERSION_STAMP = "clean=v21|layout=v7|fallbackClean=v6"
+        /** Hash girdisi sürüm damgası: clean=v22 | layout=v8 | fallbackClean=v7. */
+        const val VERSION_STAMP = "clean=v22|layout=v8|fallbackClean=v7"
 
         fun inputHash(
             pagePath: String,
@@ -104,8 +104,8 @@ class RenderPatchCacheManager(
             cleanMethod: String,
             manualFontSizeSp: Float?,
             fontName: String = "PATRICK_HAND",
-            minFontSizeSp: Float = 5.5f,
-            maxFontSizeSp: Float = 21f,
+            minFontSizeSp: Float = 11f,
+            maxFontSizeSp: Float = 25f,
             fontIdentity: String = "",
         ): String {
             val raw = listOf(

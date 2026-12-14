@@ -77,7 +77,7 @@ class TranslationSettingsStoreTest {
         assertEquals("en", loaded.targetLanguage)
         assertTrue(loaded.translateSfx)
         assertTrue(loaded.replaceSfx)
-        assertEquals(4f, loaded.overlayMinFontSize)
+        assertEquals(8f, loaded.overlayMinFontSize)
         assertEquals(32f, loaded.overlayMaxFontSize)
 
         store.update { it.copy(overlayMinFontSize = 30f, overlayMaxFontSize = 10f) }

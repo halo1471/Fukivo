@@ -258,7 +258,10 @@ object InpaintPixelCore {
         for (i in 0 until n) {
             val x = i % width
             val y = i / width
-            mask[i] = mask[i] && interiorOrLeak[i] && inWork(x, y) && !wallMask[i]
+            // Kontursuz kutuda maske orijinal kutu + 4px ile sınırlı kalır;
+            // flood/glif sızıntısı kulak/saç gibi harf dışı alanlara taşmaz.
+            val inOriginalBox = params.contourVerified || inRect(x, y, pad = 4)
+            mask[i] = mask[i] && interiorOrLeak[i] && inWork(x, y) && !wallMask[i] && inOriginalBox
         }
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
@@ -280,7 +283,7 @@ object InpaintPixelCore {
         } else {
             interior
         }
-        val (targetRect, carved) = computeTargetRect(
+        val (computedTarget, carved) = computeTargetRect(
             interior = interiorForTarget,
             width = width,
             height = height,
@@ -288,6 +291,25 @@ object InpaintPixelCore {
             contourVerified = params.contourVerified,
             onnxBubble = params.onnxBubble,
         )
+        // 10) Genişletme + dikey merkez kilidi (#53): sıkı kutu aynı düz
+        // baloncuk zemininde duvara 6px kala genişletilir; sonra dikey merkez
+        // bubble.box merkezinden >%15 uzaktaysa ona kilitlenir ve alt kenar
+        // kontur bandının üstünde tutulur.
+        // Oyuklu (LIR) hedefte genişletme/kilit yapılmaz: oyuk köşeye taşma olur,
+        // asimetrik hedef kasten merkezden uzaktadır.
+        val targetRect = if (carved) {
+            computedTarget
+        } else {
+            val expanded = expandWithinFlatBg(
+                candidate = computedTarget,
+                interior = interiorForTarget,
+                pixels = pixels,
+                width = width,
+                height = height,
+                dominantBg = dominantBg,
+            )
+            lockVerticalCenter(expanded, rect, interiorForTarget, width)
+        }
 
         return InpaintCoreResult(
             mask = mask,
@@ -1149,6 +1171,116 @@ object InpaintPixelCore {
             }
         }
         return best
+    }
+
+    /**
+     * Hedef dikdörtgeni aynı düz baloncuk zemini içinde genişletir (#53):
+     * kenar satır/sütun interior + baskın renge yakın kaldıkça büyür; duvar
+     * bandından en az 6px içeride durulur. Sıkı İngilizce kutusunun dışında
+     * kalan gerçek baloncuk içi alanı typeset'e açılır.
+     */
+    private fun expandWithinFlatBg(
+        candidate: BubbleBox,
+        interior: BooleanArray,
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        dominantBg: Int,
+    ): BubbleBox {
+        fun flatRow(y: Int, x0: Int, x1: Int): Boolean {
+            if (y !in 0 until height) return false
+            var flat = 0
+            var total = 0
+            var x = x0
+            while (x <= x1) {
+                total++
+                val i = y * width + x
+                if (interior[i] && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
+                x += 2
+            }
+            return total > 0 && flat.toFloat() / total >= 0.90f
+        }
+
+        fun flatCol(x: Int, y0: Int, y1: Int): Boolean {
+            if (x !in 0 until width) return false
+            var flat = 0
+            var total = 0
+            var y = y0
+            while (y <= y1) {
+                total++
+                val i = y * width + x
+                if (interior[i] && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
+                y += 2
+            }
+            return total > 0 && flat.toFloat() / total >= 0.90f
+        }
+
+        val margin = 6
+        var leftLimit = candidate.left
+        var x = candidate.left - 1
+        while (x >= 0 && flatCol(x, candidate.top, candidate.bottom)) x--
+        leftLimit = minOf(candidate.left, (x + 1) + margin).coerceAtLeast(0)
+
+        var rightLimit = candidate.right
+        x = candidate.right + 1
+        while (x < width && flatCol(x, candidate.top, candidate.bottom)) x++
+        rightLimit = maxOf(candidate.right, x - margin).coerceAtMost(width)
+
+        var topLimit = candidate.top
+        var y = candidate.top - 1
+        while (y >= 0 && flatRow(y, candidate.left, candidate.right)) y--
+        topLimit = minOf(candidate.top, (y + 1) + margin).coerceAtLeast(0)
+
+        var bottomLimit = candidate.bottom
+        y = candidate.bottom + 1
+        while (y < height && flatRow(y, candidate.left, candidate.right)) y++
+        bottomLimit = maxOf(candidate.bottom, y - margin).coerceAtMost(height)
+
+        val expanded = BubbleBox.of(leftLimit, topLimit, rightLimit, bottomLimit)
+        return if (expanded.width <= 0 || expanded.height <= 0) candidate else expanded
+    }
+
+    /**
+     * Dikey merkez kilidi (#53): merkez bubble.box merkezinden >%15 uzaktaysa
+     * ona kilitlenir; alt kenar interior doluluğunun bittiği kontur bandının
+     * üstünde tutulur.
+     */
+    private fun lockVerticalCenter(
+        candidate: BubbleBox,
+        bubbleRect: BubbleBox,
+        interior: BooleanArray,
+        width: Int,
+    ): BubbleBox {
+        var result = candidate
+        val maxShift = 0.15f * bubbleRect.height
+        if (abs(result.centerY - bubbleRect.centerY) > maxShift) {
+            val dy = (bubbleRect.centerY - result.centerY).toInt()
+            var top = result.top + dy
+            var bottom = result.bottom + dy
+            if (top < bubbleRect.top) {
+                bottom += bubbleRect.top - top
+                top = bubbleRect.top
+            }
+            if (bottom > bubbleRect.bottom) {
+                top -= bottom - bubbleRect.bottom
+                bottom = bubbleRect.bottom
+            }
+            result = BubbleBox(result.left, top, result.right, bottom)
+        }
+        var bottomLimit = bubbleRect.bottom
+        var y = bubbleRect.bottom - 1
+        while (y >= bubbleRect.top) {
+            if (rowOccupancy(interior, width, bubbleRect, y) >= 0.5f) {
+                bottomLimit = y + 1
+                break
+            }
+            y--
+        }
+        if (result.bottom > bottomLimit) {
+            // Yalnızca alt kenar kırpılır; üst korunur (kuyruklu şekillerde dikdörtgen kaymaz).
+            result = BubbleBox(result.left, result.top, result.right, bottomLimit)
+        }
+        return if (result.width <= 0 || result.height <= 0) candidate else result
     }
 
     private fun computeTargetRect(

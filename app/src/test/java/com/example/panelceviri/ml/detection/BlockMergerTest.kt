@@ -80,9 +80,9 @@ class BlockMergerTest {
     fun `dokuz isin bariyeri tam bantta keser boslukta kesmez`() {
         val upper = BubbleBox(0, 10, 100, 20)
         val lower = BubbleBox(0, 40, 100, 50)
-        // Koyu bant: y 28..30 her x'te siyah (ardışık 3).
+        // Koridor 21..39; orta bant ~25..35. Tam bant orta bandı boyuyor.
         val banded = MlKitBlockDetector.raysFormBarrier(
-            sampleLum = { _, y -> if (y in 28..30) 0f else 240f },
+            sampleLum = { _, y -> if (y in 25..35) 0f else 240f },
             width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
         )
         assertTrue(banded)
@@ -94,10 +94,17 @@ class BlockMergerTest {
         assertFalse(open)
         // Yarım bant: yalnızca sol yarıda siyah -> ışınların çoğunluğu açık.
         val partial = MlKitBlockDetector.raysFormBarrier(
-            sampleLum = { x, y -> if (y in 28..30 && x < 35) 0f else 240f },
+            sampleLum = { x, y -> if (y in 25..35 && x < 35) 0f else 240f },
             width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
         )
         assertFalse(partial)
+        // Harf uçları: koyu pikseller yalnızca kutu kenarlarına yakınsa
+        // (ascender/descender) orta bant temiz kalır -> sahte bariyer yok.
+        val glyphTips = MlKitBlockDetector.raysFormBarrier(
+            sampleLum = { x, y -> if ((y in 21..24 || y in 36..39) && x % 7 < 3) 0f else 240f },
+            width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
+        )
+        assertFalse(glyphTips)
     }
 
     @Test

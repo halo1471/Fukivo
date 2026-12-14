@@ -50,12 +50,12 @@ data class TypesetResult(
  * gerçek yExtreme köşe elips doğrulaması, %18 tepe/taban payı, kelime bölmesiz
  * binary search (allowWordBreak=false; karakter bölme yalnız son çarede),
  * kademeli satır aralığı sıkıştırma (1.02 adımları), esnek alt taban 5.5sp,
- * AUTO_MAX_SP = 21f ve clipRect.
+ * AUTO_MAX_SP = 25f ve clipRect.
  */
 object TypesetLayoutEngine {
 
-    const val AUTO_MAX_SP = 21f
-    const val MIN_SP = 5.5f
+    const val AUTO_MAX_SP = 25f
+    const val MIN_SP = 8f
     const val ELLIPSE_WIDTH_FACTOR = 0.636f
     const val ELLIPSE_HEIGHT_FACTOR = 0.640f
     const val INNER_MARGIN_FRACTION = 0.10f

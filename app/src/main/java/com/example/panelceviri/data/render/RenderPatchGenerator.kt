@@ -130,7 +130,9 @@ class RenderPatchGenerator @Inject constructor(
         if (persistBubblePatch || stitchGroupId != null) {
             patchDao.upsert(RenderPatchEntity.fromDomain(patch))
         }
-        val (textColor, strokeColor) = textStyleOf(inpainted.patchBitmap)
+        // Metin rengi şeffaf yama kenarından değil gerçek dominantBg'den çözülür.
+        val (textColor, strokeColor) =
+            com.example.panelceviri.domain.render.BubbleTextStyle.analyze(inpainted.dominantBg)
         return GeneratedPatch(
             patch = patch,
             patchBitmap = inpainted.patchBitmap,
@@ -173,7 +175,7 @@ class RenderPatchGenerator @Inject constructor(
     }
 
     /** Temizlenmiş yama bitmap'inin kenar halkasından metin/stroke renklerini çözer. */
-    private fun textStyleOf(bitmap: Bitmap): Pair<Int, Int> {
+    private fun textStyleOf(bitmap: Bitmap): Pair<Int, Int?> {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) {

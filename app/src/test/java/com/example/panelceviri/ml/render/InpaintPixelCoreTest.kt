@@ -378,13 +378,46 @@ class InpaintPixelCoreTest {
         )
 
         assertFalse(result.carvedCorner)
-        // Merkez dikdörtgen: %10 iç pay.
-        val dx = (box.width * 0.10).toInt()
-        val dy = (box.height * 0.10).toInt()
-        assertEquals(box.left + dx, result.targetRect.left)
-        assertEquals(box.top + dy, result.targetRect.top)
-        assertEquals(box.right - dx, result.targetRect.right)
-        assertEquals(box.bottom - dy, result.targetRect.bottom)
+        // Dikenli korumada merkez yedeğe düşülür; genişletme/kilit sonrası
+        // hedef ana gövde (üst şerit) içinde kalmalı, kuyruğa taşmamalı.
+        assertTrue("hedef ana govde ustunde baslamali", result.targetRect.top >= box.top)
+        assertTrue(
+            "hedef alt kenari govde altini gecmemeli: ${result.targetRect}",
+            result.targetRect.bottom <= 20,
+        )
+        assertTrue(
+            "hedef yatayda merkezli kalmali",
+            kotlin.math.abs(result.targetRect.centerX - box.centerX) <= 2f,
+        )
+    }
+
+    @Test
+    fun `hedef dikdortgen duz baloncuk zemininde siki kutunun disina genisler`() {
+        // Beyaz oval baloncuk (4,4,56,56), İngilizce sıkı kutu merkezde (26,26,34,34).
+        val w = 60
+        val h = 60
+        val pixels = canvas(w, h, 0xFF333333.toInt())
+        val bubble = BubbleBox(4, 4, 56, 56)
+        fillRect(pixels, w, bubble, white)
+        ring(pixels, w, bubble)
+        val tight = BubbleBox(20, 20, 40, 40)
+        fillRect(pixels, w, BubbleBox(26, 26, 34, 34), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = tight, contourVerified = false),
+        )
+        assertTrue(
+            "hedef sikı kutudan genis olmali: ${result.targetRect}",
+            result.targetRect.width > tight.width,
+        )
+        assertTrue(
+            "hedef kontur halkasinin icinde kalmali: ${result.targetRect}",
+            result.targetRect.left > bubble.left &&
+                result.targetRect.right < bubble.right &&
+                result.targetRect.top > bubble.top &&
+                result.targetRect.bottom < bubble.bottom,
+        )
     }
 
     @Test

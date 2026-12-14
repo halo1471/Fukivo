@@ -15,6 +15,10 @@ data class RawDetection(
     val textHint: String? = null,
     val maxLineAngleDeg: Float = 0f,
     val maxLineHeightPx: Int = 0,
+    /** Kutu çevresi zemin istatistiği (arka plan yazısı filtresi için, kalıcı değil). */
+    val bgLum: Float? = null,
+    val bgVariance: Float? = null,
+    val bgSaturation: Float? = null,
 )
 
 /** Aktif dedektörün kullanıcıya gösterilen bilgileri. */
