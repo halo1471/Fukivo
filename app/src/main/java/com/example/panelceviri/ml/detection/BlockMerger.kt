@@ -16,6 +16,10 @@ data class TextLineBox(
     val bgVariance: Float? = null,
     /** Halka ortalama doygunluğu (0–1). */
     val bgSaturation: Float? = null,
+    /** ML Kit textBlock kimliği; aynı bloktan gelen satırlar grup sinyalidir (-1 yok). */
+    val blockIndex: Int = -1,
+    /** Kutu içi glif piksellerinin ortalama doygunluğu (neon/tabela ayrımı için). */
+    val fgSaturation: Float? = null,
 )
 
 /** Birleştirilmiş metin bloğu. */
@@ -28,6 +32,7 @@ data class MergedTextBlock(
     val bgLum: Float? = null,
     val bgVariance: Float? = null,
     val bgSaturation: Float? = null,
+    val fgSaturation: Float? = null,
 )
 
 /**
@@ -81,6 +86,7 @@ object BlockMerger {
                 bgLum = current.mapNotNull { it.bgLum }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
                 bgVariance = current.mapNotNull { it.bgVariance }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
                 bgSaturation = current.mapNotNull { it.bgSaturation }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
+                fgSaturation = current.mapNotNull { it.fgSaturation }.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
             )
             current = mutableListOf()
         }
@@ -102,7 +108,15 @@ object BlockMerger {
             val pairAvgHeight = ((last.box.height + line.box.height) / 2f).coerceAtLeast(1f)
             val guaranteedGap = aligned && compatible && dy <= GUARANTEED_GAP_FACTOR * pairAvgHeight
             val legacyGap = legacySameColumn && dy <= gapThreshold
-            if (!crossesBarrier && compatible && (guaranteedGap || legacyGap)) {
+            // ML Kit'in kendi blok gruplaması: aynı bloktan gelen satırlar
+            // bariyer yoksa merkez/örtüşme/dy kapılarından bağımsız birleşir.
+            val sameBlock = last.blockIndex >= 0 && last.blockIndex == line.blockIndex
+            // Bloklar arası kısa satır: küçük satırın merkezi geniş satırın
+            // aralığındaysa, dy küçükse ve zeminler açık/uyumlu ise birleşir.
+            val crossBlockShort = isCrossBlockShortMerge(last, line, dy)
+            if (!crossesBarrier &&
+                (sameBlock || crossBlockShort || (compatible && (guaranteedGap || legacyGap)))
+            ) {
                 current += line
             } else {
                 flush()
@@ -114,11 +128,32 @@ object BlockMerger {
     }
 
     /**
+     * Bloklar arası kısa satır birleştirme kuralı: küçük satırın merkezi geniş
+     * satırın yatay aralığı içindeyse, dy <= 2.5 * min(satır yükseklikleri) ise
+     * ve küçük alanlı kutu ya da iki açık zeminli kutu söz konusuysa birleşir;
+     * uyumsuz-zemin kapısı bu yolda atlanır (küçük kutuda halka istatistiği güvenilmez).
+     */
+    private fun isCrossBlockShortMerge(last: TextLineBox, line: TextLineBox, dy: Float): Boolean {
+        val (small, large) = if (last.box.width <= line.box.width) last to line else line to last
+        val centerInSpan = small.box.centerX >= large.box.left &&
+            small.box.centerX <= large.box.right
+        if (!centerInSpan) return false
+        val minHeight = min(last.box.height, line.box.height).toFloat().coerceAtLeast(1f)
+        if (dy > 2.5f * minHeight) return false
+        val minArea = min(last.box.area, line.box.area)
+        val smallArea = minArea < 48L * 20L
+        val bothLight = (last.bgLum ?: 0f) >= 170f && (line.bgLum ?: 0f) >= 170f
+        return smallArea || bothLight
+    }
+
+    /**
      * Düz açık renkli baloncuk içi metin bloğu ile hemen dışındaki renkli/koyu/
      * yüksek varyanslı çizim üstü metin bloğu asla tek kutuda birleşmesin (#50).
      * Zemin bilgisi yoksa (null) uyumsuz sayılmaz.
      */
     fun hasIncompatibleBackgrounds(a: TextLineBox, b: TextLineBox): Boolean {
+        // Küçük kutuda halka istatistiği komşu gliflerle kirlenir; güvenilmez.
+        if (min(a.box.area, b.box.area) < 48L * 20L) return false
         val la = a.bgLum ?: return false
         val lb = b.bgLum ?: return false
         val va = a.bgVariance ?: 0f

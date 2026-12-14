@@ -114,6 +114,7 @@ internal object CropBitmaps {
             onnxBubble = onnxBubble(bubble),
             forcedMethod = forcedMethod,
             contourVerified = bubble.hasBubbleRegion,
+            angleDeg = bubble.maxLineAngleDeg,
         )
     }
 

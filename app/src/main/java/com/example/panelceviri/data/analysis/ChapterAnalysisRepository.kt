@@ -621,6 +621,8 @@ class ChapterAnalysisRepository @Inject constructor(
             lowConfidence = lowConfidence,
             hasBubbleRegion = regionPresent,
             bubbleRegionPoints = regionPoints,
+            maxLineAngleDeg = maxOf(candidate.maxLineAngleDeg, maxAngle),
+            maxLineHeightPx = maxOf(candidate.maxLineHeightPx, maxLineHeight),
             // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
             isIgnored = candidate.isIgnored || DetectionPolicy.shouldIgnoreBackgroundText(
                 hasBubbleRegion = regionPresent,
@@ -628,7 +630,21 @@ class ChapterAnalysisRepository @Inject constructor(
                 bgSaturation = hint?.bgSaturation,
                 boxWidth = candidate.box.width,
                 boxHeight = candidate.box.height,
-            ),
+                bgLum = hint?.bgLum,
+                fgSaturation = hint?.fgSaturation,
+                pageWidthPx = pageWidth,
+                maxLineHeightPx = maxLineHeight,
+            ).also { ignored ->
+                if (ignored && !candidate.isIgnored) {
+                    Log.d(
+                        SFX_TAG,
+                        "bg-dekor elendi: box=${candidate.box} region=$regionPresent " +
+                            "bgLum=${hint?.bgLum} bgVar=${hint?.bgVariance} " +
+                            "bgSat=${hint?.bgSaturation} fgSat=${hint?.fgSaturation} " +
+                            "lineH=$maxLineHeight pageW=$pageWidth",
+                    )
+                }
+            },
         )
     }
 
@@ -797,6 +813,8 @@ class ChapterAnalysisRepository @Inject constructor(
             touchesInternalEdge = (slice.plan.touchesInternalTop && touchesSliceTop) ||
                 (slice.plan.touchesInternalBottom && touchesSliceBottom),
             hasBubbleRegion = raw.bubbleRegionPresent,
+            maxLineAngleDeg = raw.maxLineAngleDeg,
+            maxLineHeightPx = raw.maxLineHeightPx,
         )
     }
 

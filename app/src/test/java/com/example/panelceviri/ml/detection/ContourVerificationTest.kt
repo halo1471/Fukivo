@@ -101,6 +101,30 @@ class ContourVerificationTest {
     }
 
     @Test
+    fun `dikdortgen ve metne gore devasa kontur baloncuk sayilmaz`() {
+        // Kafe menü tahtası çerçevesi: oran 0.97, alan kutunun 6 katı.
+        assertFalse(
+            ContourVerification.verifyClosedBubbleContour(
+                contourArea = 60_000.0,
+                centerInside = true,
+                textBoxCovered = true,
+                boundingBoxArea = 61_856.0,
+                boxArea = 10_000.0,
+            ),
+        )
+        // Ferah oval baloncuk: oran 0.70, alan kutunun 8 katı -> kabul.
+        assertTrue(
+            ContourVerification.verifyClosedBubbleContour(
+                contourArea = 80_000.0,
+                centerInside = true,
+                textBoxCovered = true,
+                boundingBoxArea = 114_286.0,
+                boxArea = 10_000.0,
+            ),
+        )
+    }
+
+    @Test
     fun `sifir ya da negatif alanlar red`() {
         assertFalse(
             ContourVerification.verifyClosedBubbleContour(

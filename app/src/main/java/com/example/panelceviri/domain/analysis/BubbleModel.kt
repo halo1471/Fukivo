@@ -136,6 +136,9 @@ data class DetectedBubble(
     /** Düzenleyici temizleme yöntemi zorlaması (AUTO/SOLID/TELEA); null = AUTO. */
     val manualCleanMethod: com.example.panelceviri.domain.render.CleanMethod? = null,
     val bubbleRegionPoints: List<Pair<Int, Int>>? = null,
+    /** Çalışma anı açısı/satır yüksekliği (kalıcı değil; DB dönüşünde 0). */
+    val maxLineAngleDeg: Float = 0f,
+    val maxLineHeightPx: Int = 0,
 ) {
     val effectiveType: BubbleType get() = manualType ?: type
 

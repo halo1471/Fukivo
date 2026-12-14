@@ -101,12 +101,30 @@ object DetectionPolicy {
         bgSaturation: Float?,
         boxWidth: Int,
         boxHeight: Int,
+        bgLum: Float? = null,
+        fgSaturation: Float? = null,
+        pageWidthPx: Int = 0,
+        maxLineHeightPx: Int = 0,
     ): Boolean {
         if (hasBubbleRegion) return false
         if (boxWidth < 48 && boxHeight < 20) return true
-        val variance = bgVariance ?: return false
-        val saturation = bgSaturation ?: 0f
-        return variance >= 80f || (saturation >= 0.38f && variance >= 45f)
+        val variance = bgVariance
+        if (variance != null) {
+            val saturation = bgSaturation ?: 0f
+            if (variance >= 80f || (saturation >= 0.38f && variance >= 45f)) return true
+        }
+        // Neon/renkli tabela harfleri: glif doygunluğu yüksek.
+        if ((fgSaturation ?: 0f) >= 0.35f) return true
+        // Koyu düz zemin üzerinde küçük arka plan yazısı (kafe menüsü gibi):
+        // satır yüksekliği sayfa genişliğinin %2,2'sinden küçükse dekor sayılır.
+        // Sayfa 17 kartvizit ana metinleri daha büyük olduğu için elenmez.
+        val lum = bgLum
+        if (lum != null && lum < 115f && pageWidthPx > 0 && maxLineHeightPx > 0 &&
+            maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
+        ) {
+            return true
+        }
+        return false
     }
 }
 

@@ -48,7 +48,7 @@ class MlKitBlockDetector(
         withContext(Dispatchers.Default) {
             val visionText = recognizeBest(bitmap) ?: return@withContext emptyList()
             val lines = mutableListOf<TextLineBox>()
-            for (block in visionText.textBlocks) {
+            for ((blockIndex, block) in visionText.textBlocks.withIndex()) {
                 for (line in block.lines) {
                     val rect = line.boundingBox ?: continue
                     var text = line.text.trim()
@@ -68,6 +68,7 @@ class MlKitBlockDetector(
                         text = text,
                         box = BubbleBox.of(rect.left, rect.top, rect.right, bottom = rect.bottom),
                         angleDeg = angle,
+                        blockIndex = blockIndex,
                     )
                 }
             }
@@ -81,6 +82,9 @@ class MlKitBlockDetector(
                     bgLum = stats.lum,
                     bgVariance = stats.variance,
                     bgSaturation = stats.saturation,
+                    fgSaturation = sampleForegroundSaturation(
+                        pixels, bitmap.width, bitmap.height, line.box, stats.lum,
+                    ),
                 )
             }
             val merged = BlockMerger.merge(
@@ -112,6 +116,7 @@ class MlKitBlockDetector(
                     bgLum = block.bgLum,
                     bgVariance = block.bgVariance,
                     bgSaturation = block.bgSaturation,
+                    fgSaturation = block.fgSaturation,
                 )
             }
         }
@@ -293,6 +298,42 @@ class MlKitBlockDetector(
             ).toFloat()
             val meanSat = effective.sumOf { it.second.toDouble() } / effective.size
             return BgStats(meanL.toFloat(), variance, meanSat.toFloat())
+        }
+
+        /**
+         * Kutu içi glif piksellerinin (zemin medyanından uzak) ortalama doygunluğu;
+         * neon/tabela yazılarını ayırt etmek için. Glif pikseli yoksa null.
+         */
+        fun sampleForegroundSaturation(
+            pixels: IntArray,
+            width: Int,
+            height: Int,
+            box: BubbleBox,
+            bgLum: Float,
+        ): Float? {
+            if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+            val x0 = box.left.coerceAtLeast(0)
+            val x1 = box.right.coerceAtMost(width - 1)
+            val y0 = box.top.coerceAtLeast(0)
+            val y1 = box.bottom.coerceAtMost(height - 1)
+            if (x1 < x0 || y1 < y0) return null
+            var count = 0
+            var sumSat = 0.0
+            for (y in y0..y1 step 2) {
+                for (x in x0..x1 step 2) {
+                    val pixel = pixels[y * width + x]
+                    val lum = luminanceOf(pixel)
+                    if (kotlin.math.abs(lum - bgLum) <= 40f) continue
+                    val r = Color.red(pixel).toFloat()
+                    val g = Color.green(pixel).toFloat()
+                    val b = Color.blue(pixel).toFloat()
+                    val maxC = maxOf(r, g, b)
+                    val sat = if (maxC > 1f) (maxC - minOf(r, g, b)) / maxC else 0f
+                    sumSat += sat
+                    count++
+                }
+            }
+            return if (count == 0) null else (sumSat / count).toFloat()
         }
 
         /**

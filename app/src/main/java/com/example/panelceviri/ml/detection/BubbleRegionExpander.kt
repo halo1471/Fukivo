@@ -211,6 +211,9 @@ object ContourVerification {
         val contourRatio = contourArea / boundingBoxArea
         // Oval/daire/dikenli kontur dolgu oranı kabaca 0.40..0.98 arasındadır.
         if (contourRatio !in MIN_CONTOUR_RATIO..MAX_CONTOUR_RATIO) return false
+        // Dikdörtgen + metin kutusuna göre devasa kontur baloncuk değil
+        // tahta/çerçeve sınırıdır (kafe menüsü gibi dekor yüzeyleri).
+        if (contourRatio > 0.95 && contourArea / boxArea > 4.0) return false
         // Geniş baloncukta kontur alanı metin kutusunun çok üstünde olabilir;
         // bu yüzden yalnız alt sınır vardır (üst sınır ferah baloncuğu eliyordu).
         return contourArea / boxArea >= MIN_BOX_COVERAGE

@@ -19,6 +19,7 @@ data class RawDetection(
     val bgLum: Float? = null,
     val bgVariance: Float? = null,
     val bgSaturation: Float? = null,
+    val fgSaturation: Float? = null,
 )
 
 /** Aktif dedektörün kullanıcıya gösterilen bilgileri. */

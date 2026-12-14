@@ -31,6 +31,12 @@ data class TypesetInput(
     val applyEllipseShrink: Boolean = true,
     /** Kullanıcının yüklediği özel font dosyası yolu; varsa seçili fonttan önce denenir. */
     val customFontPath: String? = null,
+    /**
+     * Sayfa genişliğine göre punto ölçeği (sayfaPx/360, 1f..3.5f aralığında).
+     * MIN_SP alt tabanı bu ölçekle uygulanır; min/max/manual değerleri
+     * çağıran tarafta çoktan ölçeklenmiş sayfa-px olarak gelir.
+     */
+    val pageScale: Float = 1f,
 )
 
 data class TypesetResult(
@@ -56,6 +62,10 @@ object TypesetLayoutEngine {
 
     const val AUTO_MAX_SP = 25f
     const val MIN_SP = 8f
+
+    /** Sayfa genişliğinden punto ölçeği: (pageWidthPx / 360), 1f..3.5f arasına kenetli. */
+    fun pageScaleFor(pageWidthPx: Int): Float =
+        if (pageWidthPx <= 0) 1f else (pageWidthPx / 360f).coerceIn(1f, 3.5f)
     const val ELLIPSE_WIDTH_FACTOR = 0.636f
     const val ELLIPSE_HEIGHT_FACTOR = 0.640f
     const val INNER_MARGIN_FRACTION = 0.10f
@@ -145,7 +155,9 @@ object TypesetLayoutEngine {
         val inner = innerBox(input.box, input.shape, input.applyEllipseShrink)
         val textRect = effectiveTextRect(input.box, inner, input.shape, input.applyEllipseShrink)
         val maxSp = input.maxFontSizeSp.coerceAtLeast(1f)
-        val minSp = input.minFontSizeSp.coerceIn(1f, maxSp)
+        // Acil alt taban da sayfa ölçeğiyle büyür (1080px sayfada 8px'e düşmesin).
+        val floorSp = MIN_SP * input.pageScale.coerceAtLeast(0.1f)
+        val minSp = maxOf(input.minFontSizeSp, floorSp).coerceAtMost(maxSp).coerceAtLeast(1f)
         if (text.isEmpty()) {
             val size = input.manualFontSizeSp ?: maxSp
             return TypesetResult(size, emptyList(), LINE_SPACING_MIN, inner, inner, false, false)

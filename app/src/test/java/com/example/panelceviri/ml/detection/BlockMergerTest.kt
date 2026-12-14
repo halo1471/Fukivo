@@ -134,6 +134,37 @@ class BlockMergerTest {
     }
 
     @Test
+    fun `ayni ML Kit blogundan satirlar bariyer yoksa tek kutuda birlesir`() {
+        // Merkezleri kaymış, dy büyük olsalar bile aynı blok kimliği birleştirir.
+        val blocks = BlockMerger.merge(
+            listOf(
+                TextLineBox("BUT", BubbleBox(100, 100, 160, 120), blockIndex = 3),
+                TextLineBox("WHERE IS", BubbleBox(300, 170, 520, 192), blockIndex = 3),
+                TextLineBox("SHE...?", BubbleBox(180, 240, 360, 262), blockIndex = 3),
+            ),
+        )
+        assertEquals(1, blocks.size)
+        assertEquals(3, blocks[0].lines.size)
+    }
+
+    @Test
+    fun `farkli blokta kisa satir merkezi genis satirin araligindaysa birlesir`() {
+        val blocks = BlockMerger.merge(
+            listOf(
+                TextLineBox(
+                    "genis cumle satiri", BubbleBox(100, 100, 400, 120),
+                    bgLum = 240f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 1,
+                ),
+                TextLineBox(
+                    "O", BubbleBox(240, 145, 258, 163),
+                    bgLum = 245f, bgVariance = 4f, bgSaturation = 0f, blockIndex = 2,
+                ),
+            ),
+        )
+        assertEquals(1, blocks.size)
+    }
+
+    @Test
     fun `yedek aktifken kurtarma calismaz`() {
         assertFalse(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = true))
         assertTrue(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = false))

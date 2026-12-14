@@ -53,6 +53,37 @@ class BackgroundTextIgnoreTest {
     }
 
     @Test
+    fun `koyu duz zeminde kucuk menu yazisi elenir, buyuk kartvizit satiri korunur`() {
+        // Kafe menüsü: koyu tahta (lum 40), küçük satır yüksekliği (18 < 1080*0.022=23.8).
+        assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false, bgVariance = 6f, bgSaturation = 0.02f,
+                boxWidth = 120, boxHeight = 40,
+                bgLum = 40f, fgSaturation = 0.05f, pageWidthPx = 1080, maxLineHeightPx = 18,
+            ),
+        )
+        // Sayfa 17 kartvizit ana metni: koyu zemin ama satır yüksekliği büyük (40px).
+        assertFalse(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false, bgVariance = 5f, bgSaturation = 0.02f,
+                boxWidth = 300, boxHeight = 80,
+                bgLum = 10f, fgSaturation = 0.1f, pageWidthPx = 1080, maxLineHeightPx = 40,
+            ),
+        )
+    }
+
+    @Test
+    fun `neon tabela harfleri yuksek fg doygunluguyla elenir`() {
+        assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false, bgVariance = 8f, bgSaturation = 0.05f,
+                boxWidth = 200, boxHeight = 50,
+                bgLum = 200f, fgSaturation = 0.62f, pageWidthPx = 1080, maxLineHeightPx = 34,
+            ),
+        )
+    }
+
+    @Test
     fun `cok kucuk gurultu kutusu elenir`() {
         assertTrue(
             DetectionPolicy.shouldIgnoreBackgroundText(

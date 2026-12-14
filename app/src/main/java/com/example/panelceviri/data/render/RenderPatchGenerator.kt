@@ -14,6 +14,7 @@ import com.example.panelceviri.ml.render.CropBitmaps
 import com.example.panelceviri.ml.render.InpaintPixelCore
 import com.example.panelceviri.ml.render.Inpainter
 import com.example.panelceviri.ml.typeset.TypesetInput
+import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
 import com.example.panelceviri.ml.typeset.TypesetResult
 import com.example.panelceviri.ml.typeset.Typesetter
 import java.io.File
@@ -81,17 +82,19 @@ class RenderPatchGenerator @Inject constructor(
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
         val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: return null
         val typeset = if (!text.isNullOrBlank()) {
+            val pageScale = pageScaleFor(bubble.pagePath)
             typesetter.layout(
                 TypesetInput(
                     text = text,
                     box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
                     shape = inpainted.shape,
-                    manualFontSizeSp = bubble.manualFontSizeSp,
+                    manualFontSizeSp = bubble.manualFontSizeSp?.times(pageScale),
                     font = settings.overlayFont,
-                    minFontSizeSp = settings.overlayMinFontSize,
-                    maxFontSizeSp = settings.overlayMaxFontSize,
+                    minFontSizeSp = settings.overlayMinFontSize * pageScale,
+                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
                     applyEllipseShrink = applyEllipseShrinkFor(bubble),
                     customFontPath = settings.customFontPath,
+                    pageScale = pageScale,
                 ),
             )
         } else {
@@ -142,6 +145,29 @@ class RenderPatchGenerator @Inject constructor(
             textColor = textColor,
             strokeColor = strokeColor,
         )
+    }
+
+    /** Sayfa genişliğinden punto ölçeği (bounds-only okuma; bulunamazsa 1080 varsayımı). */
+    private fun pageScaleFor(pagePath: String): Float {
+        val pageWidthPx = runCatching { CropBitmaps.pageSize(pagePath)?.first }.getOrNull() ?: 1080
+        return TypesetLayoutEngine.pageScaleFor(pageWidthPx)
+    }
+
+    /**
+     * Otomatik tavan punto (sayfa-px): ayar üst sınırının ölçeklenmişi ile
+     * orijinal satır yüksekliğinin ~1.35 katı (en az 15sp*ölçek) tavanından
+     * küçük olanı; büyük baloncukta kısa metin dev pankarta şişmez.
+     */
+    private fun effectiveMaxSp(
+        settings: TranslationSettings,
+        bubble: DetectedBubble,
+        pageScale: Float,
+    ): Float {
+        val scaledMin = settings.overlayMinFontSize * pageScale
+        val scaledMax = settings.overlayMaxFontSize * pageScale
+        if (bubble.maxLineHeightPx <= 0) return scaledMax.coerceAtLeast(scaledMin)
+        val cap = maxOf(15f * pageScale, bubble.maxLineHeightPx * 1.35f)
+        return minOf(scaledMax, cap).coerceAtLeast(scaledMin)
     }
 
     /** Özel font dosyası kimliği: inputHash'e girer, dosya değişirse yama yenilenir. */
@@ -201,11 +227,19 @@ class RenderPatchGenerator @Inject constructor(
     ): GeneratedPatch? {
         val existing = runCatching { patchDao.getByKey(patchKey) }.getOrNull()
             ?.toDomain() ?: return null
-        val manualCandidates = listOfNotNull(
-            bubble.manualFontSizeSp,
-            existing.fontSizeSp.takeIf { it > 0f },
-        ).distinct() + listOf<Float?>(null)
-        val matchedIndex = manualCandidates.indexOfFirst { manual ->
+        // Hash değeri (sp) ile typeset değeri (sayfa-px) ayrı taşınır:
+        // bubble.manualFontSizeSp kullanıcı sp'sidir (ölçeklenir),
+        // existing.fontSizeSp zaten sayfa-px olarak kayıtlıdır (ölçeklenmez).
+        val pageScale = pageScaleFor(bubble.pagePath)
+        data class ManualCandidate(val hashValue: Float?, val typesetValue: Float?)
+        val manualCandidates = mutableListOf<ManualCandidate>()
+        bubble.manualFontSizeSp?.let { manualCandidates += ManualCandidate(it, it * pageScale) }
+        existing.fontSizeSp.takeIf { it > 0f }?.let {
+            manualCandidates += ManualCandidate(it, it)
+        }
+        manualCandidates += ManualCandidate(null, null)
+        val distinctCandidates = manualCandidates.distinctBy { it.hashValue }
+        val matchedIndex = distinctCandidates.indexOfFirst { candidate ->
             RenderPatchCacheManager.inputHash(
                 pagePath = bubble.pagePath,
                 pageIndex = bubble.pageIndex,
@@ -215,7 +249,7 @@ class RenderPatchGenerator @Inject constructor(
                 bottom = bubble.box.bottom,
                 text = text.orEmpty(),
                 cleanMethod = existing.cleanMethod.name,
-                manualFontSizeSp = manual,
+                manualFontSizeSp = candidate.hashValue,
                 fontName = settings.overlayFont.name,
                 minFontSizeSp = settings.overlayMinFontSize,
                 maxFontSizeSp = settings.overlayMaxFontSize,
@@ -223,7 +257,7 @@ class RenderPatchGenerator @Inject constructor(
             ) == existing.inputHash
         }
         if (matchedIndex < 0) return null
-        val matched = manualCandidates[matchedIndex]
+        val matchedTypeset = distinctCandidates[matchedIndex].typesetValue
 
         val file = File(existing.patchFilePath)
         if (!file.exists()) return null
@@ -246,12 +280,13 @@ class RenderPatchGenerator @Inject constructor(
                     text = text,
                     box = inverseInnerBox(existing.innerBox, shape, applyEllipseShrink),
                     shape = shape,
-                    manualFontSizeSp = matched ?: existing.fontSizeSp.takeIf { it > 0f },
+                    manualFontSizeSp = matchedTypeset ?: existing.fontSizeSp.takeIf { it > 0f },
                     font = settings.overlayFont,
-                    minFontSizeSp = settings.overlayMinFontSize,
-                    maxFontSizeSp = settings.overlayMaxFontSize,
+                    minFontSizeSp = settings.overlayMinFontSize * pageScale,
+                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
                     applyEllipseShrink = applyEllipseShrink,
                     customFontPath = settings.customFontPath,
+                    pageScale = pageScale,
                 ),
             )
         } else {

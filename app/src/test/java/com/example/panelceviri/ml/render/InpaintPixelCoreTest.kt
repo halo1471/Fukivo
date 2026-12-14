@@ -685,4 +685,46 @@ class InpaintPixelCoreTest {
         assertTrue("acik harf govdesi maskelenmeli", masked(result, 100, 68, 45))
         assertFalse("O deligi (siyah zemin) boyanmamali", masked(result, 100, 53, 45))
     }
+
+    @Test
+    fun `siyah kartvizitte baskin renk parmak kenarindan degil merkezden gelir`() {
+        // Kart (siyah) merkezde; kutunun alt/yan kenarlarında açık ten/giyim var.
+        val w = 80
+        val h = 80
+        val skin = 0xFFE8B48C.toInt()
+        val pixels = canvas(w, h, skin)
+        val box = BubbleBox(10, 10, 70, 60)
+        fillRect(pixels, w, BubbleBox(10, 10, 70, 44), black)
+        // Altın harf çizgileri (kart üst bloğu).
+        fillRect(pixels, w, BubbleBox(24, 18, 56, 20), 0xFFD4A017.toInt())
+        fillRect(pixels, w, BubbleBox(24, 28, 48, 30), 0xFFD4A017.toInt())
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = box, contourVerified = false),
+        )
+        val lum = com.example.panelceviri.domain.render.BubbleTextStyle.luminance(result.dominantBg)
+        assertTrue("dominant koyu kalmali (lum=$lum)", lum < 110f)
+    }
+
+    @Test
+    fun `buyuk ten bileseni harf sayilmaz maskeye girmez`() {
+        // Beyaz baloncuk içinde küçük siyah harf + büyük ten rengi kitle.
+        val w = 80
+        val h = 80
+        val pixels = canvas(w, h, 0xFF333333.toInt())
+        val box = BubbleBox(10, 10, 70, 70)
+        fillRect(pixels, w, box, white)
+        ring(pixels, w, box)
+        fillRect(pixels, w, BubbleBox(34, 34, 46, 46), black)
+        val skin = 0xFFE8B48C.toInt()
+        fillRect(pixels, w, BubbleBox(14, 48, 66, 66), skin)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = box, contourVerified = false),
+        )
+        assertTrue("harf maskelenmeli", masked(result, w, 40, 40))
+        assertFalse("ten kitlesi maskelenmemeli", masked(result, w, 40, 56))
+    }
 }

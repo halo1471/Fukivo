@@ -21,6 +21,8 @@ data class InpaintCoreParams(
     val forcedMethod: CleanMethod = CleanMethod.AUTO,
     /** Kapalı kontur doğrulandıysa (oyuk/LIR koşulu için). */
     val contourVerified: Boolean = false,
+    /** Baloncuk metin açısı (derece); |angle|>=12 ise maske döndürülmüş kutuyla sınırlanır. */
+    val angleDeg: Float = 0f,
 )
 
 data class InpaintCoreResult(
@@ -255,13 +257,31 @@ object InpaintPixelCore {
         dilateInto(mask, allowedPlain, width, height, radius = 2)
         val allowedColored = BooleanArray(n) { i -> interiorOrLeak[i] && !wallMask[i] }
         dilateColoredInto(pixels, mask, allowedColored, width, height, radius = 3)
+        // Eğik kutuda (|angle|>=12) maske döndürülmüş kutu+2px ile sınırlanır:
+        // eksen hizalı kutu köşelerindeki parmak/ten pikselleri maskeye giremez.
+        val useRotatedGate = !params.contourVerified && abs(params.angleDeg) >= 12f
+        val rotRad = Math.toRadians(params.angleDeg.toDouble())
+        val rotCos = kotlin.math.cos(rotRad).toFloat()
+        val rotSin = kotlin.math.sin(rotRad).toFloat()
+        val rectCenterX = rect.centerX
+        val rectCenterY = rect.centerY
+        fun inRotatedBox(x: Int, y: Int): Boolean {
+            if (!useRotatedGate) return true
+            val dx = x - rectCenterX
+            val dy = y - rectCenterY
+            val lx = dx * rotCos + dy * rotSin
+            val ly = -dx * rotSin + dy * rotCos
+            return abs(lx) <= rect.width / 2f + 2f && abs(ly) <= rect.height / 2f + 2f
+        }
+
         for (i in 0 until n) {
             val x = i % width
             val y = i / width
             // Kontursuz kutuda maske orijinal kutu + 4px ile sınırlı kalır;
             // flood/glif sızıntısı kulak/saç gibi harf dışı alanlara taşmaz.
             val inOriginalBox = params.contourVerified || inRect(x, y, pad = 4)
-            mask[i] = mask[i] && interiorOrLeak[i] && inWork(x, y) && !wallMask[i] && inOriginalBox
+            mask[i] = mask[i] && interiorOrLeak[i] && inWork(x, y) && !wallMask[i] &&
+                inOriginalBox && inRotatedBox(x, y)
         }
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
@@ -616,15 +636,36 @@ object InpaintPixelCore {
             acc[2] += c and 0xFF
         }
 
-        val left = rect.left.coerceIn(0, width)
-        val right = rect.right.coerceIn(left, width)
-        val top = rect.top.coerceIn(0, height)
-        val bottom = rect.bottom.coerceIn(top, height)
+        val fullLeft = rect.left.coerceIn(0, width)
+        val fullRight = rect.right.coerceIn(fullLeft, width)
+        val fullTop = rect.top.coerceIn(0, height)
+        val fullBottom = rect.bottom.coerceIn(fullTop, height)
+        // Merkez ağırlıklı: histogram kutunun merkez %50 alt-dikdörtgeninden alınır;
+        // kenarlara taşan parmak/giyim pikselleri çoğunluğu ele geçiremez.
+        val insetX = (fullRight - fullLeft) / 4
+        val insetY = (fullBottom - fullTop) / 4
+        val left = if (fullRight - fullLeft >= 8) fullLeft + insetX else fullLeft
+        val right = if (fullRight - fullLeft >= 8) fullRight - insetX else fullRight
+        val top = if (fullBottom - fullTop >= 8) fullTop + insetY else fullTop
+        val bottom = if (fullBottom - fullTop >= 8) fullBottom - insetY else fullBottom
         for (y in top until bottom) {
             for (x in left until right) accumulate(x, y)
         }
-        val bestKey = counts.maxByOrNull { it.value }?.key
+        var bestKey = counts.maxByOrNull { it.value }?.key
             ?: return dominantBackground(pixels, width, height, workRect)
+        // Merkez baskın rengin payı düşükse (yoğun metin) tam kutu histogramına düş.
+        val centerTotal = counts.values.sum()
+        if (centerTotal > 0 && (counts[bestKey] ?: 0).toFloat() / centerTotal < 0.35f &&
+            (right - left < fullRight - fullLeft || bottom - top < fullBottom - fullTop)
+        ) {
+            counts.clear()
+            sums.clear()
+            for (y in fullTop until fullBottom) {
+                for (x in fullLeft until fullRight) accumulate(x, y)
+            }
+            bestKey = counts.maxByOrNull { it.value }?.key
+                ?: return dominantBackground(pixels, width, height, workRect)
+        }
         val acc = sums.getValue(bestKey)
         val count = counts.getValue(bestKey).toLong()
         val r = (acc[0] / count).toInt().coerceIn(0, 255)
@@ -898,7 +939,12 @@ object InpaintPixelCore {
         // çerçeve-benzeri olmayan yolda yalnızca kenar bandına değen ya da
         // rect dışında kalan bileşenler komşulukla duvar sayılır; iç harf
         // çekirdekleri korunur. ONNX/doğrulanmış konturda eski davranış sürer.
+        // Devasa bileşenler (ten/saç/parmak kitleleri) harf olamaz: duvar sayılır.
+        fun isHuge(component: List<Int>): Boolean =
+            component.size.toLong() > rect.area / 5
+
         fun isWall(component: List<Int>): Boolean =
+            isHuge(component) ||
             (adjacentToExterior(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
@@ -906,24 +952,32 @@ object InpaintPixelCore {
                 (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
+            isHuge(component) ||
             (adjacentToExteriorDilated(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
                 (frameLike && touchesRectBand(component)) ||
                 (protectOutsideRect && outsideRect(component))
 
-        val erodedComps = componentsOf(eroded, width, height)
-        val erodedIsWall = erodedComps.map { isWallEroded(it) }
-        val seedKind = IntArray(glyph.size) { -1 } // -1 tohum yok, 0 harf, 1 duvar
-        erodedComps.forEachIndexed { index, comp ->
-            val kind = if (erodedIsWall[index]) 1 else 0
-            for (p in comp) seedKind[p] = kind
-        }
-
         val comps = componentsOf(glyph, width, height)
         val compId = IntArray(glyph.size) { -1 }
         comps.forEachIndexed { index, comp ->
             for (p in comp) compId[p] = index
+        }
+
+        val erodedComps = componentsOf(eroded, width, height)
+        val erodedIsWall = erodedComps.map { isWallEroded(it) }
+        val seedKind = IntArray(glyph.size) { -1 } // -1 tohum yok, 0 harf, 1 duvar
+        erodedComps.forEachIndexed { index, comp ->
+            // Erozyon ten/saç kitlesini küçültse bile tam bileşen devasaysa duvar tohumu ver.
+            val fullCompHuge = comp.groupingBy { p -> compId[p] }
+                .eachCount()
+                .entries
+                .maxByOrNull { it.value }
+                ?.let { (fullId, _) -> fullId >= 0 && isHuge(comps[fullId]) }
+                ?: false
+            val kind = if (erodedIsWall[index] || fullCompHuge) 1 else 0
+            for (p in comp) seedKind[p] = kind
         }
 
         val letterGlyph = BooleanArray(glyph.size)
@@ -1187,6 +1241,8 @@ object InpaintPixelCore {
         height: Int,
         dominantBg: Int,
     ): BubbleBox {
+        // Düzlük yalnızca pikselden ölçülür: flood sızıntısında interior
+        // baloncuk içinde false olabiliyor; kontur pikselleri mesafeyle elenir.
         fun flatRow(y: Int, x0: Int, x1: Int): Boolean {
             if (y !in 0 until height) return false
             var flat = 0
@@ -1195,7 +1251,7 @@ object InpaintPixelCore {
             while (x <= x1) {
                 total++
                 val i = y * width + x
-                if (interior[i] && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
+                if (colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
                 x += 2
             }
             return total > 0 && flat.toFloat() / total >= 0.90f
@@ -1209,7 +1265,7 @@ object InpaintPixelCore {
             while (y <= y1) {
                 total++
                 val i = y * width + x
-                if (interior[i] && colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
+                if (colorDistance(pixels[i], dominantBg) <= BG_TOLERANCE) flat++
                 y += 2
             }
             return total > 0 && flat.toFloat() / total >= 0.90f
