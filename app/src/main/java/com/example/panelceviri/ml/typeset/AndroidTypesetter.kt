@@ -25,11 +25,11 @@ class AndroidTypesetter @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : Typesetter {
 
-    private val resolvedByFont = mutableMapOf<com.example.panelceviri.domain.translation.TranslationFont, Typeface>()
+    private val resolvedByFont = mutableMapOf<String, Typeface>()
 
     override suspend fun layout(input: TypesetInput): TypesetResult = withContext(Dispatchers.Default) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val primary = resolveTypeface(input.font)
+        val primary = resolveTypeface(input.font, input.customFontPath)
         paint.typeface = if (supportsText(primary, input.text)) primary else fallbackTypeface()
         val androidMeasurer = object : TextMeasurer {
             override fun widthPx(text: String, sizeSp: Float): Float {
@@ -53,11 +53,18 @@ class AndroidTypesetter @Inject constructor(
 
     private fun fallbackTypeface(): Typeface = Typeface.create("sans-serif", Typeface.BOLD)
 
-    /** Seçili yazı stiline göre font çözer; Patrick Hand asset'i yoksa/eksik glifliyse kalın sans. */
-    private fun resolveTypeface(font: com.example.panelceviri.domain.translation.TranslationFont): Typeface {
+    /**
+     * Seçili yazı stiline göre font çözer; özel font dosyası (varsa) önce denenir.
+     * Patrick Hand asset'i yoksa/eksik glifliyse kalın sans.
+     */
+    private fun resolveTypeface(
+        font: com.example.panelceviri.domain.translation.TranslationFont,
+        customFontPath: String? = null,
+    ): Typeface {
+        val cacheKey = font.name + "|" + (customFontPath ?: "-")
         synchronized(resolvedByFont) {
-            resolvedByFont[font]?.let { return it }
-            val resolved = when (font) {
+            resolvedByFont[cacheKey]?.let { return it }
+            val resolved = resolveCustomFont(customFontPath) ?: when (font) {
                 com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND ->
                     tryResolvePatrickHand() ?: fallbackTypeface()
                 com.example.panelceviri.domain.translation.TranslationFont.DEFAULT ->
@@ -69,8 +76,22 @@ class AndroidTypesetter @Inject constructor(
                 com.example.panelceviri.domain.translation.TranslationFont.MONOSPACE ->
                     Typeface.create("monospace", Typeface.BOLD)
             }
-            resolvedByFont[font] = resolved
+            resolvedByFont[cacheKey] = resolved
             return resolved
+        }
+    }
+
+    /** Kullanıcının SAF ile yüklediği font dosyası; Türkçe glifler yoksa null. */
+    private fun resolveCustomFont(customFontPath: String?): Typeface? {
+        val path = customFontPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val file = java.io.File(path)
+        if (!file.canRead()) return null
+        val typeface = runCatching { Typeface.createFromFile(file) }.getOrNull() ?: return null
+        val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface = typeface }
+        return if (TurkishGlyphValidator.supportsFullTurkish { ch -> probe.hasGlyph(ch.toString()) }) {
+            typeface
+        } else {
+            null
         }
     }
 

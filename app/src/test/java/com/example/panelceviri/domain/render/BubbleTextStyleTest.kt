@@ -1,0 +1,47 @@
+package com.example.panelceviri.domain.render
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class BubbleTextStyleTest {
+
+    private fun argb(r: Int, g: Int, b: Int): Int =
+        (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+
+    @Test
+    fun `koyu zeminde beyaz metin ve siyah stroke`() {
+        val bg = argb(10, 10, 12)
+        assertEquals(BubbleTextStyle.WHITE, BubbleTextStyle.resolveTextColor(bg))
+        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.strokeColorFor(BubbleTextStyle.WHITE))
+    }
+
+    @Test
+    fun `acik zeminde siyah metin ve beyaz stroke`() {
+        val bg = argb(245, 240, 230)
+        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.resolveTextColor(bg))
+        assertEquals(BubbleTextStyle.WHITE, BubbleTextStyle.strokeColorFor(BubbleTextStyle.BLACK))
+    }
+
+    @Test
+    fun `kenar halkasi baskin rengi ortalar`() {
+        // 10x10: kenar halkası beyaz, içi siyah -> baskın beyaz -> metin siyah.
+        val white = argb(250, 250, 250)
+        val black = argb(0, 0, 0)
+        val pixels = IntArray(100) { i ->
+            val x = i % 10
+            val y = i / 10
+            if (x in 2..7 && y in 2..7) black else white
+        }
+        val dominant = BubbleTextStyle.dominantBorderColor(pixels, 10, 10)
+        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.resolveTextColor(dominant))
+
+        // Kenar halkası siyah, içi beyaz -> baskın siyah -> metin beyaz.
+        val inverted = IntArray(100) { i ->
+            val x = i % 10
+            val y = i / 10
+            if (x in 2..7 && y in 2..7) white else black
+        }
+        val dominantDark = BubbleTextStyle.dominantBorderColor(inverted, 10, 10)
+        assertEquals(BubbleTextStyle.WHITE, BubbleTextStyle.resolveTextColor(dominantDark))
+    }
+}

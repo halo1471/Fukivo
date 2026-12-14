@@ -24,6 +24,13 @@ data class TypesetInput(
     val minFontSizeSp: Float = TypesetLayoutEngine.MIN_SP,
     /** Otomatik puntunun üst sınırı (sp); ayarlardan gelir. */
     val maxFontSizeSp: Float = TypesetLayoutEngine.AUTO_MAX_SP,
+    /**
+     * Sıkı FALLBACK kutularında elips daraltması uygulanmaz (#53):
+     * zaten sıkı metin kutusuna ikinci kez 0.636×0.640 daraltma yapılmaz.
+     */
+    val applyEllipseShrink: Boolean = true,
+    /** Kullanıcının yüklediği özel font dosyası yolu; varsa seçili fonttan önce denenir. */
+    val customFontPath: String? = null,
 )
 
 data class TypesetResult(
@@ -101,7 +108,11 @@ object TypesetLayoutEngine {
         }
     }
 
-    fun innerBox(box: BubbleBox, shape: BubbleShapeKind): BubbleBox {
+    fun innerBox(
+        box: BubbleBox,
+        shape: BubbleShapeKind,
+        applyEllipseShrink: Boolean = true,
+    ): BubbleBox {
         val cx = (box.left + box.right) / 2f
         val cy = (box.top + box.bottom) / 2f
         return when (shape) {
@@ -111,22 +122,28 @@ object TypesetLayoutEngine {
                 BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
             }
             BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
-                val w = box.width * ELLIPSE_WIDTH_FACTOR
-                val h = box.height * ELLIPSE_HEIGHT_FACTOR
-                BubbleBox.of(
-                    (cx - w / 2f).toInt(),
-                    (cy - h / 2f).toInt(),
-                    (cx + w / 2f).toInt(),
-                    (cy + h / 2f).toInt(),
-                )
+                if (!applyEllipseShrink) {
+                    val dx = (box.width * INNER_MARGIN_FRACTION).toInt()
+                    val dy = (box.height * INNER_MARGIN_FRACTION).toInt()
+                    BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
+                } else {
+                    val w = box.width * ELLIPSE_WIDTH_FACTOR
+                    val h = box.height * ELLIPSE_HEIGHT_FACTOR
+                    BubbleBox.of(
+                        (cx - w / 2f).toInt(),
+                        (cy - h / 2f).toInt(),
+                        (cx + w / 2f).toInt(),
+                        (cy + h / 2f).toInt(),
+                    )
+                }
             }
         }.let { if (it.width <= 0 || it.height <= 0) box else it }
     }
 
     fun layout(input: TypesetInput, measurer: TextMeasurer): TypesetResult {
         val text = input.text.trim()
-        val inner = innerBox(input.box, input.shape)
-        val textRect = effectiveTextRect(input.box, inner, input.shape)
+        val inner = innerBox(input.box, input.shape, input.applyEllipseShrink)
+        val textRect = effectiveTextRect(input.box, inner, input.shape, input.applyEllipseShrink)
         val maxSp = input.maxFontSizeSp.coerceAtLeast(1f)
         val minSp = input.minFontSizeSp.coerceIn(1f, maxSp)
         if (text.isEmpty()) {
@@ -180,7 +197,14 @@ object TypesetLayoutEngine {
         return TypesetResult(minSp, lines, spacing, inner, inner, !fits, true)
     }
 
-    private fun effectiveTextRect(box: BubbleBox, inner: BubbleBox, shape: BubbleShapeKind): BubbleBox {
+    private fun effectiveTextRect(
+        box: BubbleBox,
+        inner: BubbleBox,
+        shape: BubbleShapeKind,
+        applyEllipseShrink: Boolean = true,
+    ): BubbleBox {
+        // Sıkı FALLBACK kutusu: elips payları/yExtreme küçültmesi uygulanmaz.
+        if (!applyEllipseShrink) return inner
         var rect = when (shape) {
             BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
                 val dy = (inner.height * ELLIPSE_TOP_BOTTOM_MARGIN / 2f).toInt()
@@ -301,6 +325,41 @@ object TypesetLayoutEngine {
             }
         }
         flush()
-        return lines
+        return balanceLines(lines, maxWidth, size, measurer)
+    }
+
+    /**
+     * Dengeli satır kırma (BREAK_STRATEGY_BALANCED karşılığı): son satırda tek
+     * kelime sarkmasını azaltmak için önceki satırdan kelime taşınır; yalnızca
+     * genişlikler sığıyor ve dengesizlik azalıyorsa uygulanır.
+     */
+    private fun balanceLines(
+        lines: List<String>,
+        maxWidth: Float,
+        size: Float,
+        measurer: TextMeasurer,
+    ): List<String> {
+        if (lines.size < 2) return lines
+        val result = lines.toMutableList()
+        repeat(3) {
+            val lastIndex = result.lastIndex
+            if (lastIndex < 1) return@repeat
+            val prevWords = result[lastIndex - 1].split(" ").filter { it.isNotEmpty() }
+            if (prevWords.size < 2) return@repeat
+            val movedWord = prevWords.last()
+            val newPrev = prevWords.dropLast(1).joinToString(" ")
+            val newLast = "$movedWord ${result[lastIndex]}"
+            val wNewPrev = measurer.widthPx(newPrev, size)
+            val wNewLast = measurer.widthPx(newLast, size)
+            if (wNewPrev > maxWidth || wNewLast > maxWidth) return@repeat
+            val gapBefore = measurer.widthPx(result[lastIndex - 1], size) -
+                measurer.widthPx(result[lastIndex], size)
+            val gapAfter = abs(wNewPrev - wNewLast)
+            if (gapAfter < gapBefore) {
+                result[lastIndex - 1] = newPrev
+                result[lastIndex] = newLast
+            }
+        }
+        return result
     }
 }

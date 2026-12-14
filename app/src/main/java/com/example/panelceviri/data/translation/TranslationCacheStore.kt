@@ -27,6 +27,9 @@ interface TranslationCacheStore {
         modelKey: String,
         translations: Map<String, String>,
     )
+
+    /** Bölüm temizliğinde o bölümün sayfalarına ait tüm önbellek kayıtlarını siler. */
+    suspend fun deleteByPageHashes(pageHashes: Collection<String>)
 }
 
 /** Room tabanlı çeviri önbelleği. Aynı anahtar ikinci kez motora gitmez. */
@@ -69,17 +72,24 @@ class RoomTranslationCacheStore @Inject constructor(
         )
     }
 
+    override suspend fun deleteByPageHashes(pageHashes: Collection<String>) {
+        pageHashes.filter { it.isNotBlank() }.distinct().forEach { pageHash ->
+            dao.deleteByPageHash(pageHash)
+        }
+    }
+
     companion object {
         /** Önbellek anahtar biçimi değiştiğinde artırılır. */
-        const val CACHE_VERSION = "translate=v3"
+        const val CACHE_VERSION = "translate=v4"
 
         fun cacheKey(
             pageHash: String,
             targetLang: String,
             modelKey: String,
+            fingerprint: String = "",
             version: String = CACHE_VERSION,
         ): String {
-            val raw = listOf(version, pageHash, targetLang, modelKey).joinToString("|")
+            val raw = listOf(version, pageHash, targetLang, modelKey, fingerprint).joinToString("|")
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(raw.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
@@ -89,11 +99,16 @@ class RoomTranslationCacheStore @Inject constructor(
 
 /** Testlerde kullanılan bellek içi önbellek. */
 class InMemoryTranslationCacheStore : TranslationCacheStore {
-    private val entries = mutableMapOf<String, MutableMap<String, String>>()
+    private data class Entry(
+        val pageHash: String,
+        val translations: MutableMap<String, String> = mutableMapOf(),
+    )
+
+    private val entries = mutableMapOf<String, Entry>()
 
     override suspend fun get(cacheKey: String): CachedTranslations? {
-        val map = entries[cacheKey] ?: return null
-        return CachedTranslations(map.toMap(), System.currentTimeMillis())
+        val entry = entries[cacheKey] ?: return null
+        return CachedTranslations(entry.translations.toMap(), System.currentTimeMillis())
     }
 
     override suspend fun put(
@@ -103,6 +118,11 @@ class InMemoryTranslationCacheStore : TranslationCacheStore {
         modelKey: String,
         translations: Map<String, String>,
     ) {
-        entries.getOrPut(cacheKey) { mutableMapOf() }.putAll(translations)
+        entries.getOrPut(cacheKey) { Entry(pageHash) }.translations.putAll(translations)
+    }
+
+    override suspend fun deleteByPageHashes(pageHashes: Collection<String>) {
+        val hashes = pageHashes.toSet()
+        entries.entries.removeAll { it.value.pageHash in hashes }
     }
 }

@@ -202,8 +202,17 @@ class TranslatePageUseCaseTest {
         val renderer = CountingRenderer()
         val useCase = newUseCase(source, cache, translator, renderer)
         val modelKey = "OPENAI:test-model:profile-1"
+        val resolved = ResolvedTranslator(
+            translator = translator,
+            profile = EngineProfile(
+                id = "profile-1",
+                name = "Test",
+                type = TranslationEngineType.OPENAI,
+                model = "test-model",
+            ),
+        )
         cache.put(
-            cacheKey = RoomTranslationCacheStore.cacheKey("hash-1", "tr", modelKey),
+            cacheKey = useCase.cacheKeyFor("hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved),
             pageHash = "hash-1",
             targetLang = "tr",
             modelKey = modelKey,

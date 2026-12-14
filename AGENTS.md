@@ -116,3 +116,18 @@ $env:GRADLE_USER_HOME = "D:\AndroidDev\gradle-home"
 - Servis anahtarları ve kullanıcı ayarları yalnızca DataStore'da tutulur; kaynak koda gömülmez.
 - Görsel gönderimi ayarı açık değilse hiçbir ağ isteğine görsel eklenmez.
 - Her commit'ten önce derleme doğrulanır.
+
+
+
+## Otonom AI Studio Köprüsü (Browser MCP)
+Kullanıcı otonom modu başlattığında sen Uygulayıcı Geliştirici, açık olan Google AI Studio sekmesi ise Baş Mimar rolündedir.
+
+1. Plan, teşhis, hata veya mimari onay gerektiğinde kullanıcıya değil, Browser MCP ile açık olan Google AI Studio sekmesindeki mesaj kutusuna yazıp gönder.
+2. Mesaj gönderdikten sonra AI Studio'nun cevabı tamamen bitene kadar bekle (5-10 sn aralıklarla kontrol et; "Stop" butonu kaybolup yeni yanıt sabitlenene kadar bekle).
+3. AI Studio'nun onay ve ek şartlarına göre uygula; her adımda assembleDebug, testDebugUnitTest ve git diff --check çalıştır, docs/durum-ozeti.md hariç tek commit at.
+4. Sıkı güvenlik sınırları (asla ihlal etme):
+   - adb uninstall, git push, git reset --hard ve Room fallbackToDestructiveMigration ASLA yapma.
+   - Çalıştırılamayan cihaz testlerini "geçti" yazma.
+5. Durma koşulları:
+   - AI Studio yanıtında "KULLANICI TESTİ BEKLENİYOR" ifadesi geçerse HEMEN DUR ve kullanıcıya telefonda neyi kontrol edeceğini özetle.
+   - AI Studio yanıtında "TÜM PLAN TAMAMLANDI" ifadesi geçerse HEMEN DUR ve final özetini kullanıcıya sun.

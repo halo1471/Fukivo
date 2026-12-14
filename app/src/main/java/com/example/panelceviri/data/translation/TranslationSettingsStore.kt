@@ -77,6 +77,7 @@ private data class TranslationSettingsDto(
     val overlayFont: String = "PATRICK_HAND",
     val overlayMinFontSize: Float = 5.5f,
     val overlayMaxFontSize: Float = 21f,
+    val customFontPath: String? = null,
 )
 
 private fun TranslationSettings.toDto(): TranslationSettingsDto = TranslationSettingsDto(
@@ -93,6 +94,7 @@ private fun TranslationSettings.toDto(): TranslationSettingsDto = TranslationSet
     overlayFont = overlayFont.name,
     overlayMinFontSize = overlayMinFontSize,
     overlayMaxFontSize = overlayMaxFontSize,
+    customFontPath = customFontPath,
 )
 
 private fun TranslationSettingsDto.toDomain(): TranslationSettings = TranslationSettings(
@@ -111,4 +113,5 @@ private fun TranslationSettingsDto.toDomain(): TranslationSettings = Translation
         .getOrDefault(com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND),
     overlayMinFontSize = overlayMinFontSize,
     overlayMaxFontSize = overlayMaxFontSize,
+    customFontPath = customFontPath,
 )

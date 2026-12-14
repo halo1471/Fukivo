@@ -1,5 +1,10 @@
 package com.example.panelceviri.ui.translation
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.TextView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,12 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.panelceviri.domain.translation.TranslationFont
 import com.example.panelceviri.domain.translation.TranslationLanguages
 import com.example.panelceviri.domain.translation.TranslationMode
 import com.example.panelceviri.domain.translation.TranslationSettings
+import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
@@ -192,6 +203,7 @@ fun TranslationPreferencesSection(
             )
         }
     }
+    CustomFontSection(settings, onUpdate)
     Text(
         "Minimum yazı boyutu: ${(settings.overlayMinFontSize * 10).roundToInt() / 10f} sp",
         style = MaterialTheme.typography.bodySmall,
@@ -251,4 +263,103 @@ fun TranslationPreferencesSection(
             },
         )
     }
+}
+
+/** SAF ile özel .ttf/.otf çizgi roman fontu yükleme + canlı Türkçe önizleme. */
+@Composable
+private fun CustomFontSection(
+    settings: TranslationSettings,
+    onUpdate: (TranslationSettings) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var previewTick by remember { mutableStateOf(0) }
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { copyCustomFont(context, uri) }
+            result.fold(
+                onSuccess = { path ->
+                    errorText = null
+                    previewTick++
+                    onUpdate(settings.copy(customFontPath = path))
+                },
+                onFailure = {
+                    errorText = "Font yüklenemedi: .ttf veya .otf dosyası seçin."
+                },
+            )
+        }
+    }
+
+    Text("Özel font", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { launcher.launch(arrayOf("*/*")) },
+        ) { Text("Özel Font Yükle (.ttf/.otf)") }
+        if (!settings.customFontPath.isNullOrBlank()) {
+            TextButton(
+                onClick = {
+                    val path = settings.customFontPath
+                    scope.launch(Dispatchers.IO) { path?.let { runCatching { File(it).delete() } } }
+                    onUpdate(settings.copy(customFontPath = null))
+                },
+            ) { Text("Kaldır") }
+        }
+    }
+    errorText?.let { message ->
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    val customPath = settings.customFontPath
+    if (!customPath.isNullOrBlank()) {
+        Text(
+            text = "Yüklü özel font: ${File(customPath).name}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.runtime.key(customPath, previewTick) {
+        AndroidView(
+            factory = { ctx ->
+                TextView(ctx).apply {
+                    text = "Türkçe Önizleme: ğüşöçıİ 123"
+                    textSize = 20f
+                }
+            },
+            update = { view ->
+                view.typeface = runCatching {
+                    android.graphics.Typeface.createFromFile(File(customPath))
+                }.getOrNull()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        }
+    }
+}
+
+/** SAF belgesini uygulama içi fonts klasörüne kopyalar; uzantı doğrulanır. */
+private fun copyCustomFont(context: android.content.Context, uri: Uri): Result<String> = runCatching {
+    var displayName = ""
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (nameIndex >= 0 && cursor.moveToFirst()) {
+            displayName = cursor.getString(nameIndex).orEmpty()
+        }
+    }
+    val extension = displayName.substringAfterLast('.', "").lowercase()
+    require(extension == "ttf" || extension == "otf") { "Geçersiz font uzantısı: $displayName" }
+    val dir = File(context.filesDir, "fonts").apply { mkdirs() }
+    val target = File(dir, "custom_font.$extension")
+    val input = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Dosya açılamadı")
+    input.use { stream ->
+        target.outputStream().use { out -> stream.copyTo(out) }
+    }
+    target.absolutePath
 }

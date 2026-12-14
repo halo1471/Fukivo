@@ -76,6 +76,7 @@ internal data class TranslationSettingsBackupDto(
     val overlayFont: String = "PATRICK_HAND",
     val overlayMinFontSize: Float = 5.5f,
     val overlayMaxFontSize: Float = 21f,
+    val customFontPath: String? = null,
 )
 
 @Serializable
@@ -238,6 +239,7 @@ class SettingsBackupManager @Inject constructor(
                 overlayFont = settings.overlayFont.name,
                 overlayMinFontSize = settings.overlayMinFontSize,
                 overlayMaxFontSize = settings.overlayMaxFontSize,
+                customFontPath = settings.customFontPath,
             )
         },
         detection = DetectionBackupDto(
@@ -304,6 +306,7 @@ class SettingsBackupManager @Inject constructor(
                     .getOrDefault(TranslationFont.PATRICK_HAND),
                 overlayMinFontSize = translation.overlayMinFontSize,
                 overlayMaxFontSize = translation.overlayMaxFontSize,
+                customFontPath = translation.customFontPath,
             )
         }
 

@@ -36,6 +36,8 @@ data class TranslationSettings(
     val overlayMinFontSize: Float = 5.5f,
     /** Yerleştirme noktasının otomatik üst sınırı (sp); her zaman min <= max. */
     val overlayMaxFontSize: Float = 21f,
+    /** Kullanıcının SAF ile yüklediği özel font dosyasının yolu (cihaza özel). */
+    val customFontPath: String? = null,
 ) {
 
     fun normalized(): TranslationSettings {
@@ -50,6 +52,7 @@ data class TranslationSettings(
         val cleanMinFontSize = overlayMinFontSize.coerceIn(4f, 32f)
         val cleanMaxFontSize = overlayMaxFontSize.coerceIn(cleanMinFontSize, 32f)
         return copy(
+            customFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() },
             activeProfileId = activeProfileId?.trim()?.takeIf { it.isNotEmpty() },
             mode = cleanMode,
             sourceLanguage = cleanSource,

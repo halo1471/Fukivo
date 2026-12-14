@@ -14,17 +14,96 @@ class BlockMergerTest {
 
     @Test
     fun `birlestirme esigi 1_45 avgLineHeight kullanir`() {
-        // avgH = 20, eşik = 29. dy=20 birleşir, dy=30 birleşmez.
+        // avgH = 20; garantili yol eşiği 2.2*20=44. dy=20 ve dy=30 zincirlenir,
+        // dy=50 (210-160) eşiği aştığı için ayrı blok olur.
         val blocks = BlockMerger.merge(
             listOf(
                 line("ilk", top = 100),
                 line("ikinci", top = 140),
-                line("ucuncu", top = 190),
+                line("ucuncu", top = 210),
             ),
         )
         assertEquals(2, blocks.size)
         assertEquals("ilk\nikinci", blocks[0].text)
         assertEquals("ucuncu", blocks[1].text)
+    }
+
+    @Test
+    fun `bes satirli baloncuk dar ilk ve son satirla zincirlenerek birlesir`() {
+        // Ortak merkez 250; dar satırlar (80px) geniş satırların ortasında.
+        fun centered(text: String, top: Int, left: Int, right: Int) =
+            TextLineBox(text, BubbleBox(left, top, right, top + 20))
+        val blocks = BlockMerger.merge(
+            listOf(
+                centered("SORI...", 100, 210, 290),
+                centered("DID YOU FORGET", 156, 100, 400),
+                centered("THAT YOU PROMISED", 212, 100, 400),
+                centered("TO STAY WITH", 268, 120, 380),
+                centered("ME?", 324, 225, 275),
+            ),
+        )
+        assertEquals(1, blocks.size)
+        assertEquals(5, blocks[0].lines.size)
+    }
+
+    @Test
+    fun `cift bazli bariyer birlestirmeyi keser`() {
+        val blocks = BlockMerger.merge(
+            listOf(line("ust", top = 100), line("alt", top = 140)),
+            barrierBetween = { _, _ -> true },
+        )
+        assertEquals(2, blocks.size)
+    }
+
+    @Test
+    fun `uyumsuz zeminler asla birlesmez`() {
+        val flat = TextLineBox(
+            "baloncuk", BubbleBox(100, 100, 400, 120),
+            bgLum = 240f, bgVariance = 5f, bgSaturation = 0f,
+        )
+        val overArt = TextLineBox(
+            "CHATTER", BubbleBox(120, 140, 380, 160),
+            bgLum = 60f, bgVariance = 90f, bgSaturation = 0.5f,
+        )
+        assertTrue(BlockMerger.hasIncompatibleBackgrounds(flat, overArt))
+        assertEquals(2, BlockMerger.merge(listOf(flat, overArt)).size)
+
+        val flat2 = TextLineBox(
+            "alt satir", BubbleBox(100, 140, 400, 160),
+            bgLum = 245f, bgVariance = 4f, bgSaturation = 0f,
+        )
+        assertFalse(BlockMerger.hasIncompatibleBackgrounds(flat, flat2))
+        assertEquals(1, BlockMerger.merge(listOf(flat, flat2)).size)
+    }
+
+    @Test
+    fun `dokuz isin bariyeri tam bantta keser boslukta kesmez`() {
+        val upper = BubbleBox(0, 10, 100, 20)
+        val lower = BubbleBox(0, 40, 100, 50)
+        // Koyu bant: y 28..30 her x'te siyah (ardışık 3).
+        val banded = MlKitBlockDetector.raysFormBarrier(
+            sampleLum = { _, y -> if (y in 28..30) 0f else 240f },
+            width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
+        )
+        assertTrue(banded)
+        // Bariyersiz açık boşluk.
+        val open = MlKitBlockDetector.raysFormBarrier(
+            sampleLum = { _, _ -> 240f },
+            width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
+        )
+        assertFalse(open)
+        // Yarım bant: yalnızca sol yarıda siyah -> ışınların çoğunluğu açık.
+        val partial = MlKitBlockDetector.raysFormBarrier(
+            sampleLum = { x, y -> if (y in 28..30 && x < 35) 0f else 240f },
+            width = 100, height = 60, upper = upper, lower = lower, bgLum = 240f,
+        )
+        assertFalse(partial)
+    }
+
+    @Test
+    fun `tek satir baglam penceresi tabani max(h60, 90)`() {
+        assertEquals(90, BubbleRegionExpander.contextPadYFloor(20))
+        assertEquals(120, BubbleRegionExpander.contextPadYFloor(200))
     }
 
     @Test

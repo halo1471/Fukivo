@@ -37,6 +37,49 @@ object OcrVariants {
         return out
     }
 
+    /**
+     * max(R,G,B) invert varyantı (#53): koyu renkli harflerin (koyu kırmızı/mavi/mor)
+     * siyah baloncukta parlaklığa göre kaybolmasını önler; her piksel
+     * `255 - max(R,G,B)` gri değerine çevrilir.
+     */
+    fun invertedMaxChannelPixel(argb: Int): Int {
+        val r = Color.red(argb)
+        val g = Color.green(argb)
+        val b = Color.blue(argb)
+        val v = 255 - maxOf(r, g, b)
+        return Color.rgb(v, v, v)
+    }
+
+    fun invertedMaxChannel(source: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(source.width * source.height)
+        source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+        for (i in pixels.indices) {
+            pixels[i] = invertedMaxChannelPixel(pixels[i])
+        }
+        out.setPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+        return out
+    }
+
+    /** Ortalama parlaklık (adım 16 örneklemesi); koyu kırpım seçimi için. */
+    fun meanLuminance(source: Bitmap): Float {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return 255f
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        var sum = 0L
+        var count = 0
+        var i = 0
+        while (i < pixels.size) {
+            val p = pixels[i]
+            sum += (0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)).toLong()
+            count++
+            i += 16
+        }
+        return if (count == 0) 255f else sum.toFloat() / count
+    }
+
     fun inverted(source: Bitmap): Bitmap {
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(source.width * source.height)

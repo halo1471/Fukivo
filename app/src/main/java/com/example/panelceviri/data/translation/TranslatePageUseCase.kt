@@ -16,6 +16,7 @@ import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.domain.translation.TranslationInputPreprocessor
 import com.example.panelceviri.ml.render.CropBitmaps
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,48 @@ class TranslatePageUseCase @Inject constructor(
     private val resolver: TranslatorResolver,
     private val renderer: TranslationRenderer,
 ) {
+
+    /**
+     * Önbellek anahtarı: sayfa + hedef dil + motor kimliği yanında aktif
+     * profil ayarları (temperature/topP/maxTokens), sistem istemi hash'i,
+     * çeviri modu, SFX ayarı ve seri sözlüğü hash'ini içerir; bunlardan
+     * biri değişirse eski çeviri dönmez, taze çeviri çalışır.
+     */
+    internal fun cacheKeyFor(
+        pageHash: String,
+        settings: TranslationSettings,
+        glossary: Map<String, String>,
+        resolved: ResolvedTranslator,
+    ): String {
+        val profile = resolved.profile
+        val glossaryRaw = glossary.entries
+            .sortedBy { it.key }
+            .joinToString("\n") { "${it.key}=${it.value}" }
+        val fingerprint = listOf(
+            profile.id,
+            profile.model,
+            profile.temperature.toString(),
+            profile.topP.toString(),
+            profile.maxTokens?.toString() ?: "-",
+            sha256Hex(profile.systemPrompt),
+            settings.mode.name,
+            settings.translateSfx.toString(),
+            settings.replaceSfx.toString(),
+            settings.sourceLanguage,
+            sha256Hex(glossaryRaw),
+        ).joinToString("|")
+        return RoomTranslationCacheStore.cacheKey(
+            pageHash = pageHash,
+            targetLang = settings.targetLanguage,
+            modelKey = resolved.modelKey,
+            fingerprint = fingerprint,
+        )
+    }
+
+    private fun sha256Hex(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     suspend fun translatePage(
         chapterId: Long,
@@ -91,11 +134,7 @@ class TranslatePageUseCase @Inject constructor(
         var translatedStitches = 0
         var needsTranslator = false
         val cacheKey = resolved?.let {
-            RoomTranslationCacheStore.cacheKey(
-                pageHash = page.pageHash,
-                targetLang = settings.targetLanguage,
-                modelKey = it.modelKey,
-            )
+            cacheKeyFor(page.pageHash, settings, glossary, it)
         }
 
         val pendingBubbles = mutableListOf<DetectedBubble>()
@@ -151,11 +190,7 @@ class TranslatePageUseCase @Inject constructor(
                     if (all.isNotEmpty()) {
                         cache.put(
                             cacheKey = cacheKey
-                                ?: RoomTranslationCacheStore.cacheKey(
-                                    page.pageHash,
-                                    settings.targetLanguage,
-                                    resolved.modelKey,
-                                ),
+                                ?: cacheKeyFor(page.pageHash, settings, glossary, resolved),
                             pageHash = page.pageHash,
                             targetLang = settings.targetLanguage,
                             modelKey = resolved.modelKey,

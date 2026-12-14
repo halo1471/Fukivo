@@ -578,6 +578,8 @@ class ReaderViewModel @Inject constructor(
                 fontSizeSp = gen.typeset?.fontSizeSp ?: gen.patch.fontSizeSp,
                 lineSpacing = gen.typeset?.lineSpacing ?: 1f,
                 isOverflow = gen.typeset?.isOverflow ?: false,
+                textColor = gen.textColor,
+                strokeColor = gen.strokeColor,
             )
         }
     }

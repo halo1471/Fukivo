@@ -119,6 +119,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val database: PanelCeviriDatabase,
     private val renderPatchDao: RenderPatchDao,
     private val renderPatchCache: RenderPatchCacheManager,
+    private val translationCacheStore: com.example.panelceviri.data.translation.TranslationCacheStore,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -224,11 +225,15 @@ class ChapterAnalysisRepository @Inject constructor(
      */
     override suspend fun clearTranslations(chapterId: Long) {
         var patchPaths: List<String> = emptyList()
+        var pageHashes: List<String> = emptyList()
         database.withTransaction {
             patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+            pageHashes = pageDao.getByChapter(chapterId).map { it.hash }
             renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.clearTranslations(chapterId)
             chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+            // Temizle sonrası tekrar çeviride eski önbellek dönmesin (#46).
+            translationCacheStore.deleteByPageHashes(pageHashes)
         }
         renderPatchCache.deleteFiles(patchPaths)
     }
@@ -240,13 +245,16 @@ class ChapterAnalysisRepository @Inject constructor(
      */
     override suspend fun clearDetection(chapterId: Long) {
         var patchPaths: List<String> = emptyList()
+        var pageHashes: List<String> = emptyList()
         database.withTransaction {
             patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+            pageHashes = pageDao.getByChapter(chapterId).map { it.hash }
             renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.deleteByChapter(chapterId)
             stitchDao.deleteByChapter(chapterId)
             pageReviewDao.deleteByChapter(chapterId)
             chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+            translationCacheStore.deleteByPageHashes(pageHashes)
         }
         renderPatchCache.deleteFiles(patchPaths)
     }
@@ -662,6 +670,10 @@ class ChapterAnalysisRepository @Inject constructor(
             variants += padded
             variants += OcrVariants.binaryThreshold(padded)
             variants += OcrVariants.inverted(variants[1])
+            // #53: koyu kırpımda max(R,G,B) invert varyantı (koyu renkli harfler).
+            if (OcrVariants.meanLuminance(source) < 140f) {
+                variants += OcrVariants.invertedMaxChannel(padded)
+            }
             for (variant in variants) {
                 candidates += ocrEngine.recognize(variant, sourceLang)
             }

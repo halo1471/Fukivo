@@ -31,6 +31,10 @@ data class TranslationRenderItem(
     val fontSizeSp: Float,
     val lineSpacing: Float = 1f,
     val isOverflow: Boolean = false,
+    /** Baskın zemine göre çözülmüş metin rengi (ARGB); koyuda beyaz (#53). */
+    val textColor: Int = com.example.panelceviri.domain.render.BubbleTextStyle.BLACK,
+    /** Dış kontur rengi (ARGB); null ise kontur çizilmez (#56 Paket 3). */
+    val strokeColor: Int? = null,
 )
 
 /**
@@ -47,12 +51,13 @@ fun TranslationRenderOverlay(
     showText: Boolean = true,
     showOverflowIndicator: Boolean = false,
     font: TranslationFont = TranslationFont.PATRICK_HAND,
+    customFontPath: String? = null,
     modifier: Modifier = Modifier,
 ) {
     if (pageWidth <= 0 || pageHeight <= 0 || items.isEmpty()) return
     val context = LocalContext.current
-    val primaryTypeface = androidx.compose.runtime.remember(font) {
-        resolvePrimaryTypeface(context, font)
+    val primaryTypeface = androidx.compose.runtime.remember(font, customFontPath) {
+        resolvePrimaryTypeface(context, font, customFontPath)
     }
     BoxWithConstraints(modifier = modifier) {
         val density = LocalDensity.current
@@ -101,16 +106,30 @@ fun TranslationRenderOverlay(
                     val blockHeight = lineStep * item.lines.size
                     val startY = inner.center.y - blockHeight / 2f + textSizePx * 0.8f
                     drawContext.canvas.nativeCanvas.apply {
-                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            typeface = resolveTextTypeface(primaryTypeface, item.lines.joinToString(" "))
+                        val typeface = resolveTextTypeface(primaryTypeface, item.lines.joinToString(" "))
+                        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            this.typeface = typeface
                             textSize = textSizePx
                             textAlign = Paint.Align.CENTER
-                            color = android.graphics.Color.BLACK
+                            color = item.textColor
+                        }
+                        val strokePaint = item.strokeColor?.let { strokeColor ->
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                this.typeface = typeface
+                                textSize = textSizePx
+                                textAlign = Paint.Align.CENTER
+                                color = strokeColor
+                                style = Paint.Style.STROKE
+                                strokeWidth = textSizePx * 0.18f
+                                strokeJoin = Paint.Join.ROUND
+                            }
                         }
                         val centerX = inner.center.x
                         var y = startY
                         for (line in item.lines) {
-                            drawText(line, centerX, y, paint)
+                            // Stroke önce, dolgu üstüne: koyu zeminde açık metin (#53/#56-P3).
+                            strokePaint?.let { drawText(line, centerX, y, it) }
+                            drawText(line, centerX, y, fillPaint)
                             y += lineStep
                         }
                     }
@@ -121,14 +140,34 @@ fun TranslationRenderOverlay(
 }
 
 /** Seçili yazı stiline göre ana fontu çözer (typesetter ile aynı kural). */
-private fun resolvePrimaryTypeface(context: android.content.Context, font: TranslationFont): Typeface {
+private fun resolvePrimaryTypeface(
+    context: android.content.Context,
+    font: TranslationFont,
+    customFontPath: String? = null,
+): Typeface {
     val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
+    // Kullanıcının yüklediği özel font varsa önce o denenir (#5).
+    resolveCustomTypeface(customFontPath)?.let { return it }
     return when (font) {
         TranslationFont.PATRICK_HAND -> resolvePatrickHand(context) ?: boldSans
         TranslationFont.DEFAULT -> boldSans
         TranslationFont.SANS_SERIF -> Typeface.create("sans-serif", Typeface.BOLD)
         TranslationFont.SERIF -> Typeface.create("serif", Typeface.BOLD)
         TranslationFont.MONOSPACE -> Typeface.create("monospace", Typeface.BOLD)
+    }
+}
+
+/** SAF ile yüklenmiş özel font dosyası; Türkçe glifler yoksa null. */
+private fun resolveCustomTypeface(customFontPath: String?): Typeface? {
+    val path = customFontPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val file = java.io.File(path)
+    if (!file.canRead()) return null
+    val typeface = runCatching { Typeface.createFromFile(file) }.getOrNull() ?: return null
+    val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface = typeface }
+    return if (TurkishGlyphValidator.supportsFullTurkish { ch -> probe.hasGlyph(ch.toString()) }) {
+        typeface
+    } else {
+        null
     }
 }
 

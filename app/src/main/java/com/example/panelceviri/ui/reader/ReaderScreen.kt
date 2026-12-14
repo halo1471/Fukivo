@@ -681,6 +681,7 @@ fun ReaderScreen(
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             overlayFont = state.translationSettings.overlayFont,
+                                            customFontPath = state.translationSettings.customFontPath,
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -718,6 +719,7 @@ fun ReaderScreen(
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             overlayFont = state.translationSettings.overlayFont,
+                                            customFontPath = state.translationSettings.customFontPath,
                                             onScaleChanged = { scale ->
                                                 if (pageIndex == state.currentIndex) {
                                                     activePagerScale = scale
@@ -759,6 +761,7 @@ fun ReaderScreen(
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             overlayFont = state.translationSettings.overlayFont,
+                                            customFontPath = state.translationSettings.customFontPath,
                                             onScaleChanged = { scale ->
                                                 if (page.position == state.currentIndex) {
                                                     activePagerScale = scale
@@ -1055,6 +1058,7 @@ private fun ZoomablePage(
     onPressChange: (Boolean) -> Unit = {},
     overlayFont: com.example.panelceviri.domain.translation.TranslationFont =
         com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND,
+    customFontPath: String? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1394,6 +1398,7 @@ private fun ZoomablePage(
                     showText = renderLayerMode == com.example.panelceviri.domain.render.RenderLayerMode.RENDERED,
                     showOverflowIndicator = false,
                     font = overlayFont,
+                    customFontPath = customFontPath,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

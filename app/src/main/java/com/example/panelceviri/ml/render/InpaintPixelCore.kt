@@ -1062,6 +1062,8 @@ object InpaintPixelCore {
         if (forced != CleanMethod.AUTO) return forced
         // Düzlük ölçütü: baskın renge yakın pikseller / (yakın + ara ton pikseller).
         // Güçlü mürekkep (harf/çerçeve) paydada sayılmaz.
+        // Dokulu/renkli FREE_TEXT zemini flatness'i düşürdüğü için TELEA'ya düşer;
+        // düz zemin (büyük beyaz baloncuk ortası dahil) SOLID'de kalır (#56 Paket 3 koruması).
         var near = 0
         var mid = 0
         for (y in rect.top until rect.bottom) {

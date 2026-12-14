@@ -50,8 +50,15 @@ class BubbleRegionExpander @Inject constructor() {
         } else {
             val padX = (box.width * contextFraction).toInt()
                 .coerceAtLeast(if (contextFraction > 0f) 4 else 0)
-            val padY = (box.height * contextFraction).toInt()
+            val basePadY = (box.height * contextFraction).toInt()
                 .coerceAtLeast(if (contextFraction > 0f) 4 else 0)
+            // #52: tek satırlı kutularda bağlam penceresini geniş tut
+            // (son satır bağlam dışında kalmasın).
+            val padY = if (box.height <= box.width) {
+                maxOf(basePadY, contextPadYFloor(box.height))
+            } else {
+                basePadY
+            }
             BubbleBox.of(
                 box.left - padX,
                 box.top - padY,
@@ -159,6 +166,10 @@ class BubbleRegionExpander @Inject constructor() {
         const val WHITE_OUTLINE_MEAN = 165.0
         const val FIXED_BINARY_THRESHOLD = 190.0
         const val DEFAULT_CONTEXT_FRACTION = 0.25f
+
+        /** #52 tek satır bağlam penceresi tabanı: max(h * 0.60, 90px). */
+        fun contextPadYFloor(boxHeight: Int): Int =
+            maxOf((boxHeight * 0.60f).toInt(), 90)
 
         /** Geniş pencere çağrısı: verilen bitmap'in tamamı bağlamdır. */
         const val USE_FULL_BITMAP = -1f

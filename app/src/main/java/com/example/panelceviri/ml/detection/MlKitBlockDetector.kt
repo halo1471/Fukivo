@@ -2,6 +2,8 @@ package com.example.panelceviri.ml.detection
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Rect
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.DetectionSource
@@ -49,9 +51,19 @@ class MlKitBlockDetector(
             for (block in visionText.textBlocks) {
                 for (line in block.lines) {
                     val rect = line.boundingBox ?: continue
-                    val text = line.text.trim()
+                    var text = line.text.trim()
                     if (text.isEmpty()) continue
                     val angle = runCatching { line.angle }.getOrDefault(0f)
+                    // #54: eğik metinde (|angle| >= 12°) deskew OCR dene.
+                    if (kotlin.math.abs(angle) >= DESKEW_MIN_ANGLE_DEG) {
+                        deskewedLineText(bitmap, rect, angle)?.let { deskewed ->
+                            if (DetectionPolicy.letterRatio(deskewed) >
+                                DetectionPolicy.letterRatio(text)
+                            ) {
+                                text = deskewed
+                            }
+                        }
+                    }
                     lines += TextLineBox(
                         text = text,
                         box = BubbleBox.of(rect.left, rect.top, rect.right, bottom = rect.bottom),
@@ -61,7 +73,31 @@ class MlKitBlockDetector(
             }
             if (lines.isEmpty()) return@withContext emptyList()
             val barriers = computeLineBarriers(bitmap)
-            val merged = BlockMerger.merge(lines, barriers)
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val withBg = lines.map { line ->
+                val stats = sampleRingBackground(pixels, bitmap.width, bitmap.height, line.box)
+                if (stats == null) line else line.copy(
+                    bgLum = stats.lum,
+                    bgVariance = stats.variance,
+                    bgSaturation = stats.saturation,
+                )
+            }
+            val merged = BlockMerger.merge(
+                lines = withBg,
+                barrierY = barriers,
+                barrierBetween = { upper, lower ->
+                    val bgLum = ((upper.bgLum ?: 128f) + (lower.bgLum ?: 128f)) / 2f
+                    raysFormBarrier(
+                        sampleLum = { x, y -> luminanceOf(pixels[y * bitmap.width + x]) },
+                        width = bitmap.width,
+                        height = bitmap.height,
+                        upper = upper.box,
+                        lower = lower.box,
+                        bgLum = bgLum,
+                    )
+                },
+            )
             merged.mapNotNull { block ->
                 if (block.box.width < MIN_WIDTH_PX || block.box.height < MIN_HEIGHT_PX) return@mapNotNull null
                 if (DetectionPolicy.letterRatio(block.text) < MIN_LETTER_RATIO) return@mapNotNull null
@@ -103,6 +139,43 @@ class MlKitBlockDetector(
     private fun recognizerFor(lang: SourceLang): TextRecognizer =
         recognizers.computeIfAbsent(lang) { MlKitRecognizers.create(it) }
 
+    /** Eğik satır kırpımını düzleştirip yeniden tanır; sonuç yoksa null. */
+    private suspend fun deskewedLineText(
+        bitmap: Bitmap,
+        rect: Rect,
+        angleDeg: Float,
+    ): String? {
+        val padX = (rect.width() * 0.3f).toInt().coerceAtLeast(8)
+        val padY = (rect.height() * 0.6f).toInt().coerceAtLeast(8)
+        val left = (rect.left - padX).coerceAtLeast(0)
+        val top = (rect.top - padY).coerceAtLeast(0)
+        val right = (rect.right + padX).coerceAtMost(bitmap.width)
+        val bottom = (rect.bottom + padY).coerceAtMost(bitmap.height)
+        if (right - left < 8 || bottom - top < 8) return null
+        val crop = runCatching { Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top) }
+            .getOrNull() ?: return null
+        val matrix = Matrix().apply {
+            postRotate(-angleDeg, crop.width / 2f, crop.height / 2f)
+        }
+        val rotated = runCatching {
+            Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, matrix, true)
+        }.getOrNull()
+        crop.recycle()
+        val target = rotated ?: return null
+        return try {
+            val lang = if (sourceLang == SourceLang.AUTO) SourceLang.LATIN else sourceLang
+            val vision = MlKitRecognizers.process(recognizerFor(lang), target)
+            vision?.textBlocks
+                ?.flatMap { it.lines }
+                ?.maxByOrNull { DetectionPolicy.letterRatio(it.text) }
+                ?.text
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        } finally {
+            target.recycle()
+        }
+    }
+
     fun close() {
         recognizers.values.forEach { runCatching { it.close() } }
         recognizers.clear()
@@ -110,6 +183,7 @@ class MlKitBlockDetector(
 
     companion object {
         const val DEFAULT_FALLBACK_SCORE = 0.90f
+        const val DESKEW_MIN_ANGLE_DEG = 12f
         const val RESCUE_SCORE = 0.25f
         const val MIN_WIDTH_PX = 12
         const val MIN_HEIGHT_PX = 8
@@ -162,5 +236,118 @@ class MlKitBlockDetector(
         }
 
         const val BRIGHT_THRESHOLD = 235.0
+
+        const val LIGHT_BG_BARRIER_DROP = 60f
+        const val DARK_BG_BARRIER_RISE = 70f
+        const val RAY_BLOCK_FRACTION = 0.45f
+        const val RAY_MIN_RUN = 3
+        const val RAYS_TO_BARRIER = 5
+
+        fun luminanceOf(pixel: Int): Float =
+            0.299f * Color.red(pixel) + 0.587f * Color.green(pixel) + 0.114f * Color.blue(pixel)
+
+        data class BgStats(val lum: Float, val variance: Float, val saturation: Float)
+
+        /**
+         * Kutu çevresindeki 3 px halkanın zemin istatistiği: ortalama parlaklık,
+         * parlaklık standart sapması ve ortalama doygunluk. Örnek yoksa null.
+         */
+        fun sampleRingBackground(
+            pixels: IntArray,
+            width: Int,
+            height: Int,
+            box: BubbleBox,
+        ): BgStats? {
+            if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+            val ring = 3
+            val x0 = (box.left - ring).coerceAtLeast(0)
+            val x1 = (box.right + ring).coerceAtMost(width - 1)
+            val y0 = (box.top - ring).coerceAtLeast(0)
+            val y1 = (box.bottom + ring).coerceAtMost(height - 1)
+            if (x1 < x0 || y1 < y0) return null
+            var count = 0
+            var sumL = 0.0
+            var sumSat = 0.0
+            val lums = mutableListOf<Float>()
+            for (y in y0..y1 step 2) {
+                for (x in x0..x1 step 2) {
+                    val inside = x in box.left..box.right && y in box.top..box.bottom
+                    if (inside) continue
+                    val pixel = pixels[y * width + x]
+                    val r = Color.red(pixel).toFloat()
+                    val g = Color.green(pixel).toFloat()
+                    val b = Color.blue(pixel).toFloat()
+                    val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                    val maxC = maxOf(r, g, b)
+                    val sat = if (maxC > 1f) (maxC - minOf(r, g, b)) / maxC else 0f
+                    lums += lum
+                    sumL += lum
+                    sumSat += sat
+                    count++
+                }
+            }
+            if (count == 0) return null
+            val meanL = sumL / count
+            val variance = kotlin.math.sqrt(lums.sumOf { (it - meanL) * (it - meanL) } / count).toFloat()
+            return BgStats(meanL.toFloat(), variance, (sumSat / count).toFloat())
+        }
+
+        /**
+         * İki satır arası 9 ışınlı (7 dikey + 2 çapraz) bariyer taraması (#48):
+         * açık zeminde `lum < bgLum - 60`, koyuda `lum > bgLum + 70` pikselleri
+         * bariyer sayılır; ışın, bloklu oranı >= %45 veya ardışık 3+ ise kapalıdır.
+         * En az 5 ışın kapalıysa birleştirme yasaktır.
+         */
+        fun raysFormBarrier(
+            sampleLum: (Int, Int) -> Float,
+            width: Int,
+            height: Int,
+            upper: BubbleBox,
+            lower: BubbleBox,
+            bgLum: Float,
+        ): Boolean {
+            val yTop = upper.bottom + 1
+            val yBottom = lower.top - 1
+            if (yBottom < yTop || yTop < 0 || yBottom >= height) return false
+            var x0 = maxOf(upper.left, lower.left)
+            var x1 = minOf(upper.right, lower.right)
+            if (x1 <= x0) {
+                val center = ((upper.centerX + lower.centerX) / 2f).toInt()
+                x0 = (center - 10).coerceAtLeast(0)
+                x1 = (center + 10).coerceAtMost(width - 1)
+                if (x1 <= x0) return false
+            }
+            fun isBarrierPixel(lum: Float): Boolean =
+                if (bgLum >= 128f) lum < bgLum - LIGHT_BG_BARRIER_DROP else lum > bgLum + DARK_BG_BARRIER_RISE
+
+            fun rayBlocked(fromX: Float, toX: Float): Boolean {
+                val steps = (yBottom - yTop + 1).coerceAtLeast(1)
+                var blocked = 0
+                var run = 0
+                var longestRun = 0
+                for (i in 0 until steps) {
+                    val f = if (steps == 1) 0f else i.toFloat() / (steps - 1)
+                    val x = (fromX + (toX - fromX) * f).toInt().coerceIn(0, width - 1)
+                    val y = yTop + i
+                    if (isBarrierPixel(sampleLum(x, y))) {
+                        blocked++
+                        run++
+                        if (run > longestRun) longestRun = run
+                    } else {
+                        run = 0
+                    }
+                }
+                return blocked.toFloat() / steps >= RAY_BLOCK_FRACTION || longestRun >= RAY_MIN_RUN
+            }
+
+            var blockedRays = 0
+            for (i in 0..6) {
+                val x = x0 + (x1 - x0) * i / 6f
+                if (rayBlocked(x, x)) blockedRays++
+            }
+            if (rayBlocked(x0.toFloat(), x1.toFloat())) blockedRays++
+            if (rayBlocked(x1.toFloat(), x0.toFloat())) blockedRays++
+            return blockedRays >= RAYS_TO_BARRIER
+        }
     }
 }

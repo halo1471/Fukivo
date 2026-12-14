@@ -29,6 +29,10 @@ data class GeneratedPatch(
     val maskBitmap: Bitmap,
     val typeset: TypesetResult?,
     val cropRect: com.example.panelceviri.domain.analysis.BubbleBox,
+    /** Baskın zemine göre çözülmüş metin rengi (overlay 2. geçişi de kullanır, #53). */
+    val textColor: Int = com.example.panelceviri.domain.render.BubbleTextStyle.BLACK,
+    /** Dış kontur rengi; koyu yazıya beyaz, açık yazıya siyah (#56 Paket 3). */
+    val strokeColor: Int? = null,
 )
 
 /**
@@ -61,6 +65,7 @@ class RenderPatchGenerator @Inject constructor(
         textOverride: String?,
         persistBubblePatch: Boolean,
         stitchGroupId: String?,
+        typesetWidthOverride: Int? = null,
     ): GeneratedPatch? {
         if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
             return null
@@ -79,12 +84,14 @@ class RenderPatchGenerator @Inject constructor(
             typesetter.layout(
                 TypesetInput(
                     text = text,
-                    box = inpainted.targetRect,
+                    box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
                     shape = inpainted.shape,
                     manualFontSizeSp = bubble.manualFontSizeSp,
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize,
                     maxFontSizeSp = settings.overlayMaxFontSize,
+                    applyEllipseShrink = applyEllipseShrinkFor(bubble),
+                    customFontPath = settings.customFontPath,
                 ),
             )
         } else {
@@ -103,6 +110,7 @@ class RenderPatchGenerator @Inject constructor(
             fontName = settings.overlayFont.name,
             minFontSizeSp = settings.overlayMinFontSize,
             maxFontSizeSp = settings.overlayMaxFontSize,
+            fontIdentity = customFontIdentity(settings),
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
         val patch = RenderPatch(
@@ -122,13 +130,60 @@ class RenderPatchGenerator @Inject constructor(
         if (persistBubblePatch || stitchGroupId != null) {
             patchDao.upsert(RenderPatchEntity.fromDomain(patch))
         }
+        val (textColor, strokeColor) = textStyleOf(inpainted.patchBitmap)
         return GeneratedPatch(
             patch = patch,
             patchBitmap = inpainted.patchBitmap,
             maskBitmap = inpainted.maskBitmap,
             typeset = typeset,
             cropRect = inpainted.cropRect,
+            textColor = textColor,
+            strokeColor = strokeColor,
         )
+    }
+
+    /** Özel font dosyası kimliği: inputHash'e girer, dosya değişirse yama yenilenir. */
+    private fun customFontIdentity(settings: TranslationSettings): String {
+        val path = settings.customFontPath?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
+        val file = File(path)
+        return if (file.canRead()) {
+            "custom:${file.name}:${file.length()}:${file.lastModified()}"
+        } else {
+            "custom:missing"
+        }
+    }
+
+    /** Sıkı FALLBACK kutusunda ikinci elips daraltması yok (#53). */
+    private fun applyEllipseShrinkFor(bubble: DetectedBubble): Boolean =
+        !(CropBitmaps.fallbackLike(bubble) && !bubble.hasBubbleRegion)
+
+    /** Dikiş parçasında dar kutuyu ortak genişliğe ortalayarak genişletir. */
+    private fun widenForStitch(
+        rect: com.example.panelceviri.domain.analysis.BubbleBox,
+        widthOverride: Int?,
+    ): com.example.panelceviri.domain.analysis.BubbleBox {
+        if (widthOverride == null || widthOverride <= rect.width) return rect
+        val centerX = rect.centerX
+        return com.example.panelceviri.domain.analysis.BubbleBox.of(
+            (centerX - widthOverride / 2f).toInt(),
+            rect.top,
+            (centerX + widthOverride / 2f).toInt(),
+            rect.bottom,
+        )
+    }
+
+    /** Temizlenmiş yama bitmap'inin kenar halkasından metin/stroke renklerini çözer. */
+    private fun textStyleOf(bitmap: Bitmap): Pair<Int, Int> {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) {
+            return com.example.panelceviri.domain.render.BubbleTextStyle.BLACK to
+                com.example.panelceviri.domain.render.BubbleTextStyle.WHITE
+        }
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val bg = com.example.panelceviri.domain.render.BubbleTextStyle.dominantBorderColor(pixels, width, height)
+        return com.example.panelceviri.domain.render.BubbleTextStyle.analyze(bg)
     }
 
     /**
@@ -162,6 +217,7 @@ class RenderPatchGenerator @Inject constructor(
                 fontName = settings.overlayFont.name,
                 minFontSizeSp = settings.overlayMinFontSize,
                 maxFontSizeSp = settings.overlayMaxFontSize,
+                fontIdentity = customFontIdentity(settings),
             ) == existing.inputHash
         }
         if (matchedIndex < 0) return null
@@ -181,27 +237,33 @@ class RenderPatchGenerator @Inject constructor(
             return null
         }
         val shape = inferShape(bubble)
+        val applyEllipseShrink = applyEllipseShrinkFor(bubble)
         val typeset = if (!text.isNullOrBlank()) {
             typesetter.layout(
                 TypesetInput(
                     text = text,
-                    box = inverseInnerBox(existing.innerBox, shape),
+                    box = inverseInnerBox(existing.innerBox, shape, applyEllipseShrink),
                     shape = shape,
                     manualFontSizeSp = matched ?: existing.fontSizeSp.takeIf { it > 0f },
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize,
                     maxFontSizeSp = settings.overlayMaxFontSize,
+                    applyEllipseShrink = applyEllipseShrink,
+                    customFontPath = settings.customFontPath,
                 ),
             )
         } else {
             null
         }
+        val (textColor, strokeColor) = textStyleOf(bitmap)
         return GeneratedPatch(
             patch = existing,
             patchBitmap = bitmap,
             maskBitmap = deriveMaskBitmap(bitmap),
             typeset = typeset,
             cropRect = expectedCropRect,
+            textColor = textColor,
+            strokeColor = strokeColor,
         )
     }
 
@@ -236,16 +298,18 @@ class RenderPatchGenerator @Inject constructor(
     private fun inverseInnerBox(
         inner: com.example.panelceviri.domain.analysis.BubbleBox,
         shape: BubbleShapeKind,
+        applyEllipseShrink: Boolean = true,
     ): com.example.panelceviri.domain.analysis.BubbleBox {
-        val widthFactor = if (shape == BubbleShapeKind.RECTANGLE) {
-            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
-        } else {
+        val useEllipse = applyEllipseShrink && shape != BubbleShapeKind.RECTANGLE
+        val widthFactor = if (useEllipse) {
             com.example.panelceviri.ml.typeset.TypesetLayoutEngine.ELLIPSE_WIDTH_FACTOR
-        }
-        val heightFactor = if (shape == BubbleShapeKind.RECTANGLE) {
-            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
         } else {
+            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
+        }
+        val heightFactor = if (useEllipse) {
             com.example.panelceviri.ml.typeset.TypesetLayoutEngine.ELLIPSE_HEIGHT_FACTOR
+        } else {
+            1f - 2f * com.example.panelceviri.ml.typeset.TypesetLayoutEngine.INNER_MARGIN_FRACTION
         }
         val outerWidth = inner.width / widthFactor
         val outerHeight = inner.height / heightFactor
@@ -280,12 +344,14 @@ class RenderPatchGenerator @Inject constructor(
         settings: TranslationSettings,
         partText: String,
         groupId: String,
+        typesetWidthOverride: Int? = null,
     ): GeneratedPatch? = generateInternal(
         bubble = bubble,
         settings = settings,
         textOverride = partText,
         persistBubblePatch = false,
         stitchGroupId = groupId,
+        typesetWidthOverride = typesetWidthOverride,
     )
 
     /**
@@ -317,11 +383,17 @@ class RenderPatchGenerator @Inject constructor(
         }
         val sizes = firstPass.mapNotNull { it.typeset?.fontSizeSp?.takeIf { size -> size > 0f } }
         val common = sizes.minOrNull() ?: forcedSize
-        if (common == null || sizes.all { it == common }) return firstPass
+        // Dar 1 kelimelik parçanın typeset genişliği birleşik ortak genişliğe tamamlanır.
+        val commonWidth = usable.maxOfOrNull { it.first.box.width }
+        if (common == null && commonWidth == null) return firstPass
 
         return usable.mapNotNull { (part, text) ->
             runCatching {
-                generateForStitchPart(part.copy(manualFontSizeSp = common), settings, text, groupId)
+                generateForStitchPart(
+                    part.copy(manualFontSizeSp = common),
+                    settings, text, groupId,
+                    typesetWidthOverride = commonWidth,
+                )
             }.getOrNull()
         }
     }

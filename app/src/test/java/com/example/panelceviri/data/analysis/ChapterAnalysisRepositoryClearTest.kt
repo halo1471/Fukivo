@@ -68,6 +68,9 @@ class ChapterAnalysisRepositoryClearTest {
             renderPatchCache = RenderPatchCacheManager(
                 java.io.File(context.cacheDir, RenderPatchCacheManager.DIR_NAME),
             ),
+            translationCacheStore = com.example.panelceviri.data.translation.RoomTranslationCacheStore(
+                db.translationCacheDao(),
+            ),
         )
     }
 
@@ -132,6 +135,37 @@ class ChapterAnalysisRepositoryClearTest {
         assertTrue(db.detectedBubbleDao().getByChapter(chapterId).isEmpty())
         assertTrue(db.stitchedBubbleDao().getByChapter(chapterId).isEmpty())
         assertTrue(db.pageReviewDao().getByChapter(chapterId).isEmpty())
+    }
+
+    @Test
+    fun `clearTranslations ve clearDetection bolum sayfalarinin ceviri onbellegini siler`() = runBlocking {
+        val chapterId = seedChapter(ChapterStatus.TRANSLATED)
+        db.pageDao().insertAll(
+            listOf(
+            com.example.panelceviri.data.local.entity.PageEntity(
+                chapterId = chapterId,
+                index = 1,
+                originalPath = "p.png",
+                width = 4,
+                height = 4,
+                hash = "sayfa-hash-1",
+            ),
+            ),
+        )
+        val cacheStore = com.example.panelceviri.data.translation.RoomTranslationCacheStore(
+            db.translationCacheDao(),
+        )
+        cacheStore.put("k-bolum", "sayfa-hash-1", "tr", "m", mapOf("b1" to "eski"))
+        cacheStore.put("k-diger", "baska-hash", "tr", "m", mapOf("b1" to "diger"))
+
+        repo.clearTranslations(chapterId)
+
+        assertEquals(null, cacheStore.get("k-bolum"))
+        assertEquals("diger", cacheStore.get("k-diger")?.translations?.get("b1"))
+
+        cacheStore.put("k-bolum2", "sayfa-hash-1", "tr", "m", mapOf("b1" to "eski2"))
+        repo.clearDetection(chapterId)
+        assertEquals(null, cacheStore.get("k-bolum2"))
     }
 
     @Test
