@@ -32,29 +32,30 @@ class GeminiTranslator(
     private val executor = LlmBatchExecutor(this)
 
     override suspend fun translate(request: TranslationRequest): TranslationResult =
-        executor.translate(request, profile.systemPrompt, profile.temperature)
+        executor.translate(
+            request,
+            profile.systemPrompt,
+            profile.temperature,
+            profile.topP,
+            profile.maxTokens,
+        )
 
     override suspend fun complete(
         systemPrompt: String,
         userPrompt: String,
         temperature: Float,
         jsonMode: Boolean,
+        topP: Float,
+        maxTokens: Int?,
     ): String {
-        val body = buildJsonObject {
-            put("systemInstruction", buildJsonObject {
-                put("parts", buildJsonArray { add(buildJsonObject { put("text", systemPrompt) }) })
-            })
-            put("contents", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
-                })
-            })
-            put("generationConfig", buildJsonObject {
-                put("temperature", temperature)
-                if (jsonMode) put("responseMimeType", "application/json")
-            })
-        }.toString()
+        val body = buildGeminiBody(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            topP = topP,
+            maxTokens = maxTokens,
+            jsonMode = jsonMode,
+        ).toString()
 
         val url = profile.baseUrl.trimEnd('/') +
             "/models/" + profile.model + ":generateContent"
@@ -77,4 +78,30 @@ class GeminiTranslator(
     private companion object {
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+/** Gemini istek gövdesi; [maxTokens] null ise alan yazılmaz. */
+internal fun buildGeminiBody(
+    systemPrompt: String,
+    userPrompt: String,
+    temperature: Float,
+    topP: Float,
+    maxTokens: Int?,
+    jsonMode: Boolean,
+): kotlinx.serialization.json.JsonObject = buildJsonObject {
+    put("systemInstruction", buildJsonObject {
+        put("parts", buildJsonArray { add(buildJsonObject { put("text", systemPrompt) }) })
+    })
+    put("contents", buildJsonArray {
+        add(buildJsonObject {
+            put("role", "user")
+            put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
+        })
+    })
+    put("generationConfig", buildJsonObject {
+        put("temperature", temperature)
+        put("topP", topP)
+        if (maxTokens != null) put("maxOutputTokens", maxTokens)
+        if (jsonMode) put("responseMimeType", "application/json")
+    })
 }

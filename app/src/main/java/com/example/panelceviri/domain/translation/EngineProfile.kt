@@ -26,7 +26,12 @@ data class EngineProfile(
     val enabled: Boolean = true,
     val localApi: LocalApiMode = LocalApiMode.OPENAI_COMPATIBLE,
     val deepLxUrl: String = "",
+    /** Örnekleme sıcaklığı (0.0–1.5). Yalnızca LLM tiplerinde anlamlıdır. */
     val temperature: Float = 0.3f,
+    /** Nucleus sampling eşiği (0.1–1.0). Yalnızca LLM tiplerinde anlamlıdır. */
+    val topP: Float = 0.85f,
+    /** Yanıt için üst sınır; null ise sunucu varsayılanı kullanılır. */
+    val maxTokens: Int? = null,
     val systemPrompt: String = DEFAULT_TRANSLATION_SYSTEM_PROMPT,
     val maxConcurrentRequests: Int = 2,
     val createdAt: Long = 0L,
@@ -56,9 +61,11 @@ data class EngineProfile(
             } else {
                 ""
             },
-            temperature = temperature.coerceIn(0f, 2f),
+            temperature = temperature.coerceIn(0f, 1.5f),
+            topP = topP.coerceIn(0.1f, 1f),
+            maxTokens = maxTokens?.takeIf { it > 0 },
             systemPrompt = systemPrompt.trim().ifBlank { DEFAULT_TRANSLATION_SYSTEM_PROMPT },
-            maxConcurrentRequests = maxConcurrentRequests.coerceIn(1, 8),
+            maxConcurrentRequests = maxConcurrentRequests.coerceIn(1, 4),
         )
     }
 
@@ -117,6 +124,8 @@ data class EngineProfile(
         localApi = localApi,
         deepLxUrl = deepLxUrl,
         temperature = temperature,
+        topP = topP,
+        maxTokens = maxTokens,
         systemPrompt = systemPrompt,
         maxConcurrentRequests = maxConcurrentRequests,
         hasApiKey = !apiKey.isNullOrBlank(),
@@ -141,6 +150,8 @@ data class EngineProfileSummary(
     val localApi: LocalApiMode,
     val deepLxUrl: String,
     val temperature: Float,
+    val topP: Float,
+    val maxTokens: Int?,
     val systemPrompt: String,
     val maxConcurrentRequests: Int,
     val hasApiKey: Boolean,
@@ -159,6 +170,8 @@ data class EngineProfileDraft(
     val localApi: LocalApiMode = LocalApiMode.OPENAI_COMPATIBLE,
     val deepLxUrl: String = "",
     val temperature: Float = 0.3f,
+    val topP: Float = 0.85f,
+    val maxTokens: Int? = null,
     val systemPrompt: String = DEFAULT_TRANSLATION_SYSTEM_PROMPT,
     val maxConcurrentRequests: Int = 2,
     val apiKeyUpdate: ApiKeyUpdate = ApiKeyUpdate.Keep,

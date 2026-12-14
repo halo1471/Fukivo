@@ -74,6 +74,18 @@ class ExtensionSettingsStore @Inject constructor(
         }
     }
 
+    /** Yedek içe aktarımı için dil seçimlerini toplu değiştirir (eski anahtarlar temizlenir). */
+    suspend fun setSelectedLanguagesByExtension(selected: Map<String, Set<String>>) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences.asMap().keys
+                .filter { it.name.startsWith(LANGUAGES_KEY_PREFIX) }
+                .forEach { preferences.remove(it) }
+            selected.forEach { (pkgName, languages) ->
+                preferences[languagesKey(pkgName)] = languages
+            }
+        }
+    }
+
     /** NSFW uzantilarinin kaynaklari varsayilan olarak gizlidir. */
     val showNsfwSources: Flow<Boolean> = context.extensionSettingsDataStore.data.map { preferences ->
         preferences[SHOW_NSFW_SOURCES] ?: false
@@ -88,6 +100,13 @@ class ExtensionSettingsStore @Inject constructor(
     /** Favori kaynak kimlikleri: `<uzanti paketi>#<kaynak id>`. */
     val favoriteSources: Flow<Set<String>> = context.extensionSettingsDataStore.data.map { preferences ->
         preferences[FAVORITE_SOURCES] ?: emptySet()
+    }
+
+    /** Yedek içe aktarımı için favori kaynakları toplu değiştirir. */
+    suspend fun setFavoriteSources(keys: Set<String>) {
+        context.extensionSettingsDataStore.edit { preferences ->
+            preferences[FAVORITE_SOURCES] = keys
+        }
     }
 
     suspend fun toggleFavoriteSource(key: String) {

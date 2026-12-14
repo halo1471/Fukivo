@@ -85,6 +85,19 @@ class TranslationWebViewController @Inject constructor() {
         }
     }
 
+    /**
+     * Uygulama tamamen arka plana geçtiğinde (ON_STOP) çağrılır.
+     * `pauseTimers()` süreç genelini etkilediği için yalnızca bu durumda kullanılır.
+     */
+    fun onAppBackgrounded() {
+        runCatching { webView?.pauseTimers() }
+    }
+
+    /** Uygulama ön plana döndüğünde (ON_START) çağrılır. */
+    fun onAppForegrounded() {
+        runCatching { webView?.resumeTimers() }
+    }
+
     /** Doğrulama tamamlandı: çerezler korunarak bekleyen çeviri yeniden denenir. */
     fun completeVerification() {
         val pending = pendingVerification
@@ -146,6 +159,8 @@ class TranslationWebViewController @Inject constructor() {
                 "Çeviri WebView'i hazır değil. Uygulamayı yeniden başlatın.",
             )
             configure(view)
+            // Boşta onPause edilmiş örnek yeniden kullanıldığında sürdür.
+            runCatching { view.onResume() }
             lastDiagnostics = null
             try {
                 _state.value = TranslationWebViewState()
@@ -242,6 +257,9 @@ class TranslationWebViewController @Inject constructor() {
             while (isActive) {
                 delay(IDLE_CHECK_MS)
                 if (session.shouldRelease()) {
+                    // Boşta bırakma: yalnızca örnek bazlı onPause; pauseTimers
+                    // süreç genelini (Yakala/Cloudflare dahil) dondurduğu için kullanılmaz.
+                    runCatching { webView?.onPause() }
                     webView?.loadUrl("about:blank")
                     session.onPageLost()
                 }

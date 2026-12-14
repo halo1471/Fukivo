@@ -41,7 +41,9 @@ import com.example.panelceviri.data.repository.ReadingHistoryRepositoryImpl
 import com.example.panelceviri.data.repository.TrackedLibraryRepositoryImpl
 import com.example.panelceviri.data.settings.DataStoreReaderSettingsStore
 import com.example.panelceviri.data.settings.NavigationSettingsStore
+import com.example.panelceviri.data.settings.ThemePreferencesStore
 import com.example.panelceviri.data.settings.navigationSettingsDataStore
+import com.example.panelceviri.data.settings.themePreferencesDataStore
 import com.example.panelceviri.data.settings.readerSettingsDataStore
 import com.example.panelceviri.data.translation.AndroidKeystoreSecretCipher
 import com.example.panelceviri.data.translation.PrivateNetworkCleartextInterceptor
@@ -317,6 +319,12 @@ object AppModule {
     fun provideNavigationSettingsStore(
         @ApplicationContext context: Context,
     ): NavigationSettingsStore = NavigationSettingsStore(context.navigationSettingsDataStore)
+
+    @Provides
+    @Singleton
+    fun provideThemePreferencesStore(
+        @ApplicationContext context: Context,
+    ): ThemePreferencesStore = ThemePreferencesStore(context.themePreferencesDataStore)
 
     @Provides
     @Singleton

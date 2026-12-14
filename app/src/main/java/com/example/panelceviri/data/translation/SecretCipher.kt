@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.KeyStoreException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,6 +17,12 @@ import javax.crypto.spec.GCMParameterSpec
 interface SecretCipher {
     fun encrypt(plain: String): String
     fun decrypt(encoded: String): String
+
+    /**
+     * Bozuk anahtar kaydını temizler (Keystore2 kurtarma). Varsayılanı boştur;
+     * AndroidKeystore uygulaması alias'ı siler.
+     */
+    fun resetKey() {}
 }
 
 /**
@@ -45,8 +52,27 @@ class AndroidKeystoreSecretCipher(
         return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
     }
 
+    override fun resetKey() {
+        runCatching {
+            loadKeyStore().deleteEntry(alias)
+        }
+    }
+
+    private fun loadKeyStore(): KeyStore =
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+
     private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        try {
+            return getOrCreateKeyOnce()
+        } catch (_: KeyStoreException) {
+            // Bozuk Keystore kaydı: alias'ı temizleyip bir kez yeniden üret.
+            runCatching { loadKeyStore().deleteEntry(alias) }
+            return getOrCreateKeyOnce()
+        }
+    }
+
+    private fun getOrCreateKeyOnce(): SecretKey {
+        val keyStore = loadKeyStore()
         (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(

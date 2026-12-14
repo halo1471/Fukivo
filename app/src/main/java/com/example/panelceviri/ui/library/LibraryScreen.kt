@@ -95,6 +95,8 @@ fun DownloadsLibraryScreen(
     val genericError = stringResource(R.string.library_error_generic)
     val invalidMoveError = stringResource(R.string.library_error_invalid_move)
     val alreadyQueuedError = stringResource(R.string.library_error_already_queued)
+    val bulkScanSummaryText = stringResource(R.string.library_bulk_scan_summary)
+    val bulkTranslateSummaryText = stringResource(R.string.library_bulk_translate_summary)
 
     var showCreateFolder by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Folder?>(null) }
@@ -151,9 +153,13 @@ fun DownloadsLibraryScreen(
         val notice = state.notice ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(
             when (notice) {
-                LibraryNotice.INVALID_MOVE -> invalidMoveError
-                LibraryNotice.ALREADY_QUEUED -> alreadyQueuedError
-                LibraryNotice.OPERATION_FAILED -> genericError
+                LibraryNotice.InvalidMove -> invalidMoveError
+                LibraryNotice.AlreadyQueued -> alreadyQueuedError
+                LibraryNotice.OperationFailed -> genericError
+                is LibraryNotice.BulkScanSummary ->
+                    bulkScanSummaryText.format(notice.queued, notice.skipped)
+                is LibraryNotice.BulkTranslateSummary ->
+                    bulkTranslateSummaryText.format(notice.queued, notice.skipped)
             },
         )
         viewModel.clearNotice()

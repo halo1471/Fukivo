@@ -31,7 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.BuildConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -58,6 +61,21 @@ fun TranslationWebViewHost(
     val state by viewModel.controller.state.collectAsStateWithLifecycle()
     val controller = viewModel.controller
     val verifying = state.verificationRequired
+
+    // pauseTimers() süreç genelini etkilediğinden yalnızca tam arka planda (ON_STOP)
+    // çağrılır; ön plana dönüşte (ON_START) sürdürülür.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, controller) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> controller.onAppBackgrounded()
+                Lifecycle.Event.ON_START -> controller.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(enabled = verifying) {
         controller.cancelVerification()

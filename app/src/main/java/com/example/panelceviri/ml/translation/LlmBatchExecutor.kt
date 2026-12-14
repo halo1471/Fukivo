@@ -32,6 +32,8 @@ class LlmBatchExecutor(
         request: TranslationRequest,
         systemPrompt: String,
         temperature: Float,
+        topP: Float = 0.85f,
+        maxTokens: Int? = null,
     ): TranslationResult {
         val bubbles = request.bubbles.filter { request.includeSfx || !it.isSfx }
         if (bubbles.isEmpty()) {
@@ -45,7 +47,7 @@ class LlmBatchExecutor(
         var lastError: Throwable? = null
         repeat(2) {
             try {
-                val raw = callWithRetry(systemPrompt, userPrompt, temperature, jsonMode = true)
+                val raw = callWithRetry(systemPrompt, userPrompt, temperature, jsonMode = true, topP = topP, maxTokens = maxTokens)
                 val parsed = LlmBatchProtocol.parse(raw, expectedIds)
                 if (parsed != null) {
                     return TranslationResult(
@@ -62,7 +64,7 @@ class LlmBatchExecutor(
         }
 
         // Toplu ayristirma basarisiz: her baloncugu tek tek dene.
-        val fallback = translateIndividually(prepared, systemPrompt, temperature)
+        val fallback = translateIndividually(prepared, systemPrompt, temperature, topP, maxTokens)
         if (fallback.isNotEmpty()) {
             return TranslationResult(fallback, client.engineLabel)
         }
@@ -76,11 +78,13 @@ class LlmBatchExecutor(
         request: TranslationRequest,
         systemPrompt: String,
         temperature: Float,
+        topP: Float = 0.85f,
+        maxTokens: Int? = null,
     ): List<TranslationBubbleResult> = request.bubbles.map { bubble ->
         val single = request.copy(bubbles = listOf(bubble))
         val prompt = TranslationPromptBuilder.buildUserPrompt(single)
         runCatching {
-            val raw = callWithRetry(systemPrompt, prompt, temperature, jsonMode = false)
+            val raw = callWithRetry(systemPrompt, prompt, temperature, jsonMode = false, topP = topP, maxTokens = maxTokens)
             LlmBatchProtocol.parse(raw, listOf(bubble.id))?.firstOrNull()
         }.getOrNull() ?: TranslationBubbleResult(
             id = bubble.id,
@@ -94,12 +98,14 @@ class LlmBatchExecutor(
         userPrompt: String,
         temperature: Float,
         jsonMode: Boolean,
+        topP: Float = 0.85f,
+        maxTokens: Int? = null,
     ): String {
         var useJsonMode = jsonMode
         var attempt = 0
         while (true) {
             try {
-                return client.complete(systemPrompt, userPrompt, temperature, useJsonMode)
+                return client.complete(systemPrompt, userPrompt, temperature, useJsonMode, topP, maxTokens)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: TranslationHttpException) {

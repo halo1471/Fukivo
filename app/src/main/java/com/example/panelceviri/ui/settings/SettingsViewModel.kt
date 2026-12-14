@@ -1,10 +1,16 @@
 package com.example.panelceviri.ui.settings
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.settings.DownloadSettingsStore
 import com.example.panelceviri.data.settings.LibrarySettingsStore
+import com.example.panelceviri.data.settings.SettingsBackupManager
+import com.example.panelceviri.data.settings.ThemePreferencesStore
+import com.example.panelceviri.domain.theme.AppPalette
+import com.example.panelceviri.domain.theme.ThemeMode
+import com.example.panelceviri.domain.theme.ThemePreferences
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.data.updates.LibraryUpdateScheduler
 import com.example.panelceviri.domain.reader.ReaderSettings
@@ -35,7 +41,76 @@ class SettingsViewModel @Inject constructor(
     private val downloadSettingsStore: DownloadSettingsStore,
     private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
+    private val themePreferencesStore: ThemePreferencesStore,
+    private val settingsBackupManager: SettingsBackupManager,
 ) : ViewModel() {
+
+    private val _pendingImport = MutableStateFlow<String?>(null)
+    val pendingImport: StateFlow<String?> = _pendingImport.asStateFlow()
+
+    private val _backupMessage = MutableStateFlow<String?>(null)
+    val backupMessage: StateFlow<String?> = _backupMessage.asStateFlow()
+
+    fun clearBackupMessage() {
+        _backupMessage.value = null
+    }
+
+    /** SAF CreateDocument hedefi hazır: yedeği JSON olarak yazar. */
+    fun exportSettingsTo(uri: Uri) {
+        viewModelScope.launch {
+            _backupMessage.value = runCatching { settingsBackupManager.exportTo(uri) }
+                .fold(
+                    onSuccess = { "Ayarlar dışa aktarıldı." },
+                    onFailure = { "Ayarlar dışa aktarılamadı." },
+                )
+        }
+    }
+
+    /** SAF OpenDocument seçimi: dosyayı okur, onay için bekletir. */
+    fun prepareImport(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { settingsBackupManager.readText(uri) }
+                .onSuccess { text -> _pendingImport.value = text }
+                .onFailure { _backupMessage.value = "Yedek dosyası okunamadı." }
+        }
+    }
+
+    fun confirmImport() {
+        val text = _pendingImport.value ?: return
+        _pendingImport.value = null
+        viewModelScope.launch {
+            _backupMessage.value = runCatching { settingsBackupManager.importJson(text) }
+                .fold(
+                    onSuccess = { "Ayarlar içe aktarıldı. API anahtarlarınız korundu." },
+                    onFailure = { "Ayarlar içe aktarılamadı; dosya geçersiz olabilir." },
+                )
+        }
+    }
+
+    fun dismissPendingImport() {
+        _pendingImport.value = null
+    }
+
+    val themePreferences = themePreferencesStore.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemePreferences.DEFAULTS)
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            runCatching { themePreferencesStore.save(themePreferences.value.copy(mode = mode)) }
+        }
+    }
+
+    fun setThemePalette(palette: AppPalette) {
+        viewModelScope.launch {
+            runCatching { themePreferencesStore.save(themePreferences.value.copy(palette = palette)) }
+        }
+    }
+
+    fun setAmoledBlack(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { themePreferencesStore.save(themePreferences.value.copy(amoledBlack = enabled)) }
+        }
+    }
 
     /** "Yedek dedektörü kullan" zorlama anahtarı; varsayılan false. */
     val useFallbackDetector: StateFlow<Boolean> = detectionSettingsStore.useFallbackDetector

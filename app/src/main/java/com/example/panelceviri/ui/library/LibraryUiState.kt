@@ -54,8 +54,14 @@ fun chapterAvailability(
         sourceInstalled = chapterSourceInstalled(chapter, installedPackageNames),
     )
 
-enum class LibraryNotice {
-    INVALID_MOVE,
-    OPERATION_FAILED,
-    ALREADY_QUEUED,
+sealed interface LibraryNotice {
+    data object InvalidMove : LibraryNotice
+    data object OperationFailed : LibraryNotice
+    data object AlreadyQueued : LibraryNotice
+
+    /** Toplu tarama özeti: [queued] kuyruğa alındı, [skipped] zaten taranmış atlandı. */
+    data class BulkScanSummary(val queued: Int, val skipped: Int) : LibraryNotice
+
+    /** Toplu çeviri özeti: [queued] kuyruğa alındı, [skipped] zaten çevrilmiş atlandı. */
+    data class BulkTranslateSummary(val queued: Int, val skipped: Int) : LibraryNotice
 }

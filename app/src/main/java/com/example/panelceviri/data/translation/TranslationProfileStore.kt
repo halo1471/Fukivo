@@ -13,7 +13,9 @@ import com.example.panelceviri.domain.translation.EngineProfileDraft
 import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.domain.translation.LocalApiMode
 import com.example.panelceviri.domain.translation.TranslationEngineType
+import java.security.KeyStoreException
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -47,27 +49,30 @@ class TranslationProfileStore(
 
     val profiles: Flow<List<EngineProfile>> = dataStore.data
         .catch { emit(emptyPreferences()) }
-        .map { preferences -> preferences.decodeProfiles() }
+        .map { preferences -> preferences.decodeProfilesOrNull() ?: throw CorruptedSecretException() }
+        .catch { cause ->
+            if (cause is CorruptedSecretException) {
+                // Keystore2 kurtarma: bozuk blob + alias temizlenir, depo çökmeden açılır.
+                recoverCorruptedSecret()
+                emit(emptyList())
+            } else {
+                throw cause
+            }
+        }
 
     val summaries: Flow<List<EngineProfileSummary>> = profiles.map { list ->
         list.map { it.toSummary() }
     }
 
     suspend fun getProfile(id: String): EngineProfile? =
-        dataStore.data.catch { emit(emptyPreferences()) }
-            .map { it.decodeProfiles() }
-            .first()
-            .firstOrNull { it.id == id }
+        profiles.first().firstOrNull { it.id == id }
 
     /**
      * Taslaktan profil olusturur/gunceller. Var olan profil varsa ve
      * [EngineProfileDraft.apiKeyUpdate] `Keep` ise kayitli anahtar korunur.
      */
     suspend fun upsert(draft: EngineProfileDraft): EngineProfile {
-        val current = dataStore.data.catch { emit(emptyPreferences()) }
-            .map { it.decodeProfiles() }
-            .first()
-            .toMutableList()
+        val current = profiles.first().toMutableList()
 
         val id = draft.id ?: UUID.randomUUID().toString()
         val existing = current.firstOrNull { it.id == id }
@@ -89,6 +94,8 @@ class TranslationProfileStore(
             localApi = draft.localApi,
             deepLxUrl = draft.deepLxUrl,
             temperature = draft.temperature,
+            topP = draft.topP,
+            maxTokens = draft.maxTokens,
             systemPrompt = draft.systemPrompt,
             maxConcurrentRequests = draft.maxConcurrentRequests,
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -101,16 +108,12 @@ class TranslationProfileStore(
     }
 
     suspend fun delete(id: String) {
-        val current = dataStore.data.catch { emit(emptyPreferences()) }
-            .map { it.decodeProfiles() }
-            .first()
+        val current = profiles.first()
         persist(current.filterNot { it.id == id })
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) {
-        val current = dataStore.data.catch { emit(emptyPreferences()) }
-            .map { it.decodeProfiles() }
-            .first()
+        val current = profiles.first()
             .map { if (it.id == id) it.copy(enabled = enabled) else it }
         persist(current)
     }
@@ -122,13 +125,36 @@ class TranslationProfileStore(
         dataStore.edit { preferences -> preferences[PROFILES_BLOB_KEY] = encrypted }
     }
 
-    private fun Preferences.decodeProfiles(): List<EngineProfile> {
+    /**
+     * Şifreli blobu çözer. AEAD/KeyStore bozulmasında null döner; çağıran
+     * akış [recoverCorruptedSecret] ile temizleyip boş depoyla devam eder.
+     * Diğer hatalar geriye dönük davranışla boş listeye düşer.
+     */
+    private fun Preferences.decodeProfilesOrNull(): List<EngineProfile>? {
         val raw = this[PROFILES_BLOB_KEY] ?: return emptyList()
+        val plain = try {
+            cipher.decrypt(raw)
+        } catch (_: AEADBadTagException) {
+            return null
+        } catch (_: KeyStoreException) {
+            return null
+        } catch (_: Throwable) {
+            return emptyList()
+        }
         return runCatching {
-            val plain = cipher.decrypt(raw)
             profileJson.decodeFromString<List<EngineProfileDto>>(plain).map { it.toDomain() }
         }.getOrDefault(emptyList())
     }
+
+    /** Bozuk şifreli kaydı ve Keystore alias'ını temizler; yeni depo açılabilir. */
+    private suspend fun recoverCorruptedSecret() {
+        runCatching { cipher.resetKey() }
+        runCatching {
+            dataStore.edit { preferences -> preferences.remove(PROFILES_BLOB_KEY) }
+        }
+    }
+
+    private class CorruptedSecretException : Exception("Şifreli profil verisi bozuk.")
 }
 
 @Serializable
@@ -144,6 +170,8 @@ private data class EngineProfileDto(
     val localApi: String = "OPENAI_COMPATIBLE",
     val deepLxUrl: String = "",
     val temperature: Float = 0.3f,
+    val topP: Float = 0.85f,
+    val maxTokens: Int? = null,
     val systemPrompt: String = "",
     val maxConcurrentRequests: Int = 2,
     val createdAt: Long = 0L,
@@ -161,6 +189,8 @@ private fun EngineProfile.toDto(): EngineProfileDto = EngineProfileDto(
     localApi = localApi.name,
     deepLxUrl = deepLxUrl,
     temperature = temperature,
+    topP = topP,
+    maxTokens = maxTokens,
     systemPrompt = systemPrompt,
     maxConcurrentRequests = maxConcurrentRequests,
     createdAt = createdAt,
@@ -180,6 +210,8 @@ private fun EngineProfileDto.toDomain(): EngineProfile = EngineProfile(
         .getOrDefault(LocalApiMode.OPENAI_COMPATIBLE),
     deepLxUrl = deepLxUrl,
     temperature = temperature,
+    topP = topP,
+    maxTokens = maxTokens,
     systemPrompt = systemPrompt,
     maxConcurrentRequests = maxConcurrentRequests,
     createdAt = createdAt,

@@ -159,13 +159,35 @@ class LibraryViewModel @Inject constructor(
     fun clearChapterDetection(chapterId: Long) =
         enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
 
-    /** Seçili bölümleri toplu tarar (kuyruk tekilleştirir). */
-    fun bulkScanChapters() =
-        enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN)
+    /**
+     * Seçili bölümleri toplu tarar; zaten ANALYZED/TRANSLATED olanları atlar.
+     * Hepsi atlanmışsa kuyruğa hiçbir şey eklemez ve özet Snackbar gösterir.
+     */
+    fun bulkScanChapters() {
+        val partition = partitionBulkScan(uiState.value.chapters, selectedChapterIds.value.toSet())
+        viewModelScope.launch {
+            val queued = enqueueMany(
+                partition.toQueue,
+                com.example.panelceviri.data.analysis.TranslationQueueMode.SCAN,
+            )
+            notice.value = LibraryNotice.BulkScanSummary(queued, partition.skippedCount)
+        }
+    }
 
-    /** Seçili bölümleri toplu çeviri kuyruğuna alır (gerçek çeviri hattı). */
-    fun bulkTranslateChapters() =
-        enqueueChapters(selectedChapterIds.value, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
+    /**
+     * Seçili bölümleri toplu çeviri kuyruğuna alır; zaten TRANSLATED olanları
+     * atlar. ANALYZED bölümler OCR yeniden çalıştırılmadan doğrudan çeviriye gider.
+     */
+    fun bulkTranslateChapters() {
+        val partition = partitionBulkTranslate(uiState.value.chapters, selectedChapterIds.value.toSet())
+        viewModelScope.launch {
+            val queued = enqueueMany(
+                partition.toQueue,
+                com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE,
+            )
+            notice.value = LibraryNotice.BulkTranslateSummary(queued, partition.skippedCount)
+        }
+    }
 
     fun bulkDeleteChapters() {
         val ids = selectedChapterIds.value.toSet()
@@ -198,7 +220,7 @@ class LibraryViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             val added = runCatching { translationQueue.enqueue(chapterId, mode) }.getOrDefault(false)
-            if (!added) notice.value = LibraryNotice.ALREADY_QUEUED
+            if (!added) notice.value = LibraryNotice.AlreadyQueued
         }
     }
 
@@ -208,10 +230,21 @@ class LibraryViewModel @Inject constructor(
     ) {
         if (chapterIds.isEmpty()) return
         viewModelScope.launch {
-            chapterIds.forEach { chapterId ->
-                runCatching { translationQueue.enqueue(chapterId, mode) }
-            }
+            enqueueMany(chapterIds, mode)
         }
+    }
+
+    /** Verilen bölümleri kuyruğa alır; gerçekten eklenen sayısı döner (kuyruk tekilleştirmesi sonrası). */
+    private suspend fun enqueueMany(
+        chapterIds: Collection<Long>,
+        mode: com.example.panelceviri.data.analysis.TranslationQueueMode,
+    ): Int {
+        var added = 0
+        chapterIds.forEach { chapterId ->
+            val ok = runCatching { translationQueue.enqueue(chapterId, mode) }.getOrDefault(false)
+            if (ok) added++
+        }
+        return added
     }
 
     fun renameChapter(chapterId: Long, newName: String) {
@@ -243,9 +276,9 @@ class LibraryViewModel @Inject constructor(
             try {
                 action()
             } catch (_: InvalidMoveException) {
-                notice.value = LibraryNotice.INVALID_MOVE
+                notice.value = LibraryNotice.InvalidMove
             } catch (_: Throwable) {
-                notice.value = LibraryNotice.OPERATION_FAILED
+                notice.value = LibraryNotice.OperationFailed
             }
         }
     }

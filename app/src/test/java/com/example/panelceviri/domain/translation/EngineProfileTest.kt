@@ -83,12 +83,16 @@ class EngineProfileTest {
             baseUrl = " https://api.openai.com/v1/ ",
             model = " ",
             temperature = 9f,
+            topP = 5f,
+            maxTokens = 0,
             maxConcurrentRequests = 99,
         ).normalized()
         assertEquals("OpenAI uyumlu", profile.name)
         assertEquals("https://api.openai.com/v1", profile.baseUrl)
         assertEquals("gpt-4o-mini", profile.model)
-        assertEquals(2f, profile.temperature)
-        assertEquals(8, profile.maxConcurrentRequests)
+        assertEquals(1.5f, profile.temperature)
+        assertEquals(1f, profile.topP)
+        assertEquals(null, profile.maxTokens)
+        assertEquals(4, profile.maxConcurrentRequests)
     }
 }

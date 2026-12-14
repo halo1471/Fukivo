@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.example.panelceviri.MainActivity
 import com.example.panelceviri.R
 import com.example.panelceviri.data.download.ForegroundTracker
+import com.example.panelceviri.data.download.ServiceWakeLock
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +44,7 @@ class TranslationForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sawWork = false
+    private val wakeLock = ServiceWakeLock(this, "PanelCeviri:TranslationQueue")
 
     override fun onCreate() {
         super.onCreate()
@@ -57,17 +59,27 @@ class TranslationForegroundService : Service() {
             stopSelf()
             return
         }
+        wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
         scope.launch {
-            latestStatus.collect { text ->
-                if (text.isNotBlank()) sawWork = true
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                runCatching { manager.notify(NOTIFICATION_ID, buildNotification(text)) }
+            try {
+                latestStatus.collect { text ->
+                    if (text.isNotBlank()) {
+                        sawWork = true
+                        // Aktif iş sürerken wake lock timeout'unu tazele.
+                        wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
+                    }
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    runCatching { manager.notify(NOTIFICATION_ID, buildNotification(text)) }
+                }
+            } finally {
+                wakeLock.release()
             }
         }
         scope.launch {
             queue.entries.collect { entries ->
                 if (entries.values.any { it.active }) sawWork = true
                 if (sawWork && entries.values.none { it.active }) {
+                    wakeLock.release()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -88,6 +100,7 @@ class TranslationForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        wakeLock.release()
         scope.cancel()
         super.onDestroy()
     }
@@ -141,7 +154,9 @@ class TranslationForegroundService : Service() {
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setProgress(0, 0, true)
             .addAction(0, getString(R.string.capture_cancel), cancelIntent)
             .build()
     }

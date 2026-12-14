@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -73,6 +75,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
@@ -115,8 +119,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-/** Yakınlaştırma üst sınırı. */
-private const val MAX_SCALE = 5f
+/** Yakınlaştırma sınırları [ReaderZoomPan] içinde tanımlıdır (1x–4x). */
 
 /** Tek bir sayfa için çözülecek en büyük yükseklik (piksel). */
 private const val MAX_DECODE_HEIGHT_PX = 4096
@@ -208,6 +211,7 @@ fun ReaderScreen(
     }
     DisposableEffect(target) {
         onDispose {
+            viewModel.flushReadingProgressNow()
             viewModel.cancelPrefetch()
             viewModel.setShowOriginalWhilePressed(false)
         }
@@ -325,6 +329,7 @@ fun ReaderScreen(
     var restoreCompleted by remember(readerKey, effectiveMode) { mutableStateOf(false) }
     LaunchedEffect(effectiveMode, readerKey, state.pages.isNotEmpty(), restoreCompleted) {
         if (restoreCompleted || state.pages.isEmpty() || state.isLoading) return@LaunchedEffect
+        viewModel.setRestoringProgress(true)
         val targetIndex = state.currentIndex.coerceIn(0, state.pages.lastIndex)
         when (effectiveMode) {
             ReaderReadingMode.PAGED_LTR, ReaderReadingMode.PAGED_RTL ->
@@ -336,6 +341,7 @@ fun ReaderScreen(
             else -> listState.scrollToItem(targetIndex)
         }
         restoreCompleted = true
+        viewModel.setRestoringProgress(false)
     }
     LaunchedEffect(listState, effectiveMode, restoreCompleted) {
         if (!restoreCompleted || isPaged) return@LaunchedEffect
@@ -368,10 +374,10 @@ fun ReaderScreen(
         }
     }
 
-    fun navigateRelativePage(delta: Int) {
+    fun jumpToPage(targetIndexRaw: Int) {
         val current = state
         if (current.pageCount <= 0) return
-        val targetIndex = (current.currentIndex + delta).coerceIn(0, current.pageCount - 1)
+        val targetIndex = targetIndexRaw.coerceIn(0, current.pageCount - 1)
         if (targetIndex == current.currentIndex) return
         val animate = settings.transitionAnimation != ReaderTransitionAnimation.NONE
         scope.launch {
@@ -397,6 +403,12 @@ fun ReaderScreen(
                 }
             }
         }
+    }
+
+    fun navigateRelativePage(delta: Int) {
+        val current = state
+        if (current.pageCount <= 0) return
+        jumpToPage(current.currentIndex + delta)
     }
 
     fun handleReaderAction(action: ReaderTapAction) {
@@ -511,7 +523,16 @@ fun ReaderScreen(
         view.keepScreenOn = settings.keepScreenOn
         onDispose { view.keepScreenOn = false }
     }
-    PanelCeviriTheme(darkTheme = readerDark, dynamicColor = false) {
+    PanelCeviriTheme(
+        preferences = com.example.panelceviri.domain.theme.ThemePreferences(
+            mode = if (readerDark) {
+                com.example.panelceviri.domain.theme.ThemeMode.DARK
+            } else {
+                com.example.panelceviri.domain.theme.ThemeMode.LIGHT
+            },
+            palette = com.example.panelceviri.domain.theme.AppPalette.DEFAULT,
+        ),
+    ) {
         Scaffold(
             modifier = modifier.fillMaxSize(),
             containerColor = readerBackground,
@@ -637,7 +658,7 @@ fun ReaderScreen(
                                     state = horizontalPagerState,
                                     modifier = Modifier.fillMaxSize(),
                                     reverseLayout = effectiveMode == ReaderReadingMode.PAGED_RTL,
-                                    userScrollEnabled = settings.disableZoom || activePagerScale <= 1.01f,
+                                    userScrollEnabled = settings.disableZoom || ReaderZoomPan.isScrollEnabled(activePagerScale),
                                     beyondViewportPageCount = 1,
                                     key = { pageIndex -> state.pages[pageIndex].id },
                                 ) { pageIndex ->
@@ -674,7 +695,7 @@ fun ReaderScreen(
                                 VerticalPager(
                                     state = verticalPagerState,
                                     modifier = Modifier.fillMaxSize(),
-                                    userScrollEnabled = settings.disableZoom || activePagerScale <= 1.01f,
+                                    userScrollEnabled = settings.disableZoom || ReaderZoomPan.isScrollEnabled(activePagerScale),
                                     beyondViewportPageCount = 1,
                                     key = { pageIndex -> state.pages[pageIndex].id },
                                 ) { pageIndex ->
@@ -715,6 +736,7 @@ fun ReaderScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(0.dp),
                                     verticalArrangement = Arrangement.spacedBy(stripSpacing),
+                                    userScrollEnabled = settings.disableZoom || ReaderZoomPan.isScrollEnabled(activePagerScale),
                                 ) {
                                     items(
                                         items = state.pages,
@@ -737,6 +759,11 @@ fun ReaderScreen(
                                             showOriginalWhilePressed = state.showOriginalWhilePressed,
                                             onPressChange = { shown -> viewModel.setShowOriginalWhilePressed(shown) },
                                             overlayFont = state.translationSettings.overlayFont,
+                                            onScaleChanged = { scale ->
+                                                if (page.position == state.currentIndex) {
+                                                    activePagerScale = scale
+                                                }
+                                            },
                                         )
                                     }
 
@@ -796,6 +823,17 @@ fun ReaderScreen(
                             color = Color.White,
                         )
                     }
+                }
+
+                // Hızlı kaydırma çubuğu (#45): yalnızca araç çubuğu açıkken ve
+                // birden çok sayfa varken çizilir; gizliyken dokunma almaz.
+                if (state.toolbarVisible && state.pageCount > 1) {
+                    ReaderFastScrubber(
+                        currentIndex = state.currentIndex,
+                        pageCount = state.pageCount,
+                        onPageSelected = { pageIndex -> jumpToPage(pageIndex) },
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
                 }
 
                 if (settings.showPageNumber && !state.isLoading && state.error == null &&
@@ -1070,6 +1108,9 @@ private fun ZoomablePage(
         val widthPx = (containerWidthPx * widthFraction).toInt().coerceAtLeast(1)
 
         var scale by remember(page.path) { mutableFloatStateOf(1f) }
+        var panOffset by remember(page.path) { mutableStateOf(Offset.Zero) }
+        // Pinch/pan aktifken basılı tutma gösterimi anında iptal edilir (#44).
+        val transformActive = remember(page.path) { mutableStateOf(false) }
         var retryKey by remember(page.path) { mutableIntStateOf(0) }
         // Sayfa genişliği/yüksekliği henüz bilinmiyorsa (0 ise) yüklenen
         // painter'ın gerçek boyutu yedek olarak kullanılır (#40).
@@ -1086,7 +1127,10 @@ private fun ZoomablePage(
         val overlayPageWidth = page.width.takeIf { it > 0 } ?: loadedIntrinsic?.first ?: 0
         val overlayPageHeight = page.height.takeIf { it > 0 } ?: loadedIntrinsic?.second ?: 0
         LaunchedEffect(settings.disableZoom) {
-            if (settings.disableZoom) scale = 1f
+            if (settings.disableZoom) {
+                scale = 1f
+                panOffset = Offset.Zero
+            }
         }
         LaunchedEffect(scale, page.path) {
             onScaleChanged(scale)
@@ -1119,7 +1163,12 @@ private fun ZoomablePage(
                 .align(Alignment.Center)
                 .fillMaxWidth(widthFraction)
                 .then(if (pagerFit) Modifier.fillMaxHeight() else Modifier)
-                .graphicsLayer(scaleX = scale * cropFactor, scaleY = scale * cropFactor)
+                .graphicsLayer(
+                    scaleX = scale * cropFactor,
+                    scaleY = scale * cropFactor,
+                    translationX = panOffset.x,
+                    translationY = panOffset.y,
+                )
                 .pointerInput(page.path, settings.disableZoom, settings.disableDoubleTapZoom) {
                     detectTapGestures(
                         onTap = { offset ->
@@ -1134,7 +1183,24 @@ private fun ZoomablePage(
                             }
                         },
                         onDoubleTap = if (!settings.disableZoom && !settings.disableDoubleTapZoom) {
-                            { scale = if (scale > 1f) 1f else 2f }
+                            { tap ->
+                                if (scale > ReaderZoomPan.SCROLL_ENABLED_MAX_SCALE) {
+                                    scale = ReaderZoomPan.MIN_SCALE
+                                    panOffset = Offset.Zero
+                                } else {
+                                    val target = ReaderZoomPan.DOUBLE_TAP_SCALE
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val moved = ReaderZoomPan.translationForZoom(
+                                        panOffset, scale, target, tap, center,
+                                    )
+                                    panOffset = ReaderZoomPan.clampPan(
+                                        moved,
+                                        Size(size.width.toFloat(), size.height.toFloat()),
+                                        target,
+                                    )
+                                    scale = target
+                                }
+                            }
                         } else {
                             null
                         },
@@ -1142,21 +1208,49 @@ private fun ZoomablePage(
                 }
                 .then(
                     if (!settings.disableZoom) {
-                        Modifier.pointerInput(page.path) {
-                            // Yalnızca iki parmaklı yakınlaştırmayı tüket; tek parmak
-                            // dikey kaydırma LazyColumn'a kalsın.
+                        Modifier.pointerInput(page.path, settings.disableZoom) {
+                            // Serbest yakınlaştırma (#44): centroid pivotlu pinch-zoom
+                            // (1x–4x) + yakınken tek parmak pan. Ölçek 1x'te tek parmak
+                            // dikey kaydırma LazyColumn'a kalır.
                             awaitEachGesture {
                                 var event = awaitPointerEvent()
                                 while (event.changes.any { it.pressed }) {
-                                    if (event.changes.count { it.pressed } >= 2) {
-                                        val zoomChange = event.calculateZoom()
-                                        if (zoomChange != 1f) {
-                                            scale = (scale * zoomChange).coerceIn(1f, MAX_SCALE)
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val layoutSize = Size(size.width.toFloat(), size.height.toFloat())
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    when {
+                                        pressedCount >= 2 -> {
+                                            transformActive.value = true
+                                            val centroid = event.calculateCentroid()
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val newScale = ReaderZoomPan.clampScale(scale * zoomChange)
+                                            val zoomed = ReaderZoomPan.translationForZoom(
+                                                panOffset, scale, newScale, centroid, center,
+                                            )
+                                            panOffset = ReaderZoomPan.clampPan(
+                                                zoomed + panChange, layoutSize, newScale,
+                                            )
+                                            scale = newScale
+                                            event.changes.forEach { it.consume() }
                                         }
-                                        event.changes.forEach { it.consume() }
+                                        pressedCount == 1 &&
+                                            scale > ReaderZoomPan.SCROLL_ENABLED_MAX_SCALE -> {
+                                            transformActive.value = true
+                                            panOffset = ReaderZoomPan.clampPan(
+                                                panOffset + event.calculatePan(), layoutSize, scale,
+                                            )
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        else -> Unit
                                     }
                                     event = awaitPointerEvent()
+                                    if (event.changes.none { it.pressed }) {
+                                        transformActive.value = false
+                                        break
+                                    }
                                 }
+                                transformActive.value = false
                             }
                         }
                     } else {
@@ -1196,6 +1290,8 @@ private fun ZoomablePage(
                                                     awaitPointerEvent(PointerEventPass.Initial)
                                                 }
                                             } catch (timeout: PointerEventTimeoutCancellationException) {
+                                                // Pan/zoom başladıysa basılı tutma gösterimini açma.
+                                                if (transformActive.value) break
                                                 if (tracker.timerFired()) {
                                                     shownByTimer = true
                                                     suppressTapAfterHold.value = true
@@ -1204,6 +1300,8 @@ private fun ZoomablePage(
                                                 continue
                                             }
                                         }
+                                        // Pan/zoom sırasında basılı tutma iptal (finally gizler).
+                                        if (transformActive.value) break
                                         val change = event.changes.firstOrNull { it.id == down.id }
                                             ?: break
                                         if (!change.pressed) {

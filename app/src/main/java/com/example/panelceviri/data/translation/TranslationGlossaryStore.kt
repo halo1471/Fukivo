@@ -36,6 +36,31 @@ class TranslationGlossaryStore(
 
     suspend fun get(key: ReaderSeriesKey): Map<String, String> = observe(key).first()
 
+    /** Ayar yedeği için tüm sözlükleri döner (seri storageKey -> terimler). */
+    suspend fun all(): Map<String, Map<String, String>> = dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences.decode() }
+        .first()
+
+    /** Ayar yedeği içe aktarımı için sözlüklerin tamamını değiştirir. */
+    suspend fun replaceAll(all: Map<String, Map<String, String>>) {
+        dataStore.edit { preferences ->
+            val clean = all.entries
+                .mapNotNull { (seriesKey, terms) ->
+                    val cleanTerms = terms.entries
+                        .mapNotNull { (source, target) ->
+                            val s = source.trim()
+                            val t = target.trim()
+                            if (s.isEmpty() || t.isEmpty()) null else s to t
+                        }
+                        .toMap()
+                    if (cleanTerms.isEmpty()) null else seriesKey to cleanTerms
+                }
+                .toMap()
+            preferences[GLOSSARY_KEY] = glossaryJson.encodeToString(clean)
+        }
+    }
+
     suspend fun upsert(key: ReaderSeriesKey, source: String, target: String) {
         val cleanSource = source.trim()
         val cleanTarget = target.trim()

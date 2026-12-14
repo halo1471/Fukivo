@@ -343,8 +343,11 @@ class OnnxBubbleDetector @Inject constructor(
                 val env = OrtEnvironment.getEnvironment()
                 environment = env
                 val bytes = context.assets.open(MODEL_ASSET).use { it.readBytes() }
+                // Pil optimizasyonu (#56): ONNX iş parçacığı sayısını sınırla.
                 val options = OrtSession.SessionOptions()
-                env.createSession(bytes, options).also { session = it }
+                options.setIntraOpNumThreads(INTRA_OP_THREADS)
+                options.setInterOpNumThreads(INTER_OP_THREADS)
+                options.use { env.createSession(bytes, it) }.also { session = it }
             }.getOrNull()
             created
         }
@@ -359,6 +362,8 @@ class OnnxBubbleDetector @Inject constructor(
         const val LABELS_ASSET = "bubble_labels.txt"
         const val DEFAULT_INPUT_SIZE = 640
         const val MIN_BOX_PX = 8
+        const val INTRA_OP_THREADS = 2
+        const val INTER_OP_THREADS = 1
 
         val DEFAULT_CLASS_LABELS: List<String> = listOf("bubble", "text_bubble", "text_free")
     }

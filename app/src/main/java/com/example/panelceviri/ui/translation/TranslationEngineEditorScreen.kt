@@ -226,34 +226,73 @@ fun TranslationEngineEditorScreen(
             }
 
             if (draft.type.isLlm) {
-                OutlinedTextField(
-                    value = draft.systemPrompt,
-                    onValueChange = { value -> viewModel.updateDraft { it.copy(systemPrompt = value) } },
-                    label = { Text("Sistem istemi") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                )
-                Text(
-                    text = "Sıcaklık: ${"%.1f".format(draft.temperature)}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Slider(
-                    value = draft.temperature,
-                    onValueChange = { value -> viewModel.updateDraft { it.copy(temperature = value) } },
-                    valueRange = 0f..1.5f,
-                )
-                Text(
-                    text = "Eş zamanlı istek: ${draft.maxConcurrentRequests}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Slider(
-                    value = draft.maxConcurrentRequests.toFloat(),
-                    onValueChange = { value ->
-                        viewModel.updateDraft { it.copy(maxConcurrentRequests = value.roundToInt()) }
-                    },
-                    valueRange = 1f..8f,
-                    steps = 6,
-                )
+                var advancedExpanded by remember { mutableStateOf(false) }
+                TextButton(onClick = { advancedExpanded = !advancedExpanded }) {
+                    Text(
+                        text = "Gelişmiş API Ayarları " + if (advancedExpanded) "▲" else "▼",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                if (advancedExpanded) {
+                    OutlinedTextField(
+                        value = draft.systemPrompt,
+                        onValueChange = { value -> viewModel.updateDraft { it.copy(systemPrompt = value) } },
+                        label = { Text("Özel sistem prompt'u") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                    )
+                    TextButton(
+                        onClick = {
+                            viewModel.updateDraft { it.copy(systemPrompt = defaultSystemPrompt) }
+                        },
+                    ) {
+                        Text("Varsayılan profesyonel prompt'u yükle")
+                    }
+                    Text(
+                        text = "Sıcaklık: ${"%.2f".format(draft.temperature)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Slider(
+                        value = draft.temperature,
+                        onValueChange = { value -> viewModel.updateDraft { it.copy(temperature = value) } },
+                        valueRange = 0f..1.5f,
+                    )
+                    Text(
+                        text = "Top P: ${"%.2f".format(draft.topP)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Slider(
+                        value = draft.topP,
+                        onValueChange = { value -> viewModel.updateDraft { it.copy(topP = value) } },
+                        valueRange = 0.1f..1.0f,
+                    )
+                    OutlinedTextField(
+                        value = draft.maxTokens?.toString().orEmpty(),
+                        onValueChange = { value ->
+                            val digits = value.filter { it.isDigit() }
+                            val parsed = digits.toIntOrNull()?.takeIf { it > 0 }
+                            viewModel.updateDraft { it.copy(maxTokens = parsed) }
+                        },
+                        label = { Text("Max Tokens (boş = sunucu varsayılanı)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        ),
+                    )
+                    Text(
+                        text = "Eş zamanlı istek: ${draft.maxConcurrentRequests}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Slider(
+                        value = draft.maxConcurrentRequests.toFloat(),
+                        onValueChange = { value ->
+                            viewModel.updateDraft { it.copy(maxConcurrentRequests = value.roundToInt()) }
+                        },
+                        valueRange = 1f..4f,
+                        steps = 2,
+                    )
+                }
             }
 
             if (draft.type == TranslationEngineType.MLKIT_OFFLINE) {

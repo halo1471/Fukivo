@@ -27,41 +27,31 @@ class OpenAiTranslator(
     private val executor = LlmBatchExecutor(this)
 
     override suspend fun translate(request: TranslationRequest): TranslationResult =
-        executor.translate(request, profile.systemPrompt, profile.temperature)
+        executor.translate(
+            request,
+            profile.systemPrompt,
+            profile.temperature,
+            profile.topP,
+            profile.maxTokens,
+        )
 
     override suspend fun complete(
         systemPrompt: String,
         userPrompt: String,
         temperature: Float,
         jsonMode: Boolean,
+        topP: Float,
+        maxTokens: Int?,
     ): String {
-        val body = buildJsonObject {
-            put("model", profile.model)
-            put("temperature", temperature)
-            put(
-                "messages",
-                buildJsonArray {
-                    add(
-                        buildJsonObject {
-                            put("role", "system")
-                            put("content", systemPrompt)
-                        },
-                    )
-                    add(
-                        buildJsonObject {
-                            put("role", "user")
-                            put("content", userPrompt)
-                        },
-                    )
-                },
-            )
-            if (jsonMode) {
-                put(
-                    "response_format",
-                    buildJsonObject { put("type", "json_object") },
-                )
-            }
-        }.toString()
+        val body = buildOpenAiChatBody(
+            model = profile.model,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            topP = topP,
+            maxTokens = maxTokens,
+            jsonMode = jsonMode,
+        ).toString()
 
         val builder = Request.Builder()
             .url(profile.baseUrl.trimEnd('/') + "/chat/completions")
@@ -80,5 +70,44 @@ class OpenAiTranslator(
 
     private companion object {
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+/** OpenAI uyumlu istek gövdesi; [maxTokens] null ise alan yazılmaz. */
+internal fun buildOpenAiChatBody(
+    model: String,
+    systemPrompt: String,
+    userPrompt: String,
+    temperature: Float,
+    topP: Float,
+    maxTokens: Int?,
+    jsonMode: Boolean,
+): kotlinx.serialization.json.JsonObject = buildJsonObject {
+    put("model", model)
+    put("temperature", temperature)
+    put("top_p", topP)
+    if (maxTokens != null) put("max_tokens", maxTokens)
+    put(
+        "messages",
+        buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                },
+            )
+            add(
+                buildJsonObject {
+                    put("role", "user")
+                    put("content", userPrompt)
+                },
+            )
+        },
+    )
+    if (jsonMode) {
+        put(
+            "response_format",
+            buildJsonObject { put("type", "json_object") },
+        )
     }
 }

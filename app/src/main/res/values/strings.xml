@@ -52,6 +52,8 @@
     <string name="library_error_generic">İşlem tamamlanamadı.</string>
     <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
     <string name="library_error_already_queued">Bölüm zaten kuyrukta.</string>
+    <string name="library_bulk_scan_summary">%1$d bölüm kuyruğa alındı, %2$d zaten taranmış atlandı.</string>
+    <string name="library_bulk_translate_summary">%1$d bölüm kuyruğa alındı, %2$d zaten çevrilmiş atlandı.</string>
 
     <string name="capture_url_hint">https://…</string>
     <string name="capture_url_label">Bölüm URL\'si</string>

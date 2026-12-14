@@ -20,11 +20,14 @@ interface LlmChatClient {
     /**
      * Tek bir sohbet tamamlama cagrisi yapar ve modelin ham metnini dondurur.
      * [jsonMode] true ise saglayiciya JSON modu bildirilir.
+     * [topP] nucleus sampling esigi; [maxTokens] null ise sunucu varsayilani kullanilir.
      */
     suspend fun complete(
         systemPrompt: String,
         userPrompt: String,
         temperature: Float,
         jsonMode: Boolean,
+        topP: Float = 0.85f,
+        maxTokens: Int? = null,
     ): String
 }

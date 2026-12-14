@@ -36,27 +36,36 @@ class ChapterDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sawWork = false
+    private val wakeLock = ServiceWakeLock(this, "PanelCeviri:ChapterDownload")
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         startForeground(NOTIFICATION_ID, buildNotification(coordinator.legacyState.value))
+        wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
 
         scope.launch {
-            coordinator.legacyState.collect { state ->
-                if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
-                    sawWork = true
+            try {
+                coordinator.legacyState.collect { state ->
+                    if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
+                        sawWork = true
+                        // Aktif iş sürerken wake lock timeout'unu tazele.
+                        wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
+                    }
+                    val notificationManager =
+                        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    // Android 13+ bildirim izni reddi çökme üretmez.
+                    runCatching {
+                        notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
+                    }
+                    if (sawWork && !coordinator.hasServiceWork()) {
+                        wakeLock.release()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
-                val notificationManager =
-                    getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                // Android 13+ bildirim izni reddi çökme üretmez.
-                runCatching {
-                    notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
-                }
-                if (sawWork && !coordinator.hasServiceWork()) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+            } finally {
+                wakeLock.release()
             }
         }
     }
@@ -73,6 +82,7 @@ class ChapterDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        wakeLock.release()
         scope.cancel()
         super.onDestroy()
     }
@@ -109,6 +119,7 @@ class ChapterDownloadService : Service() {
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setOngoing(state.isActive)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .addAction(0, getString(R.string.capture_cancel), cancelIntent)
 

@@ -60,6 +60,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -125,6 +127,13 @@ class ReaderViewModel @Inject constructor(
     private var streamRequest: StreamChapterRequest? = null
     private var cacheKey: ChapterCacheKey? = null
     private var localChapter: Chapter? = null
+
+    /** Son ilerleme yazımları; dispose/onCleared'da [flushReadingProgressNow] ile tamamlanır. */
+    @Volatile
+    private var pendingLocalProgress: Pair<Long, Int>? = null
+
+    @Volatile
+    private var pendingStreamProgress: StreamProgress? = null
 
     private val historyRecorder = DebouncedHistoryRecorder<ReadingHistory>(
         scope = viewModelScope,
@@ -835,6 +844,7 @@ class ReaderViewModel @Inject constructor(
                 pages = emptyList(),
                 currentIndex = 0,
                 restoredPosition = 0,
+                isRestoringProgress = true,
                 seriesKey = null,
                 seriesOverride = null,
                 settings = resolvedInitial,
@@ -916,6 +926,7 @@ class ReaderViewModel @Inject constructor(
                     pages = readerPages,
                     currentIndex = restored,
                     restoredPosition = restored,
+                    isRestoringProgress = false,
                     isLoading = false,
                     error = null,
                     hasNext = next != null,
@@ -955,6 +966,7 @@ class ReaderViewModel @Inject constructor(
                 pages = emptyList(),
                 currentIndex = 0,
                 restoredPosition = 0,
+                isRestoringProgress = true,
                 hasNext = false,
                 hasPrevious = false,
                 nextChapterId = null,
@@ -983,6 +995,7 @@ class ReaderViewModel @Inject constructor(
                             pages = cachedPages,
                             currentIndex = restored,
                             restoredPosition = restored,
+                            isRestoringProgress = false,
                             isLoading = false,
                             error = null,
                             fullscreen = it.settings.fullscreen,
@@ -1025,6 +1038,7 @@ class ReaderViewModel @Inject constructor(
                     pages = List(pageCount) { index -> pendingPage(index) },
                     currentIndex = restored,
                     restoredPosition = restored,
+                    isRestoringProgress = false,
                     isLoading = false,
                     error = null,
                     fullscreen = it.settings.fullscreen,
@@ -1039,6 +1053,15 @@ class ReaderViewModel @Inject constructor(
         val pageCount = _state.value.pageCount
         if (pageCount <= 0) return
         val clamped = position.coerceIn(0, pageCount - 1)
+        // Kaldığı yerden devam geri yüklemesi bitmeden ilerleme yazma:
+        // ilk karedeki geçici konumlar kayıtlı ilerlemenin üzerine yazamaz.
+        // Stream'de sayfa ön yüklemesi yine de sürsün.
+        if (_state.value.isRestoringProgress) {
+            if (_state.value.sourceKind == ReaderSourceKind.STREAM) {
+                scheduleStreamPageLoads(clamped)
+            }
+            return
+        }
         val changed = _state.value.currentIndex != clamped
         if (changed) _state.update { it.copy(currentIndex = clamped) }
 
@@ -1050,6 +1073,33 @@ class ReaderViewModel @Inject constructor(
             }
         }
         maybeLiveTranslate(clamped)
+    }
+
+    /** UI geri yükleme kaydırma adımlarını işaretler (mod değişimi vb.). */
+    fun setRestoringProgress(restoring: Boolean) {
+        if (_state.value.isRestoringProgress != restoring) {
+            _state.update { it.copy(isRestoringProgress = restoring) }
+        }
+    }
+
+    /**
+     * Bekleyen ilerleme yazımlarını iptal edilemez şekilde tamamlar.
+     * Ekran dispose'ında ve [onCleared]'da çağrılır; viewModelScope iptalinden etkilenmez.
+     */
+    fun flushReadingProgressNow() {
+        val local = pendingLocalProgress
+        val stream = pendingStreamProgress
+        if (local == null && stream == null) return
+        historyFlushScope.launch {
+            withContext(NonCancellable) {
+                if (local != null) {
+                    runCatching { readingProgressStore.saveLastIndex(local.first, local.second) }
+                }
+                if (stream != null) {
+                    runCatching { streamProgressStore.save(stream) }
+                }
+            }
+        }
     }
 
     /** Hatali sayfa tekrar; tap retry + Cloudflare sonrasi retry. */
@@ -1321,6 +1371,7 @@ class ReaderViewModel @Inject constructor(
         val clamped = position.coerceAtLeast(0)
         val pageCount = _state.value.pageCount
         val chapter = localChapter
+        pendingLocalProgress = chapterId to clamped
         viewModelScope.launch {
             readingProgressStore.saveLastIndex(chapterId, clamped)
             if (chapter != null && pageCount > 0) {
@@ -1352,6 +1403,7 @@ class ReaderViewModel @Inject constructor(
             completed = lastPageIndex == pageCount - 1,
             updatedAt = System.currentTimeMillis(),
         )
+        pendingStreamProgress = progress
         progressSaveJob?.cancel()
         progressSaveJob = viewModelScope.launch { streamProgressStore.save(progress) }
         historyRecorder.submit(request.toHistoryEntry(lastPageIndex, pageCount))
@@ -1451,6 +1503,7 @@ class ReaderViewModel @Inject constructor(
         // Bekleyen gecmis kaydi iptal edilen viewModelScope yerine bagimsiz
         // kapsamda `NonCancellable` ile tamamlanir.
         historyRecorder.flushOnClear(historyFlushScope)
+        flushReadingProgressNow()
         cancelPrefetch()
         cancelRetry()
         loadJob?.cancel()

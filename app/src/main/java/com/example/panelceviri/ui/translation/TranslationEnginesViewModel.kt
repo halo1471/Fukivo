@@ -122,6 +122,8 @@ class TranslationEnginesViewModel @Inject constructor(
                             localApi = profile.localApi,
                             deepLxUrl = profile.deepLxUrl,
                             temperature = profile.temperature,
+                            topP = profile.topP,
+                            maxTokens = profile.maxTokens,
                             systemPrompt = profile.systemPrompt,
                             maxConcurrentRequests = profile.maxConcurrentRequests,
                             apiKeyUpdate = ApiKeyUpdate.Keep,
@@ -410,6 +412,8 @@ class TranslationEnginesViewModel @Inject constructor(
         localApi = localApi,
         deepLxUrl = deepLxUrl,
         temperature = temperature,
+        topP = topP,
+        maxTokens = maxTokens,
         systemPrompt = systemPrompt,
         maxConcurrentRequests = maxConcurrentRequests,
     ).normalized()

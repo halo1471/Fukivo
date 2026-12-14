@@ -30,6 +30,8 @@ class LlmBatchExecutorTest {
             userPrompt: String,
             temperature: Float,
             jsonMode: Boolean,
+            topP: Float,
+            maxTokens: Int?,
         ): String {
             calls++
             jsonModes += jsonMode

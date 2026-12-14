@@ -9,17 +9,29 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.panelceviri.data.settings.ThemePreferencesStore
+import com.example.panelceviri.domain.theme.ThemePreferences
+import com.example.panelceviri.domain.theme.resolvesToDark
 import com.example.panelceviri.ui.PanelCeviriApp
 import com.example.panelceviri.ui.navigation.PanelCeviriDestination
 import com.example.panelceviri.ui.reader.ReaderVolumeKeyBridge
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var themePreferencesStore: ThemePreferencesStore
 
     private var requestedRoute by mutableStateOf<String?>(null)
 
@@ -29,7 +41,17 @@ class MainActivity : ComponentActivity() {
         requestedRoute = routeFromIntent(intent)
         requestNotificationPermission()
         setContent {
-            PanelCeviriTheme {
+            val themePreferences by themePreferencesStore.preferences
+                .collectAsStateWithLifecycle(initialValue = ThemePreferences.DEFAULTS)
+            val darkTheme = themePreferences.resolvesToDark(isSystemInDarkTheme())
+            val view = LocalView.current
+            // Sistem çubuğu kontrastını çözülen temaya göre ayarla.
+            SideEffect {
+                val controller = WindowInsetsControllerCompat(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+            PanelCeviriTheme(preferences = themePreferences) {
                 PanelCeviriApp(
                     requestedRoute = requestedRoute,
                     onRequestedRouteConsumed = { requestedRoute = null },

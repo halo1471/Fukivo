@@ -36,6 +36,11 @@ data class ReaderUiState(
     val pages: List<ReaderPage> = emptyList(),
     val currentIndex: Int = 0,
     val restoredPosition: Int = 0,
+    /**
+     * Kaldığı yerden devam etme geri yüklemesi sürerken true; bu sürede
+     * [currentIndex] değişimleri ilerleme/geçmiş olarak yazılmaz (#43).
+     */
+    val isRestoringProgress: Boolean = false,
     val isLoading: Boolean = true,
     val toolbarVisible: Boolean = true,
     val fullscreen: Boolean = false,

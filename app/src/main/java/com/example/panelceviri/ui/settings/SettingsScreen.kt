@@ -1,8 +1,11 @@
 package com.example.panelceviri.ui.settings
 
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +20,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +41,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.domain.theme.AppPalette
+import com.example.panelceviri.domain.theme.ThemeMode
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 import com.example.panelceviri.ui.downloads.DownloadSettingsControls
@@ -65,14 +73,32 @@ fun SettingsScreen(
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
+    val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::exportSettingsTo) }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::prepareImport) }
 
     LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
 
+    LaunchedEffect(backupMessage) {
+        val message = backupMessage ?: return@LaunchedEffect
+        viewModel.clearBackupMessage()
+        snackbarHostState.showSnackbar(message)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
@@ -278,6 +304,50 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(text = "Görünüm / Tema", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = themePreferences.mode == mode,
+                        onClick = { viewModel.setThemeMode(mode) },
+                        label = { Text(mode.label) },
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppPalette.entries.forEach { palette ->
+                    FilterChip(
+                        selected = themePreferences.palette == palette,
+                        onClick = { viewModel.setThemePalette(palette) },
+                        label = { Text(palette.label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "AMOLED saf siyah")
+                    Text(
+                        text = "Karanlık temada arka planı #000000 yapar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = themePreferences.amoledBlack,
+                    onCheckedChange = viewModel::setAmoledBlack,
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(text = "Gezinme", style = MaterialTheme.typography.titleMedium)
             SettingsRow(
                 title = "Alt gezinme çubuğu",
@@ -299,6 +369,27 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(onClick = { showReaderSettings = true }) { Text("Okuyucu ayarları") }
+        }
+
+        HorizontalDivider()
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "Ayarları yedekleme", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Tema, gezinme, okuyucu, çeviri/algılama, sözlük ve motor profilleri " +
+                    "tek JSON dosyasına aktarılır. API anahtarları yedeğe yazılmaz.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = { exportLauncher.launch("panelceviri-ayarlar.json") },
+            ) { Text("Ayarları dışa aktar") }
+            OutlinedButton(
+                onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+            ) { Text("Ayarları içe aktar") }
         }
 
         HorizontalDivider()
@@ -341,6 +432,32 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setNetworkLogEnabled,
             )
         }
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    )
+    }
+
+    if (pendingImport != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPendingImport,
+            title = { Text("Ayarlar içe aktarılsın mı?") },
+            text = {
+                Text(
+                    "Mevcut ayarlar yedekteki değerlerle değiştirilecek; " +
+                        "kayıtlı API anahtarlarınız korunur.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = viewModel::confirmImport) { Text("İçe aktar") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissPendingImport) { Text("Vazgeç") }
+            },
+        )
     }
 
     if (confirmClearStreamCache) {
