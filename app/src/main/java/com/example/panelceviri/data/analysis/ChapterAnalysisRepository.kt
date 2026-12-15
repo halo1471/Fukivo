@@ -530,7 +530,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
         val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
-        val afterPostProcess = DetectionPostProcessor.postProcess(withoutLeaks)
+        val afterPostProcess = DetectionPostProcessor.postProcess(withoutLeaks, pageWidth, pageHeight)
         val primaryCandidates = collected.size
         val afterNms = afterPostProcess.size
 
@@ -581,8 +581,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 if (throwable is kotlinx.coroutines.CancellationException) throw throwable
                 diagnostics.hataAtlanan++
                 if (diagnostics.firstError == null) {
-                    diagnostics.firstError =
-                        "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
+                    diagnostics.firstError = describeThrowable(throwable)
                 }
                 diagnostics.recordExample(
                     candidate,
@@ -890,7 +889,15 @@ class ChapterAnalysisRepository @Inject constructor(
                 // Foto 1-2 koruması: kırpım kenarına bitişik koyu panel çizgisi/
                 // baloncuk konturu kenardan bağlı bileşen olarak beyazla maskelenir;
                 // kenar çizgisi OCR'da harf ("s/o") diye okunmaz, iç glifler korunur.
-                BubbleLeakGuard.maskEdgeDarkContours(crop)
+                runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
+                        if (diagnostics?.firstError == null) {
+                            diagnostics?.firstError = describeThrowable(throwable)
+                        }
+                        Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
+                    }
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
                 val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
                 val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
@@ -902,7 +909,16 @@ class ChapterAnalysisRepository @Inject constructor(
 
                 var regionPagePoints: List<Pair<Int, Int>>? = null
                 if (candidate.effectiveType == BubbleType.BUBBLE) {
-                    val region = regionExpander.expand(crop, localBox)
+                    val region = runCatching { regionExpander.expand(crop, localBox) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
+                            if (diagnostics?.firstError == null) {
+                                diagnostics?.firstError = describeThrowable(throwable)
+                            }
+                            Log.w(TAG, "Bölge genişletme atlandı (OCR engellenmez)", throwable)
+                        }
+                        .getOrNull()
                     if (region != null) {
                         regionPresent = true
                         regionPagePoints = region.points.map { (x, y) ->
@@ -925,7 +941,16 @@ class ChapterAnalysisRepository @Inject constructor(
                     val localPoints = regionPagePoints.map { (x, y) ->
                         ((x - padded.left) * scaleX).toInt() to ((y - padded.top) * scaleY).toInt()
                     }
-                    BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints)
+                    runCatching { BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
+                            if (diagnostics?.firstError == null) {
+                                diagnostics?.firstError = describeThrowable(throwable)
+                            }
+                            Log.w(TAG, "Kontur maskesi atlandı (kırpım OCR engellenmez)", throwable)
+                        }
+                        .getOrDefault(crop)
                 } else {
                     crop
                 }
@@ -1478,6 +1503,23 @@ class ChapterAnalysisRepository @Inject constructor(
                 Log.w(TAG, "Baloncuk OCR'ı atlandı ($description)", throwable)
                 null
             }
+
+        /**
+         * İstisnayı tanı satırına çevirir: sınıf + mesaj + en yakın çerçeve
+         * (dosya:satır). Mesaj boşsa yığın çerçevesi gösterilir; asla
+         * "bilinmeyen hata" yazılmaz ve metin içeriği sızmaz.
+         */
+        internal fun describeThrowable(throwable: Throwable): String {
+            val message = throwable.message?.trim().orEmpty()
+            val frame = throwable.stackTrace.firstOrNull()
+            val location = frame?.let { "${it.fileName}:${it.lineNumber}" } ?: "?"
+            val base = "${throwable.javaClass.simpleName}"
+            return if (message.isNotEmpty()) {
+                "$base: $message @$location"
+            } else {
+                "$base @$location"
+            }
+        }
 
         /** Zincir özeti biçimlendirici (saf; birim test edilebilir). */
         internal fun formatChainDiagnosticSuffix(
