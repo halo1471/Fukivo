@@ -92,4 +92,56 @@ class ModelStoreMigrationTest {
         store.registerRecVerification(0)
         assertTrue(!store.isRecVerified())
     }
+
+    @Test
+    fun `bos root altinda ensureMigrated alt klasorleri olusturur`() = runBlocking {
+        // Taze kurulum: filesDir/models hiç yok. ensureMigrated hem ascon hem
+        // paddle alt klasörünü oluşturmalı; aksi hâlde ilk .part yazımı ENOENT.
+        val store = ModelStore(context)
+        val root = legacyRoot()
+        assertTrue(!root.exists() || root.listFiles()?.isEmpty() == true)
+
+        store.ensureMigrated()
+
+        assertTrue(File(root, ModelStore.ASCON_SUBDIR).isDirectory)
+        assertTrue(File(root, ModelStore.PADDLE_SUBDIR).isDirectory)
+    }
+
+    @Test
+    fun `bos root altinda part yazma ve rename calisir`() = runBlocking {
+        // downloadSingle çekirdeği: ensureModelDir -> .part yaz -> hedefe rename.
+        // Alt klasör yokken bu yol cihazda ENOENT veriyordu (13.1/13.2 hatası).
+        val store = ModelStore(context)
+        val det = DetectionModelRegistry.PADDLE_DET
+        store.ensureModelDir(det)
+
+        val part = store.partFileFor(det)
+        val payload = ByteArray(det.sizeBytes.toInt()) { (it % 253).toByte() }
+        part.writeBytes(payload)
+
+        val target = store.fileFor(det)
+        check(part.renameTo(target)) { "rename başarısız" }
+        assertTrue(target.isFile)
+        assertEquals(det.sizeBytes, target.length())
+        assertTrue(store.isInstalled(det))
+    }
+
+    @Test
+    fun `boyut uyumsuzlugunda legacy korunur`() = runBlocking {
+        // Hedef zaten var ama boyutu legacy ile eşleşmiyor: legacy silinmez
+        // (koşulsuz silme yarım kopyada veri kaybına yol açıyordu).
+        val store = ModelStore(context)
+        val rec = DetectionModelRegistry.PADDLE_REC
+        val targetParent = store.fileFor(rec).parentFile!!
+        targetParent.mkdirs()
+        store.fileFor(rec).writeBytes(byteArrayOf(1, 2, 3)) // 3 baytlık yarım hedef
+        val legacy = legacyFile(rec.fileName)
+        legacy.parentFile?.mkdirs()
+        legacy.writeBytes(ByteArray(1024) { 9 })
+
+        store.ensureMigrated()
+
+        assertTrue(legacy.isFile)
+        assertEquals(1024L, legacy.length())
+    }
 }

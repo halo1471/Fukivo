@@ -83,6 +83,16 @@ class ModelStore @Inject constructor(
         File(File(directory(), subdirName(model.kind)), model.fileName + ".part")
 
     /**
+     * Modelin alt klasörünü (`models/ascon` veya `models/paddle`) oluşturur.
+     * Tüm yazma yolları (indirme `.part`, SAF import, sözlük yazımı, taşıma)
+     * dosyayı açmadan önce bunu çağırır; alt klasör yokken açılan dosya
+     * ENOENT verir (13.1/13.2 cihaz hatasının kök nedeni).
+     */
+    fun ensureModelDir(model: DetectionModel) {
+        File(directory(), subdirName(model.kind)).mkdirs()
+    }
+
+    /**
      * Eski `models/` köküne indirilmiş geçerli dosyaları alt klasörlere taşır
      * (tek seferlik; aynı SHA/boyut korunur, manifest kayıtları dosya adıyla
      * eşleştiği için değişmez). Tüm okuma/indirme yolları başında çağrılır.
@@ -93,22 +103,54 @@ class ModelStore @Inject constructor(
             if (migrated) return@withLock
             withContext(Dispatchers.IO) {
                 for (model in DetectionModelRegistry.all) {
+                    // Alt klasör legacy olsa da olmasa da her durumda oluşur
+                    // (taze kurulumda .part yazımının ENOENT vermemesi için).
+                    ensureModelDir(model)
                     val legacy = File(directory(), model.fileName)
                     val target = fileFor(model)
                     if (legacy.isFile && !target.isFile) {
-                        target.parentFile?.mkdirs()
-                        val moved = legacy.renameTo(target)
-                        if (!moved) {
-                            runCatching {
-                                legacy.copyTo(target, overwrite = true)
-                                legacy.delete()
+                        val legacyLength = legacy.length()
+                        val moved = runCatching { legacy.renameTo(target) }
+                            .onFailure { throwable ->
+                                Log.w(TAG, "Model taşınamadı-rename: ${model.fileName}", throwable)
                             }
+                            .getOrDefault(false)
+                        if (!moved) {
+                            runCatching { legacy.copyTo(target, overwrite = true) }
+                                .onFailure { throwable ->
+                                    Log.w(TAG, "Model taşınamadı-copy: ${model.fileName}", throwable)
+                                }
                         }
-                        Log.i(TAG, "Model alt klasöre taşındı: ${model.fileName} → ${target.parent}")
-                    }
-                    if (legacy.isFile && target.isFile) {
-                        // Hedef zaten varsa eski kopyayı temizle (çift disk kullanımı).
-                        runCatching { legacy.delete() }
+                        val targetOk = target.isFile && target.length() == legacyLength
+                        if (targetOk) {
+                            if (legacy.isFile && !legacy.delete()) {
+                                Log.w(TAG, "Taşınan eski model dosyası silinemedi: ${model.fileName}")
+                            }
+                            Log.i(TAG, "Model alt klasöre taşındı: ${model.fileName} → ${target.parent}")
+                        } else {
+                            // Yarım/bozuk hedef: legacy korunur (sonraki açılışta
+                            // yeniden denenir); yarım hedef temizlenir.
+                            Log.w(
+                                TAG,
+                                "Model taşıma doğrulanamadı, eski dosya korunuyor: " +
+                                    "${model.fileName} (hedef=${target.length()}/$legacyLength)",
+                            )
+                            if (target.isFile) runCatching { target.delete() }
+                        }
+                    } else if (legacy.isFile && target.isFile) {
+                        // Hedef zaten var: boyutlar birebir eşleşiyorsa eskisi
+                        // silinir; eşleşmiyorsa legacy korunur (güvenli).
+                        if (target.length() == legacy.length()) {
+                            if (!legacy.delete()) {
+                                Log.w(TAG, "Eski model dosyası silinemedi: ${model.fileName}")
+                            }
+                        } else {
+                            Log.w(
+                                TAG,
+                                "Model hedefi boyut uyumsuzluğu; eski dosya korunuyor: " +
+                                    "${model.fileName} (hedef=${target.length()} legacy=${legacy.length()})",
+                            )
+                        }
                     }
                     val legacyPart = File(directory(), model.fileName + ".part")
                     if (legacyPart.isFile) {

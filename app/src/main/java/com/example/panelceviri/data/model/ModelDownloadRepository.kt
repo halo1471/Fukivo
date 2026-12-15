@@ -277,8 +277,7 @@ class ModelDownloadRepository @Inject constructor(
         onProgress: (Long) -> Unit,
     ): Result<Unit> {
         val part = modelStore.partFileFor(model)
-        val directory = modelStore.directory()
-        directory.mkdirs()
+        modelStore.ensureModelDir(model)
         if (part.exists()) part.delete()
         return try {
             val request = Request.Builder().url(model.url).build()
@@ -338,6 +337,7 @@ class ModelDownloadRepository @Inject constructor(
      * `character_dict` çıkarılır ve giriş sayısı doğrulanır.
      */
     private fun finalizeVerified(model: DetectionModel, part: File, sizeBytes: Long) {
+        modelStore.ensureModelDir(model)
         val target = modelStore.fileFor(model)
         if (model.extractYamlDictionary) {
             val entries = PaddleDictionaryParser.parse(part.readText(Charsets.UTF_8))
@@ -368,7 +368,7 @@ class ModelDownloadRepository @Inject constructor(
         require(sha.equals(model.sha256, ignoreCase = true)) {
             "Dosya resmî modelle eşleşmiyor (SHA-256): ${model.fileName}"
         }
-        modelStore.directory().mkdirs()
+        modelStore.ensureModelDir(model)
         val part = modelStore.partFileFor(model)
         part.writeBytes(bytes)
         finalizeVerified(model, part, bytes.size.toLong())
@@ -382,7 +382,7 @@ class ModelDownloadRepository @Inject constructor(
             expectedEntries = model.expectedDictionaryEntries,
         )
         val content = ModelDictionaryImport.serialize(entries).toByteArray(Charsets.UTF_8)
-        modelStore.directory().mkdirs()
+        modelStore.ensureModelDir(model)
         val part = modelStore.partFileFor(model)
         part.writeBytes(content)
         val target = modelStore.fileFor(model)
