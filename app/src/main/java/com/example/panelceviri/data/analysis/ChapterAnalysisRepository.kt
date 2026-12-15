@@ -556,14 +556,14 @@ class ChapterAnalysisRepository @Inject constructor(
 
         val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
         val ocrResults = mutableListOf<DetectedBubble>()
-        var ocrEmptyCount = 0
+        val diagnostics = CandidateDiagnostics()
         val deadline = startedAt + PAGE_OCR_BUDGET_MS
         for (candidate in withoutManualOverlaps) {
             currentCoroutineContext().ensureActive()
             val hint = hintByBox[candidate.box] ?: hintByBox.entries
                 .firstOrNull { (box, _) -> box.iouWith(candidate.box) >= 0.5f }?.value
             // Tek kutudaki beklenmedik OCR hatası bölümü durdurmaz; kutu atlanır.
-            val finished = runCandidateSafely("sayfa $pageIndex, kutu ${candidate.box}") {
+            val finished = try {
                 recognizeCandidate(
                     candidate = candidate,
                     hint = hint,
@@ -575,10 +575,25 @@ class ChapterAnalysisRepository @Inject constructor(
                     withinBudget = System.currentTimeMillis() < deadline,
                     usePaddleOcr = effectiveMode.requiresPaddle,
                     includeTextFree = includeTextFree,
+                    diagnostics = diagnostics,
                 )
+            } catch (throwable: Throwable) {
+                if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                diagnostics.hataAtlanan++
+                if (diagnostics.firstError == null) {
+                    diagnostics.firstError =
+                        "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
+                }
+                diagnostics.recordExample(
+                    candidate,
+                    "istisna",
+                    candidate.ocrText?.length ?: 0,
+                    candidate.hasBubbleRegion,
+                )
+                Log.w(TAG, "Baloncuk OCR'ı atlandı (sayfa $pageIndex, kutu ${candidate.box})", throwable)
+                null
             }
             if (finished == null) {
-                ocrEmptyCount++
                 continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
             }
             ocrResults += finished
@@ -591,7 +606,7 @@ class ChapterAnalysisRepository @Inject constructor(
             Log.d(
                 TAG,
                 "sayfa $pageIndex mod=$effectiveMode dilim=${slicesLoaded} " +
-                    "aday=${withoutManualOverlaps.size} ocrBos=$ocrEmptyCount $perSource " +
+                    "aday=${withoutManualOverlaps.size} ocrBos=${diagnostics.ocrBos} $perSource " +
                     "süre=${System.currentTimeMillis() - startedAt}ms",
             )
         }
@@ -612,16 +627,46 @@ class ChapterAnalysisRepository @Inject constructor(
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
             diagnosticSummary = when {
-                useAscon -> asconDetector.diagnosticSummary()
+                useAscon -> asconDetector.diagnosticSummary() +
+                    chainDiagnosticSuffix(
+                        collected.size,
+                        afterNms,
+                        withoutManualOverlaps.size,
+                        ocrResults.size,
+                        diagnostics,
+                    )
                 useLegacyOnnx -> onnxDetector.diagnosticSummary() +
                     " rescueAktif=${if (rescueDetector != null) "evet" else "hayır"} " +
                     "dönen=$primaryReturnedCountTotal " +
-                    " adayZinciri[birincil=$primaryCandidates nmsSonrasi=$afterNms " +
-                    "ocrSonrasi=${ocrResults.size}]"
+                    chainDiagnosticSuffix(
+                        collected.size,
+                        afterNms,
+                        withoutManualOverlaps.size,
+                        ocrResults.size,
+                        diagnostics,
+                    )
                 else -> ""
             },
         )
     }
+
+    /**
+     * Ortak aday zinciri tanı eki (Tur 1 kalan-3): Mod 1 ve Mod 3 debug
+     * çıktısında aynı formatta görünür. Yalnız sayaçlar; metin içeriği yok.
+     */
+    private fun chainDiagnosticSuffix(
+        primaryCandidates: Int,
+        afterNms: Int,
+        manuelSonrasi: Int,
+        ocrSonrasi: Int,
+        diagnostics: CandidateDiagnostics,
+    ): String = formatChainDiagnosticSuffix(
+        primaryCandidates,
+        afterNms,
+        manuelSonrasi,
+        ocrSonrasi,
+        diagnostics,
+    )
 
     /**
      * PADDLE_GROUPED: dilim bitmap'inde Det satırları + Rec (batch-8), satırlar
@@ -747,6 +792,29 @@ class ChapterAnalysisRepository @Inject constructor(
     }
 
     /** Tek adayın OCR'ı (gerekirse 2. geçiş) + SFX sınıflandırması. Kurtarma elenirse null. */
+    /**
+     * Sayfa tanı sayaçları (Tur 1 kalan-3): aday zincirinin hangi halkada
+     * öldüğünü gösterir. Yalnız çalışma anı; kalıcı değildir.
+     */
+    class CandidateDiagnostics {
+        var ocrBos = 0
+        var hataAtlanan = 0
+        var firstError: String? = null
+        var tinyElenen = 0
+        var textFreeElenen = 0
+        var rescueElenen = 0
+        var mod1FreeElenen = 0
+        var ornek: String? = null
+
+        fun recordExample(candidate: DetectedBubble, reason: String, ocrLen: Int, region: Boolean) {
+            if (ornek != null) return
+            val box = candidate.box
+            ornek = "(box=[${box.left},${box.top},${box.right},${box.bottom}] " +
+                "wxh=${box.width}x${box.height} src=${candidate.detectionSource} " +
+                "type=${candidate.effectiveType} region=$region ocrLen=$ocrLen elenmeSebebi=$reason)"
+        }
+    }
+
     private suspend fun recognizeCandidate(
         candidate: DetectedBubble,
         hint: RawDetection?,
@@ -758,6 +826,7 @@ class ChapterAnalysisRepository @Inject constructor(
         withinBudget: Boolean,
         usePaddleOcr: Boolean = false,
         includeTextFree: Boolean = false,
+        diagnostics: CandidateDiagnostics? = null,
     ): DetectedBubble? {
         val rawText: String
         val confidence: Float?
@@ -879,9 +948,12 @@ class ChapterAnalysisRepository @Inject constructor(
         }
 
         val cleaned = OcrTextCleaner.clean(rawText)
+        if (cleaned.isBlank()) diagnostics?.ocrBos = (diagnostics?.ocrBos ?: 0) + 1
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
             !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
         ) {
+            diagnostics?.rescueElenen = (diagnostics?.rescueElenen ?: 0) + 1
+            diagnostics?.recordExample(candidate, "rescueMetinZayif", cleaned.length, regionPresent)
             return null
         }
 
@@ -889,6 +961,8 @@ class ChapterAnalysisRepository @Inject constructor(
         // (saç/kıyafet dokusu uydurmaları) elenir. Beyaz baloncuk içindeki
         // kısa diyaloglar bölge kanıtıyla korunur (bkz. isTinyImplausibleBox).
         if (DetectionPolicy.isTinyImplausibleBox(candidate.box, regionPresent, cleaned)) {
+            diagnostics?.tinyElenen = (diagnostics?.tinyElenen ?: 0) + 1
+            diagnostics?.recordExample(candidate, "tiny", cleaned.length, regionPresent)
             Log.d(TAG, "Küçük uydurma kutu elendi: box=${candidate.box} text='$cleaned'")
             return null
         }
@@ -932,6 +1006,8 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
         if (paddleResolvedType == BubbleType.FREE_TEXT && !includeTextFree) {
+            diagnostics?.textFreeElenen = (diagnostics?.textFreeElenen ?: 0) + 1
+            diagnostics?.recordExample(candidate, "paddleFreeText", cleaned.length, regionPresent)
             Log.d(TAG, "Paddle FREE_TEXT elendi (text_free kapalı): box=${candidate.box} text='$cleaned'")
             return null
         }
@@ -949,6 +1025,8 @@ class ChapterAnalysisRepository @Inject constructor(
         if (resolvedFreeTextType == null && freeTextPromoted == false &&
             candidate.effectiveType == BubbleType.FREE_TEXT && !includeTextFree && fallbackLikeSource
         ) {
+            diagnostics?.textFreeElenen = (diagnostics?.textFreeElenen ?: 0) + 1
+            diagnostics?.recordExample(candidate, "yukseltmeYok", cleaned.length, regionPresent)
             Log.d(TAG, "FREE_TEXT elendi (text_free kapalı, yükseltme yok): box=${candidate.box} text='$cleaned'")
             return null
         }
@@ -1400,5 +1478,24 @@ class ChapterAnalysisRepository @Inject constructor(
                 Log.w(TAG, "Baloncuk OCR'ı atlandı ($description)", throwable)
                 null
             }
+
+        /** Zincir özeti biçimlendirici (saf; birim test edilebilir). */
+        internal fun formatChainDiagnosticSuffix(
+            primaryCandidates: Int,
+            afterNms: Int,
+            manuelSonrasi: Int,
+            ocrSonrasi: Int,
+            diagnostics: CandidateDiagnostics,
+        ): String {
+            val firstError = diagnostics.firstError
+            val errorPart = if (firstError != null) " ilkHata=$firstError" else ""
+            val ornekPart = diagnostics.ornek?.let { " ornek=$it" } ?: ""
+            return " adayZinciri[birincil=$primaryCandidates nmsSonrasi=$afterNms " +
+                "manuelSonrasi=$manuelSonrasi ocrSonrasi=$ocrSonrasi " +
+                "hataAtlanan=${diagnostics.hataAtlanan} ocrBos=${diagnostics.ocrBos} " +
+                "tinyElenen=${diagnostics.tinyElenen} textFreeElenen=${diagnostics.textFreeElenen} " +
+                "rescueElenen=${diagnostics.rescueElenen} mod1FreeElenen=${diagnostics.mod1FreeElenen}" +
+                errorPart + ornekPart + "]"
+        }
     }
 }
