@@ -7,14 +7,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * ONNX Runtime oturum tutucusu (Aşama 13 iskeleti).
+ * ONNX Runtime oturum tutucusu (Aşama 13).
  *
- * Aynı anda tek model yüklüdür; [obtain] anahtarı (dosya yolu + boyut/değişim
- * zamanı) değişirse eski oturum kapatılıp yenisi kurulur. `setIntraOpNumThreads(2)`
- * pil dostudur. Çağrılar `Dispatchers.Default`/IO üzerinden yapılmalıdır.
- *
- * Not: 13.1'de yalnız Ascon yolu kullanır; Paddle det/rec oturumları 13.2'de
- * bu tutucuya bağlanacak.
+ * Her yuva (slot) adı için ayrı oturum tutulur: Ascon tek oturum kullanırken
+ * Paddle det/rec aynı anda iki oturum ister. Aynı yuvada anahtar (dosya yolu +
+ * boyut/değişim zamanı) değişirse eski oturum kapatılıp yenisi kurulur.
+ * `setIntraOpNumThreads(2)` / `setInterOpNumThreads(1)` pil dostudur.
+ * Çağrılar `Dispatchers.Default`/IO üzerinden yapılmalıdır.
  */
 class OnnxSessionHolder {
 
@@ -23,23 +22,29 @@ class OnnxSessionHolder {
     @Volatile
     private var environment: OrtEnvironment? = null
 
-    @Volatile
-    private var session: OrtSession? = null
+    private val sessions = mutableMapOf<String, OrtSession>()
+    private val loadedKeys = mutableMapOf<String, String>()
 
-    @Volatile
-    private var loadedKey: String? = null
-
-    /** [key] için oturum döndürür; yükleme başarısızsa null (çağıran yedeğe düşer). */
+    /** Varsayılan yuva için oturum (geriye dönük uyumlu API). */
     suspend fun obtain(
         key: String,
         intraOpThreads: Int = 2,
         interOpThreads: Int = 1,
         loader: () -> ByteArray,
+    ): OrtSession? = obtainNamed(DEFAULT_SLOT, key, intraOpThreads, interOpThreads, loader)
+
+    /** [slot] için oturum döndürür; yükleme başarısızsa null (çağıran yedeğe düşer). */
+    suspend fun obtainNamed(
+        slot: String,
+        key: String,
+        intraOpThreads: Int = 2,
+        interOpThreads: Int = 1,
+        loader: () -> ByteArray,
     ): OrtSession? = mutex.withLock {
-        session?.let { current ->
-            if (loadedKey == key) return@withLock current
+        sessions[slot]?.let { current ->
+            if (loadedKeys[slot] == key) return@withLock current
         }
-        closeLocked()
+        closeSlotLocked(slot)
         val created = runCatching {
             val env = environment ?: OrtEnvironment.getEnvironment().also { environment = it }
             val options = OrtSession.SessionOptions().apply {
@@ -49,27 +54,46 @@ class OnnxSessionHolder {
             env.createSession(loader(), options)
         }.getOrNull()
         if (created != null) {
-            session = created
-            loadedKey = key
+            sessions[slot] = created
+            loadedKeys[slot] = key
         }
         created
     }
 
+    fun sessionFor(slot: String = DEFAULT_SLOT): OrtSession? = sessions[slot]
+
     /** Girdi şekli (NCHW); oturum yoksa boş liste. */
-    fun inputShape(): List<Int> = runCatching {
-        (session?.inputInfo?.values?.firstOrNull() as? TensorInfo)
+    fun inputShape(slot: String = DEFAULT_SLOT): List<Int> = runCatching {
+        (sessions[slot]?.inputInfo?.values?.firstOrNull() as? TensorInfo)
+            ?.shape?.map { it.toInt() } ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    /** İlk çıktının şekli (NCHW vb.); oturum yoksa boş liste. */
+    fun outputShape(slot: String = DEFAULT_SLOT): List<Int> = runCatching {
+        (sessions[slot]?.outputInfo?.values?.firstOrNull() as? TensorInfo)
             ?.shape?.map { it.toInt() } ?: emptyList()
     }.getOrDefault(emptyList())
 
     fun environmentOrNull(): OrtEnvironment? = environment
 
-    suspend fun close() {
-        mutex.withLock { closeLocked() }
+    /** [slot] verilirse yalnız o yuva, verilmezse tüm yuvalar kapatılır. */
+    suspend fun close(slot: String? = null) {
+        mutex.withLock {
+            if (slot == null) {
+                sessions.keys.toList().forEach { closeSlotLocked(it) }
+            } else {
+                closeSlotLocked(slot)
+            }
+        }
     }
 
-    private fun closeLocked() {
-        runCatching { session?.close() }
-        session = null
-        loadedKey = null
+    private fun closeSlotLocked(slot: String) {
+        runCatching { sessions[slot]?.close() }
+        sessions.remove(slot)
+        loadedKeys.remove(slot)
+    }
+
+    companion object {
+        const val DEFAULT_SLOT = "default"
     }
 }

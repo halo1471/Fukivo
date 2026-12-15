@@ -133,7 +133,7 @@ fun ReaderTranslationTabContent(
         }
         Text(
             text = if (detectionPipelineMode.requiresPaddle) {
-                "Paddle hattı Aşama 13.2'de etkinleşecek; şimdilik ML Kit yedeği çalışır."
+                "Paddle det/rec kullanılır; modeller eksikse yedeğe düşülür. Eksik indirme: Ayarlar > Çeviri > Algılama."
             } else {
                 "Modeller Ayarlar > Çeviri > Algılama bölümünden indirilir."
             },

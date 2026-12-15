@@ -59,6 +59,9 @@ class ChapterAnalysisRepositoryClearTest {
             pageReviewDao = db.pageReviewDao(),
             onnxDetector = OnnxBubbleDetector(context),
             ocrEngine = MlKitOcrEngine(),
+            paddleOcr = com.example.panelceviri.ml.ocr.paddle.PaddleOcrEngine(
+                com.example.panelceviri.data.model.ModelStore(context),
+            ),
             sliceProcessor = PageSliceProcessor(),
             regionExpander = BubbleRegionExpander(),
             detectionSettings = detectionSettings,

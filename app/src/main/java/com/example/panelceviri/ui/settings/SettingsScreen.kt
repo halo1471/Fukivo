@@ -183,8 +183,9 @@ fun SettingsScreen(
             }
             Text(
                 text = when {
-                    pipelineMode.requiresPaddle ->
-                        "Paddle hattı Aşama 13.2'de etkinleşecek; şimdilik ML Kit yedeği çalışır."
+                    pipelineMode.requiresPaddle && modeInstallable[pipelineMode] != true ->
+                        "Paddle modelleri hazır değil; eksik model yedeğe düşüyor (aşağıdan indirin)."
+                    pipelineMode.requiresPaddle -> "Aktif: ${pipelineMode.displayName} (Paddle det/rec)"
                     pipelineMode.requiresBubbleModel && modeInstallable[pipelineMode] != true ->
                         "Ascon modeli indirilmedi (yedek kullanılıyor)."
                     else -> "Aktif: ${pipelineMode.displayName}"

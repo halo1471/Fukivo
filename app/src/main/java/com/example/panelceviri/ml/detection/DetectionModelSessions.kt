@@ -2,22 +2,28 @@ package com.example.panelceviri.ml.detection
 
 import com.example.panelceviri.domain.detection.DetectionModelKind
 import com.example.panelceviri.domain.detection.ModelSessionReleaser
+import com.example.panelceviri.ml.ocr.paddle.PaddleOcrEngine
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Model silme akışında açık ONNX oturumlarını kapatır (Aşama 13.1).
+ * Model silme/içe aktarma akışında açık ONNX oturumlarını kapatır (Aşama 13).
  *
- * Ascon oturumu tek örnektir ve model türünden bağımsız tutulur; bu yüzden
- * her silmede kapatılır. Aşama 13.2'de Paddle det/rec oturumları da buraya
- * eklenecek.
+ * Ascon silinince baloncuk dedektörü, Paddle det/rec/sözlük silinince Paddle
+ * motoru bırakılır; böylece bellek ve dosya tutamaçları sızmaz.
  */
 @Singleton
 class DetectionModelSessions @Inject constructor(
     private val onnxBubbleDetector: OnnxBubbleDetector,
+    private val paddleOcrEngine: PaddleOcrEngine,
 ) : ModelSessionReleaser {
 
     override suspend fun release(kind: DetectionModelKind) {
-        onnxBubbleDetector.releaseSessions()
+        when (kind) {
+            DetectionModelKind.ASCON_BUBBLE -> onnxBubbleDetector.releaseSessions()
+            DetectionModelKind.PADDLE_DET,
+            DetectionModelKind.PADDLE_REC,
+            DetectionModelKind.PADDLE_DICT -> paddleOcrEngine.release()
+        }
     }
 }
