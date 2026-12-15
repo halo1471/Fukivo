@@ -45,6 +45,47 @@ class AsconBubbleDetector @Inject constructor(
     private val mutex = Mutex()
     private val sessionHolder = OnnxSessionHolder()
 
+    // Son sayfa taramasının tanı sayaçları (Okuyucu debug bloğunda gösterilir;
+    // ADB'siz LDPlayer'da Ascon 0-kutu sebebini tek bakışta gösterir).
+    @Volatile
+    private var sliceCount = 0
+
+    @Volatile
+    private var rawTotal = 0
+
+    @Volatile
+    private var abovePrimaryTotal = 0
+
+    @Volatile
+    private var reconciledTotal = 0
+
+    @Volatile
+    private var maxScoreOverall = 0f
+
+    @Volatile
+    private var lastError: String? = null
+
+    /** Yeni sayfa taraması öncesi sayaçları sıfırlar. */
+    suspend fun resetDiagnostics() {
+        mutex.withLock {
+            sliceCount = 0
+            rawTotal = 0
+            abovePrimaryTotal = 0
+            reconciledTotal = 0
+            maxScoreOverall = 0f
+            lastError = null
+        }
+    }
+
+    /** Dilim/ham/eşik/NMS özeti ya da ilk hata metni (UI'da aynen gösterilir). */
+    fun diagnosticSummary(): String {
+        val error = lastError
+        val counts = "dilim=$sliceCount ham=$rawTotal eşikÜstü0.40=$abovePrimaryTotal " +
+            "maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)} " +
+            "sonuç=$reconciledTotal"
+        return if (error != null) "Hata: $error ($counts)" else "Ascon tanı: $counts"
+    }
+
     override val name: String = DETECTOR_NAME
 
     override suspend fun info(): com.example.panelceviri.ml.detection.DetectorInfo {
@@ -82,6 +123,9 @@ class AsconBubbleDetector @Inject constructor(
                 if (!isAvailable()) return@withContext emptyList()
                 runCatching { detectInternal(bitmap, includeTextFree) }
                     .onFailure { throwable ->
+                        if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                        lastError =
+                            "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
                         Log.w(TAG, "Ascon çıkarımı başarısız; yedeğe düşülüyor", throwable)
                     }
                     .getOrDefault(emptyList())
@@ -97,12 +141,30 @@ class AsconBubbleDetector @Inject constructor(
     }
 
     private suspend fun detectInternal(bitmap: Bitmap, includeTextFree: Boolean): List<RawDetection> {
-        val activeSession = ensureSession() ?: return emptyList()
-        val env = sessionHolder.environmentOrNull() ?: return emptyList()
+        val activeSession = ensureSession()
+        if (activeSession == null) {
+            val file = asconModelFile()
+            if (file.isFile) {
+                lastError = "OrtSession oluşturulamadı (dosya var: ${file.absolutePath})"
+                Log.w(TAG, lastError ?: "bilinmeyen hata")
+            }
+            return emptyList()
+        }
+        val env = sessionHolder.environmentOrNull()
+        if (env == null) {
+            lastError = "ONNX Runtime ortamı alınamadı"
+            Log.w(TAG, lastError ?: "bilinmeyen hata")
+            return emptyList()
+        }
         val shape = sessionHolder.inputShape()
         val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
         val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
-        val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
+        val inputName = activeSession.inputInfo.keys.firstOrNull()
+        if (inputName == null) {
+            lastError = "Ascon girdi adı okunamadı"
+            Log.w(TAG, lastError ?: "bilinmeyen hata")
+            return emptyList()
+        }
 
         val scale = min(inputWidth.toFloat() / bitmap.width, inputHeight.toFloat() / bitmap.height)
         val scaledWidth = max(1, (bitmap.width * scale).roundToInt()).coerceAtMost(inputWidth)
@@ -136,8 +198,17 @@ class AsconBubbleDetector @Inject constructor(
             )
             try {
                 activeSession.run(mapOf(inputName to tensor)).use { results ->
-                    if (results.size() == 0) return emptyList()
-                    val flat = flattenValue(results[0].value) ?: return emptyList()
+                    if (results.size() == 0) {
+                        lastError = "Ascon çıktısı boş (sonuç sayısı 0)"
+                        Log.w(TAG, lastError ?: "bilinmeyen hata")
+                        return emptyList()
+                    }
+                    val flat = flattenValue(results[0].value)
+                    if (flat == null) {
+                        lastError = "Ascon çıktısı FloatArray'e çevrilemedi"
+                        Log.w(TAG, lastError ?: "bilinmeyen hata")
+                        return emptyList()
+                    }
                     // Eşik öncesi ham adaylar (tanı): tüm satırlarda obj*maxCls dağılımı.
                     val rawRegions = AsconYoloXDecoder.decode(
                         output = flat,
@@ -149,6 +220,15 @@ class AsconBubbleDetector @Inject constructor(
                         scoreThreshold = DETECTION_SCORE_FLOOR,
                     )
                     val reconciled = BubbleTextReconciler.reconcile(rawRegions, includeTextFree)
+                    sliceCount++
+                    rawTotal += rawRegions.size
+                    abovePrimaryTotal += rawRegions.count {
+                        it.score >= com.example.panelceviri.domain.analysis.DetectionPolicy.PRIMARY_CONFIDENCE
+                    }
+                    reconciledTotal += reconciled.size
+                    rawRegions.maxOfOrNull { it.score }?.let { sliceMax ->
+                        if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
+                    }
                     if (Log.isLoggable(TAG, Log.DEBUG)) {
                         val perClass = rawRegions.groupingBy { it.kind }.eachCount()
                         val maxScore = rawRegions.maxOfOrNull { it.score } ?: 0f

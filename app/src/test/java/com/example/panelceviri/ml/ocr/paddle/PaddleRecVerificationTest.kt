@@ -51,4 +51,33 @@ class PaddleRecVerificationTest {
             PaddleRecVerification.evaluate(listOf(1, 10, 6_624), 6_623).isFailure,
         )
     }
+
+    @Test
+    fun `runtime sekli bos metadata yi gecer`() {
+        // LDPlayer kanıtı: metadata şekli [] döndü; runtime [1,4,18710] doğru.
+        val chosen = PaddleRecVerification.chooseShape(
+            runtimeShape = listOf(1, 4, 18_710),
+            metadataShape = emptyList(),
+        )
+        assertEquals(listOf(1, 4, 18_710), chosen)
+        assertTrue(PaddleRecVerification.evaluate(chosen, 18_708).isSuccess)
+    }
+
+    @Test
+    fun `runtime bos ise metadata ya dusulur`() {
+        val chosen = PaddleRecVerification.chooseShape(
+            runtimeShape = emptyList(),
+            metadataShape = listOf(-1, -1, 18_710),
+        )
+        assertEquals(18_710, chosen[2])
+        // Dinamik batch boyutu evaluate'ı etkilemez; sınıf boyutu son elemandır.
+        assertTrue(PaddleRecVerification.evaluate(chosen, 18_708).isSuccess)
+    }
+
+    @Test
+    fun `iki sekil de bos ise bos doner ve hata uretir`() {
+        val chosen = PaddleRecVerification.chooseShape(emptyList(), emptyList())
+        assertTrue(chosen.isEmpty())
+        assertTrue(PaddleRecVerification.evaluate(chosen, 18_708).isFailure)
+    }
 }

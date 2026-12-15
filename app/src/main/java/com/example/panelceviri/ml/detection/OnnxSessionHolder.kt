@@ -3,6 +3,8 @@ package com.example.panelceviri.ml.detection
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -52,6 +54,17 @@ class OnnxSessionHolder {
                 setInterOpNumThreads(interOpThreads)
             }
             env.createSession(loader(), options)
+        }.onFailure { throwable ->
+            // Sessiz yutma yok: LDPlayer gibi ADB'siz ortamlarda sebep
+            // en azından Log.w ile görünür olur; CancellationException hariç.
+            if (throwable !is CancellationException) {
+                Log.w(
+                    TAG,
+                    "ONNX oturumu kurulamadı slot=$slot key=$key: " +
+                        "${throwable.javaClass.simpleName}: ${throwable.message}",
+                    throwable,
+                )
+            }
         }.getOrNull()
         if (created != null) {
             sessions[slot] = created
@@ -94,6 +107,7 @@ class OnnxSessionHolder {
     }
 
     companion object {
+        private const val TAG = "OnnxSession"
         const val DEFAULT_SLOT = "default"
     }
 }

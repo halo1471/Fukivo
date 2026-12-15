@@ -27,6 +27,11 @@ data class PaddleLine(
     val box: BubbleBox,
     val text: String,
     val confidence: Float,
+    /** Halka zemin istatistiği (Mod 4 karışmama koruması); yoksa null. */
+    val bgLum: Float? = null,
+    val bgVariance: Float? = null,
+    val bgSaturation: Float? = null,
+    val fgSaturation: Float? = null,
     val detScore: Float,
 )
 
@@ -157,16 +162,38 @@ class PaddleOcrEngine @Inject constructor(
         try {
             ordered.mapNotNullTo(crops) { detected -> copyRegion(bitmap, detected.box) }
             val decoded = recognizeCropsInternal(crops, dict)
+            // Halka zemin istatistiği (Mod 4): kaynak bitmap'ten bir kez okunur.
+            val sourcePixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(sourcePixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             return ordered.mapIndexedNotNull { index, detected ->
                 val result = decoded.getOrNull(index) ?: return@mapIndexedNotNull null
                 val text = result.text.trim()
                 if (text.isEmpty()) {
                     null
                 } else {
+                    val bg = PaddlePanelBarriers.ringBackground(
+                        sourcePixels,
+                        bitmap.width,
+                        bitmap.height,
+                        detected.box,
+                    )
+                    val fg = bg?.let { stats ->
+                        PaddlePanelBarriers.foregroundSaturation(
+                            sourcePixels,
+                            bitmap.width,
+                            bitmap.height,
+                            detected.box,
+                            stats.lum,
+                        )
+                    }
                     PaddleLine(
                         box = detected.box,
                         text = text,
                         confidence = result.confidence,
+                        bgLum = bg?.lum,
+                        bgVariance = bg?.variance,
+                        bgSaturation = bg?.saturation,
+                        fgSaturation = fg,
                         detScore = detected.score,
                     )
                 }

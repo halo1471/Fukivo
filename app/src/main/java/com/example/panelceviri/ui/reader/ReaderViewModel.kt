@@ -390,6 +390,7 @@ class ReaderViewModel @Inject constructor(
                         analysisInProgress = false,
                         analysisBubbles = result.bubbles.filter { bubble -> !bubble.isIgnored },
                         analysisDetectorName = result.detectorName,
+                        analysisDiagnostic = result.diagnosticSummary.takeIf { it.isNotBlank() },
                         analysisDurationMs = result.durationMs,
                         analysisPagePath = result.pagePath,
                         analysisPageIndex = result.pageIndex,

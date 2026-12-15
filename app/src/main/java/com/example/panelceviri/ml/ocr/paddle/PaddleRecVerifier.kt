@@ -79,10 +79,15 @@ class PaddleRecVerifier @Inject constructor(
             ).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { results ->
                     if (results.size() == 0) error("Rec çıktısı boş")
-                    val shape = (session.outputInfo.values.firstOrNull()
+                    // Çalışma anı tensör şekli önceliklidir: metadata şekli
+                    // dinamik boyutlarda cihazda boş/sembolik dönebiliyor
+                    // (LDPlayer kanıtı: []). Metadata yalnız fallback'tir.
+                    val runtimeShape = (results[0] as? OnnxTensor)
+                        ?.info?.shape?.map { it.toInt() } ?: emptyList()
+                    val metadataShape = (session.outputInfo.values.firstOrNull()
                         as? ai.onnxruntime.TensorInfo)
                         ?.shape?.map { it.toInt() } ?: emptyList()
-                    shape
+                    PaddleRecVerification.chooseShape(runtimeShape, metadataShape)
                 }
             }
         }
@@ -137,6 +142,16 @@ class PaddleRecVerifier @Inject constructor(
 object PaddleRecVerification {
 
     fun expectedClassCount(dictionaryEntries: Int): Int = dictionaryEntries + 2
+
+    /**
+     * Çalışma anı şekli öncelikli: son boyutu pozitif olan ilk aday seçilir.
+     * Metadata şekli dinamik boyutlarda boş veya -1'li dönebilir; çalışma
+     * anı tensör şekli ([1,T,18710]) her zaman somuttur.
+     */
+    fun chooseShape(runtimeShape: List<Int>, metadataShape: List<Int>): List<Int> =
+        listOf(runtimeShape, metadataShape).firstOrNull { candidate ->
+            candidate.size >= 3 && (candidate.lastOrNull() ?: 0) > 0
+        } ?: runtimeShape.ifEmpty { metadataShape }
 
     /**
      * Çıktı şekli `[batch, timeSteps, classCount]`: sınıf boyutu

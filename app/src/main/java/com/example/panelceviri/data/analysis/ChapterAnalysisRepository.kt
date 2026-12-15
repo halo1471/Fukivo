@@ -401,6 +401,9 @@ class ChapterAnalysisRepository @Inject constructor(
             runCatching { asconDetector.releaseSessions() }
         }
         lastEffectiveMode = effectiveMode
+        if (effectiveMode.requiresBubbleModel) {
+            runCatching { asconDetector.resetDiagnostics() }
+        }
         val useLegacyOnnx = effectiveMode == DetectionPipelineMode.ONNX_MLKIT
         val useAscon = effectiveMode.requiresBubbleModel
         val usePaddleGrouped = effectiveMode == DetectionPipelineMode.PADDLE_GROUPED
@@ -583,6 +586,11 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
+            diagnosticSummary = if (useAscon) {
+                asconDetector.diagnosticSummary()
+            } else {
+                ""
+            },
         )
     }
 
@@ -590,12 +598,32 @@ class ChapterAnalysisRepository @Inject constructor(
      * PADDLE_GROUPED: dilim bitmap'inde Det satırları + Rec (batch-8), satırlar
      * [SimpleLineGrouper] ile bloklara gruplanır. Kutular dilim koordinatlarındadır;
      * sayfa dönüşümü mevcut akışla yapılır. Model yoksa boş liste döner.
+     *
+     * İzolasyon (Mod 4): panel çizgisi bariyeri ve halka zemin istatistikleri
+     * yalnız `ml/ocr/paddle` paketindeki yardımcıdan gelir; ayrı baloncuklardaki
+     * satırlar siyah panel çizgisi/zemin uyumsuzluğunda asla karışmaz.
      */
     private suspend fun paddleGroupedRaws(bitmap: Bitmap): List<RawDetection> {
         val lines = paddleOcr.detectLines(bitmap)
         if (lines.isEmpty()) return emptyList()
-        val textLines = lines.map { TextLineBox(text = it.text, box = it.box) }
-        val blocks = SimpleLineGrouper.group(textLines)
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val barriers = com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
+            .scan(pixels, bitmap.width, bitmap.height)
+        val textLines = lines.map { line ->
+            TextLineBox(
+                text = line.text,
+                box = line.box,
+                bgLum = line.bgLum,
+                bgVariance = line.bgVariance,
+                bgSaturation = line.bgSaturation,
+                fgSaturation = line.fgSaturation,
+            )
+        }
+        val blocks = SimpleLineGrouper.group(textLines) { upper, lower ->
+            com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
+                .isBarrierBetween(barriers, upper.box, lower.box)
+        }
         val lineByBox = lines.associateBy { it.box }
         return blocks.mapNotNull { block ->
             if (block.box.width < 8 || block.box.height < 8) return@mapNotNull null
@@ -681,6 +709,10 @@ class ChapterAnalysisRepository @Inject constructor(
             )
             val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             try {
+                // Foto 1-2 koruması: kırpım kenarına bitişik koyu panel çizgisi/
+                // baloncuk konturu kenardan bağlı bileşen olarak beyazla maskelenir;
+                // kenar çizgisi OCR'da harf ("s/o") diye okunmaz, iç glifler korunur.
+                BubbleLeakGuard.maskEdgeDarkContours(crop)
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
                 val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
                 val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
@@ -733,6 +765,14 @@ class ChapterAnalysisRepository @Inject constructor(
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
             !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
         ) {
+            return null
+        }
+
+        // Foto 3 koruması: bölge kanıtsız, küçük ve metni zayıf kutular
+        // (saç/kıyafet dokusu uydurmaları) elenir. Beyaz baloncuk içindeki
+        // kısa diyaloglar bölge kanıtıyla korunur (bkz. isTinyImplausibleBox).
+        if (DetectionPolicy.isTinyImplausibleBox(candidate.box, regionPresent, cleaned)) {
+            Log.d(TAG, "Küçük uydurma kutu elendi: box=${candidate.box} text='$cleaned'")
             return null
         }
 
