@@ -127,6 +127,28 @@ class SettingsViewModel @Inject constructor(
     val includeTextFree: StateFlow<Boolean> = detectionSettingsStore.includeTextFree
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Model satırları: her modelin kurulum durumu, boyutu ve lisansı. */
+    data class ModelStatus(
+        val kind: com.example.panelceviri.domain.detection.DetectionModelKind,
+        val title: String,
+        val fileName: String,
+        val installed: Boolean,
+        val bytes: Long,
+        val license: String,
+    )
+
+    data class ModelsUiState(
+        val models: List<ModelStatus> = emptyList(),
+        val installedBytes: Long = 0L,
+        val totalBytes: Long = 0L,
+        val missingCount: Int = 0,
+        val allReady: Boolean = false,
+        val statusText: String = "",
+    )
+
+    private val _models = MutableStateFlow(ModelsUiState())
+    val models: StateFlow<ModelsUiState> = _models.asStateFlow()
+
     /** Modeller kurulu mu; mod çiplerinin seçilebilirliğini belirler. */
     private val _modeInstallable =
         MutableStateFlow<Map<com.example.panelceviri.domain.analysis.DetectionPipelineMode, Boolean>>(
@@ -134,9 +156,6 @@ class SettingsViewModel @Inject constructor(
         )
     val modeInstallable: StateFlow<Map<com.example.panelceviri.domain.analysis.DetectionPipelineMode, Boolean>> =
         _modeInstallable.asStateFlow()
-
-    private val _installedModeBytes = MutableStateFlow(0L)
-    val installedModeBytes: StateFlow<Long> = _installedModeBytes.asStateFlow()
 
     /** Mod seçimi: model isteyen modeller kurulu değilse istek yok sayılır. */
     fun setPipelineMode(mode: com.example.panelceviri.domain.analysis.DetectionPipelineMode) {
@@ -158,10 +177,70 @@ class SettingsViewModel @Inject constructor(
     /** Tüm modellerin toplam indirme boyutu (ilerleme/özet metni için). */
     val totalDownloadBytes: Long get() = modelDownloadRepository.totalDownloadBytes
 
+    /** "Eksik tüm modelleri indir": Ascon + Paddle det/rec/sözlük (kısır döngüyü kırar). */
     fun downloadModels() {
-        viewModelScope.launch {
-            runCatching { modelDownloadRepository.downloadFor(pipelineMode.value) }
+        downloadMissingModels()
+    }
+
+    fun downloadMissingModels() {
+        val missing = modelDownloadRepository.missingKinds()
+        if (missing.isEmpty()) {
+            _backupMessage.value = "Tüm modeller zaten kurulu."
             refreshModelStatus()
+            return
+        }
+        viewModelScope.launch {
+            val outcome = runCatching { modelDownloadRepository.downloadMissing(missing) }.getOrNull()
+            refreshModelStatus()
+            _backupMessage.value = downloadMessage(outcome)
+        }
+    }
+
+    /** Tek model indirir (satırdaki "İndir"). */
+    fun downloadModel(kind: com.example.panelceviri.domain.detection.DetectionModelKind) {
+        viewModelScope.launch {
+            val outcome = runCatching {
+                modelDownloadRepository.downloadMissing(listOf(kind))
+            }.getOrNull()
+            refreshModelStatus()
+            _backupMessage.value = downloadMessage(outcome)
+        }
+    }
+
+    /**
+     * Tek modeli siler. Aktif mod artık karşılanamıyorsa güvenli moda düşer
+     * (Ascon varsa Ascon + ML Kit, yoksa ML Kit yedeği).
+     */
+    fun deleteModel(kind: com.example.panelceviri.domain.detection.DetectionModelKind) {
+        viewModelScope.launch {
+            val removed = runCatching { modelDownloadRepository.delete(kind) }.getOrDefault(false)
+            val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
+            val current = pipelineMode.value
+            val target = com.example.panelceviri.domain.detection.ModelInstallPlan
+                .fallbackAfterDelete(current, installed)
+            if (target != current) {
+                runCatching { detectionSettingsStore.setPipelineMode(target) }
+            }
+            refreshModelStatus()
+            val name = com.example.panelceviri.domain.detection.ModelInstallPlan.displayName(kind)
+            _backupMessage.value = when {
+                !removed -> "$name silinemedi."
+                target != current -> "$name silindi; algılama modu ${target.displayName} olarak değişti."
+                else -> "$name silindi."
+            }
+        }
+    }
+
+    /** SAF ile seçilen `.onnx` / `inference.yml` / `.txt` dosyasını kurar. */
+    fun importModel(kind: com.example.panelceviri.domain.detection.DetectionModelKind, uri: Uri) {
+        viewModelScope.launch {
+            val result = modelDownloadRepository.importFromUri(kind, uri)
+            refreshModelStatus()
+            val name = com.example.panelceviri.domain.detection.ModelInstallPlan.displayName(kind)
+            _backupMessage.value = result.fold(
+                onSuccess = { "$name içe aktarıldı." },
+                onFailure = { it.message ?: "Dosya içe aktarılamadı." },
+            )
         }
     }
 
@@ -171,10 +250,57 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshModelStatus() {
         viewModelScope.launch(Dispatchers.IO) {
-            _modeInstallable.value = com.example.panelceviri.domain.analysis.DetectionPipelineMode
-                .entries
-                .associateWith { mode -> modelDownloadRepository.isModeInstalled(mode) }
-            _installedModeBytes.value = runCatching { modelStore.installedBytes() }.getOrDefault(0L)
+            val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
+            val statuses = com.example.panelceviri.domain.detection.DetectionModelRegistry.all.map { model ->
+                ModelStatus(
+                    kind = model.kind,
+                    title = com.example.panelceviri.domain.detection.ModelInstallPlan
+                        .displayName(model.kind),
+                    fileName = model.fileName,
+                    installed = model.kind in installed,
+                    bytes = model.sizeBytes,
+                    license = model.license,
+                )
+            }
+            _models.value = ModelsUiState(
+                models = statuses,
+                installedBytes = runCatching { modelStore.installedBytes() }.getOrDefault(0L),
+                totalBytes = totalDownloadBytes,
+                missingCount = com.example.panelceviri.domain.detection.ModelInstallPlan
+                    .missingKinds(installed).size,
+                allReady = com.example.panelceviri.domain.detection.ModelInstallPlan
+                    .allReady(installed),
+                statusText = com.example.panelceviri.domain.detection.ModelInstallPlan
+                    .statusMessage(installed),
+            )
+            _modeInstallable.value =
+                com.example.panelceviri.domain.analysis.DetectionPipelineMode.entries
+                    .associateWith { mode ->
+                        com.example.panelceviri.domain.detection.ModelInstallPlan
+                            .isSatisfied(mode, installed)
+                    }
+            _detectorInfo.value = runCatching { onnxBubbleDetector.info() }.getOrNull()
+        }
+    }
+
+    private fun downloadMessage(
+        outcome: com.example.panelceviri.data.model.DownloadOutcome?,
+    ): String = when (outcome) {
+        null -> "Model indirme başarısız."
+        com.example.panelceviri.data.model.DownloadOutcome.WifiRequired ->
+            "Modeller yalnız Wi-Fi üzerinden indirilebilir. Wi-Fi'a bağlanıp yeniden deneyin."
+        com.example.panelceviri.data.model.DownloadOutcome.NoModelsNeeded ->
+            "Tüm modeller zaten kurulu."
+        com.example.panelceviri.data.model.DownloadOutcome.Cancelled ->
+            "Model indirme iptal edildi."
+        is com.example.panelceviri.data.model.DownloadOutcome.Completed -> {
+            if (outcome.failed.isEmpty()) {
+                com.example.panelceviri.domain.detection.ModelInstallPlan
+                    .statusMessage(runCatching { modelStore.installedKinds() }.getOrDefault(emptySet()))
+            } else {
+                "Kısmi indirme: ${outcome.installed.size} model kuruldu, " +
+                    "${outcome.failed.size} hata. ${outcome.failed.first().message}"
+            }
         }
     }
 
@@ -191,9 +317,7 @@ class SettingsViewModel @Inject constructor(
         _detectorInfo.asStateFlow()
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            _detectorInfo.value = runCatching { onnxBubbleDetector.info() }.getOrNull()
-        }
+        refreshModelStatus()
     }
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(

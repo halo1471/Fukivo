@@ -44,6 +44,7 @@ import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.model.ModelDownloadState
 import com.example.panelceviri.domain.analysis.DetectionPipelineMode
+import com.example.panelceviri.domain.detection.DetectionModelKind
 import com.example.panelceviri.domain.theme.AppPalette
 import com.example.panelceviri.domain.theme.ThemeMode
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
@@ -78,13 +79,25 @@ fun SettingsScreen(
     val includeTextFree by viewModel.includeTextFree.collectAsStateWithLifecycle()
     val modeInstallable by viewModel.modeInstallable.collectAsStateWithLifecycle()
     val modelDownloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
-    val installedModeBytes by viewModel.installedModeBytes.collectAsStateWithLifecycle()
-    val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
+    val models by viewModel.models.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
+    var pendingModelDelete by remember {
+        mutableStateOf<com.example.panelceviri.domain.detection.DetectionModelKind?>(null)
+    }
+    var pendingModelImport by remember {
+        mutableStateOf<com.example.panelceviri.domain.detection.DetectionModelKind?>(null)
+    }
+    val modelImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val kind = pendingModelImport
+        pendingModelImport = null
+        if (uri != null && kind != null) viewModel.importModel(kind, uri)
+    }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -181,11 +194,26 @@ fun SettingsScreen(
             )
             Text(
                 text = "Kurulu modeller: " +
-                    Formatter.formatFileSize(context, installedModeBytes) + " / " +
-                    Formatter.formatFileSize(context, viewModel.totalDownloadBytes) +
-                    " · Ascon: " + if (detectorInfo?.modelAvailable == true) "var" else "yok",
+                    Formatter.formatFileSize(context, models.installedBytes) + " / " +
+                    Formatter.formatFileSize(context, models.totalBytes) +
+                    " · Ascon: " + if (
+                        models.models.any { it.kind == DetectionModelKind.ASCON_BUBBLE && it.installed }
+                    ) {
+                        "var"
+                    } else {
+                        "yok"
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = models.statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (models.allReady) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
             when (val state = modelDownloadState) {
                 is ModelDownloadState.Running -> {
@@ -201,12 +229,20 @@ fun SettingsScreen(
                         Text("İndirmeyi iptal et")
                     }
                 }
-                is ModelDownloadState.Done -> {
+                is ModelDownloadState.Partial -> {
                     Text(
-                        text = "Modeller hazır. Mod seçimini değiştirebilirsiniz.",
+                        text = "Kısmi indirme: " +
+                            state.failed.joinToString(", ") { it.fileName } + " indirilemedi.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.error,
                     )
+                    state.failed.take(2).forEach { failure ->
+                        Text(
+                            text = "${failure.fileName}: ${failure.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
                 is ModelDownloadState.Warning -> {
                     Text(
@@ -222,13 +258,61 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                ModelDownloadState.Idle -> Unit
+                is ModelDownloadState.Done, ModelDownloadState.Idle -> Unit
             }
-            if (modelDownloadState !is ModelDownloadState.Running) {
-                Button(onClick = viewModel::downloadModels) {
-                    Text("Modelleri indir (yalnız Wi-Fi)")
+            Button(
+                onClick = viewModel::downloadMissingModels,
+                enabled = modelDownloadState !is ModelDownloadState.Running && !models.allReady,
+            ) {
+                Text("Eksik tüm modelleri indir (yalnız Wi-Fi)")
+            }
+            models.models.forEach { model ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(model.title, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = (if (model.installed) "Kurulu" else "Kurulu değil") + " · " +
+                                Formatter.formatFileSize(context, model.bytes) + " · " +
+                                model.license + " · " + model.fileName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (model.installed) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (model.installed) {
+                        OutlinedButton(onClick = { pendingModelDelete = model.kind }) {
+                            Text("Sil")
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.downloadModel(model.kind) },
+                            enabled = modelDownloadState !is ModelDownloadState.Running,
+                        ) {
+                            Text("İndir")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingModelImport = model.kind
+                            modelImportLauncher.launch(arrayOf("*/*"))
+                        },
+                    ) {
+                        Text("Dosyadan seç")
+                    }
                 }
             }
+            Text(
+                text = "Dosyadan seç: resmî .onnx (boyut + SHA-256 doğrulanır) veya " +
+                    "inference.yml / .txt sözlük (18.708 giriş, 18.710 sınıf).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -510,6 +594,31 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissPendingImport) { Text("Vazgeç") }
+            },
+        )
+    }
+
+    if (pendingModelDelete != null) {
+        val kind = pendingModelDelete
+        AlertDialog(
+            onDismissRequest = { pendingModelDelete = null },
+            title = { Text("Model silinsin mi?") },
+            text = {
+                Text(
+                    "Yalnızca cihazdaki model dosyası silinir; bölümler, çeviriler ve " +
+                        "kütüphane verisi etkilenmez. Model gerekirse yeniden indirilebilir.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingModelDelete = null
+                        if (kind != null) viewModel.deleteModel(kind)
+                    },
+                ) { Text("Sil") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingModelDelete = null }) { Text("Vazgeç") }
             },
         )
     }

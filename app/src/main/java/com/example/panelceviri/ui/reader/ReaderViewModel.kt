@@ -23,8 +23,10 @@ import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.translation.TranslatorResolver
 import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.analysis.StitchPart
 import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.domain.detection.ModelInstallPlan
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.domain.download.ChapterDownloadRequest
 import com.example.panelceviri.domain.download.DownloadQueueKind
@@ -90,6 +92,8 @@ class ReaderViewModel @Inject constructor(
     private val translationSettingsStore: TranslationSettingsStore,
     private val translationProfileStore: TranslationProfileStore,
     private val translationGlossaryStore: TranslationGlossaryStore,
+    private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
+    private val modelStore: com.example.panelceviri.data.model.ModelStore,
     private val analysisRepository: ChapterAnalysisRepository? = null,
     private val renderPatchGenerator: RenderPatchGenerator? = null,
     private val translatePageUseCase: TranslatePageUseCase? = null,
@@ -165,6 +169,17 @@ class ReaderViewModel @Inject constructor(
                 _state.update { it.copy(translationProfiles = profiles) }
             }
         }
+        viewModelScope.launch {
+            detectionSettingsStore.settings.collect { settings ->
+                _state.update {
+                    it.copy(
+                        detectionPipelineMode = settings.pipelineMode,
+                        includeTextFree = settings.includeTextFree,
+                    )
+                }
+            }
+        }
+        refreshDetectionModelStatus()
     }
 
     /**
@@ -679,6 +694,35 @@ class ReaderViewModel @Inject constructor(
         if (enabled) {
             val position = _state.value.currentIndex
             if (_state.value.pageCount > 0) translatePageAt(position, auto = true)
+        }
+    }
+
+    /** Aşama 13.1: modeller kurulu değilse mod seçimi isteği yok sayılır. */
+    fun setDetectionPipelineMode(mode: DetectionPipelineMode) {
+        val installable = _state.value.detectionModeInstallable[mode] ?: true
+        if (mode.needsAnyModel && !installable) return
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setPipelineMode(mode) }
+        }
+    }
+
+    fun setIncludeTextFree(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setIncludeTextFree(enabled) }
+        }
+    }
+
+    /** Okuyucu sekmesindeki çipler için model durumunu tazeler. */
+    fun refreshDetectionModelStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
+            _state.update { current ->
+                current.copy(
+                    detectionModeInstallable = DetectionPipelineMode.entries.associateWith { mode ->
+                        ModelInstallPlan.isSatisfied(mode, installed)
+                    },
+                )
+            }
         }
     }
 

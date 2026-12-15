@@ -208,6 +208,8 @@ class ReaderViewModelDownloadTest {
             translationSettingsStore = TranslationSettingsStore(translationDataStore),
             translationProfileStore = TranslationProfileStore(translationDataStore, fakeCipher),
             translationGlossaryStore = TranslationGlossaryStore(translationDataStore),
+            detectionSettingsStore = com.example.panelceviri.data.analysis.DetectionSettingsStore(appContext),
+            modelStore = com.example.panelceviri.data.model.ModelStore(appContext),
         )
 
         viewModel.loadStream(request)

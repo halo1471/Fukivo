@@ -1030,6 +1030,11 @@ fun ReaderScreen(
                         renderLayerMode = state.renderLayerMode,
                         onRenderLayerModeChange = viewModel::setRenderLayerMode,
                         onLiveAutoTranslateChange = viewModel::setLiveAutoTranslate,
+                        detectionPipelineMode = state.detectionPipelineMode,
+                        detectionModeInstallable = state.detectionModeInstallable,
+                        includeTextFree = state.includeTextFree,
+                        onDetectionPipelineModeChange = viewModel::setDetectionPipelineMode,
+                        onIncludeTextFreeChange = viewModel::setIncludeTextFree,
                     )
                 },
             )

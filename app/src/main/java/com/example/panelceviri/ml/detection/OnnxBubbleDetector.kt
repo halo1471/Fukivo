@@ -125,6 +125,19 @@ class OnnxBubbleDetector @Inject constructor(
         }
     }
 
+    /**
+     * Açık ONNX oturumlarını kapatır (Aşama 13.1: model silinince bellekten
+     * düşürülür). Çalışan bir çıkarım varsa bitmesi beklenir.
+     */
+    suspend fun releaseSessions() {
+        mutex.withLock {
+            sessionHolder.close()
+            runCatching { session?.close() }
+            session = null
+            environment = null
+        }
+    }
+
     private suspend fun ensureAsconSession(): OrtSession? {
         val file = asconModelFile()
         if (!file.isFile) return null

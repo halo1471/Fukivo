@@ -1,25 +1,40 @@
 package com.example.panelceviri.data.model
 
+import android.content.Context
+import android.net.Uri
 import com.example.panelceviri.data.download.WifiAvailability
+import com.example.panelceviri.data.settings.DownloadSettingsStore
 import com.example.panelceviri.domain.analysis.DetectionFingerprintProvider
 import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.detection.DetectionModel
 import com.example.panelceviri.domain.detection.DetectionModelKind
 import com.example.panelceviri.domain.detection.DetectionModelRegistry
+import com.example.panelceviri.domain.detection.ModelInstallPlan
+import com.example.panelceviri.domain.detection.ModelSessionReleaser
 import com.example.panelceviri.ml.ocr.paddle.PaddleDictionaryParser
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+/** Tek bir modelin indirilememe nedeni. */
+data class ModelFailure(
+    val kind: DetectionModelKind,
+    val fileName: String,
+    val message: String,
+)
 
 /** Model indirme durumu (Ayarlar ekranı ve ilerleme çubuğu için). */
 sealed interface ModelDownloadState {
@@ -40,15 +55,36 @@ sealed interface ModelDownloadState {
             }
     }
 
+    /** İstenen tüm dosyalar doğrulandı; "hazır" mesajı buna bağlıdır. */
     data class Done(val installed: List<DetectionModelKind>) : ModelDownloadState
+
+    /** Kısmi indirme: bazı dosyalar kuruldu, bazıları hata verdi. */
+    data class Partial(
+        val installed: List<DetectionModelKind>,
+        val failed: List<ModelFailure>,
+    ) : ModelDownloadState
 
     data class Warning(val message: String) : ModelDownloadState
 
     data class Error(val message: String) : ModelDownloadState
 }
 
+/** [ModelDownloadRepository.downloadMissing] sonucu. */
+sealed interface DownloadOutcome {
+    data class Completed(
+        val installed: List<DetectionModelKind>,
+        val failed: List<ModelFailure>,
+    ) : DownloadOutcome
+
+    data object NoModelsNeeded : DownloadOutcome
+
+    data object WifiRequired : DownloadOutcome
+
+    data object Cancelled : DownloadOutcome
+}
+
 /**
- * Yerel algılama modellerinin indiricisi (Aşama 13).
+ * Yerel algılama modellerinin indiricisi (Aşama 13.1).
  *
  * Kurallar:
  * - URL'ler commit hash'ine sabittir; dal adı kullanılmaz.
@@ -56,7 +92,12 @@ sealed interface ModelDownloadState {
  *   ya da SHA-256 tutmazsa dosya `models/` dizinine taşınmaz.
  * - İndirme `.part` dosyasına yapılır; yalnız doğrulama sonrası atomik rename
  *   ile hedefe taşınır. Hata/iptalde `.part` silinir.
- * - Wi-Fi yoksa indirme **başlatılmaz**; [ModelDownloadState.Warning] yayınlanır.
+ * - "Eksik tüm modelleri indir" **tüm** kayıt defterini dolaşır; böylece
+ *   Paddle modelleri seçilemeden kilitli kalma kısır döngüsü kırılır.
+ * - Her model bağımsız indirilir; biri hata verse bile kalanlar denenir ve
+ *   sonuç [ModelDownloadState.Partial] olarak dürüstçe raporlanır.
+ * - Wi-Fi kuralı Ayarlar'daki "Yalnızca Wi-Fi" anahtarına uyar; kural açıkken
+ *   Wi-Fi yoksa indirme başlatılmaz ve [ModelDownloadState.Warning] yayınlanır.
  * - `inference.yml` indirilirse içinden yalnızca `character_dict` listesi
  *   çıkarılıp `ppocr_v6_dict.txt` olarak yazılır (18.708 giriş doğrulanır).
  */
@@ -66,6 +107,9 @@ class ModelDownloadRepository @Inject constructor(
     private val wifiAvailability: WifiAvailability,
     private val modelStore: ModelStore,
     private val fingerprintProvider: DetectionFingerprintProvider,
+    private val downloadSettings: DownloadSettingsStore,
+    private val sessionReleaser: ModelSessionReleaser,
+    @ApplicationContext private val context: Context,
 ) {
 
     private val _state = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
@@ -77,6 +121,9 @@ class ModelDownloadRepository @Inject constructor(
     val totalDownloadBytes: Long get() = DetectionModelRegistry.totalDownloadBytes
 
     fun installedKinds(): Set<DetectionModelKind> = modelStore.installedKinds()
+
+    /** Kayıt defteri sırasına göre eksik modeller. */
+    fun missingKinds(): List<DetectionModelKind> = ModelInstallPlan.missingKinds(installedKinds())
 
     fun isModeInstalled(mode: DetectionPipelineMode): Boolean = modelStore.isModeInstalled(mode)
 
@@ -92,30 +139,39 @@ class ModelDownloadRepository @Inject constructor(
     }
 
     /**
-     * Mod için gereken tüm modelleri indirir. Zaten kurulu ve doğrulanmış
-     * modeller atlanır. Dönüş: tümü hazırsa true.
+     * Verilen (veya verilmezse tüm eksik) modelleri indirir. Kurulu ve
+     * doğrulanmış dosyalar atlanır. Biri hata verse bile kalanlar denenir.
      */
-    suspend fun downloadFor(mode: DetectionPipelineMode): Boolean = withContext(Dispatchers.IO) {
-        val required = DetectionModelRegistry.requiredFor(mode)
-        if (required.isEmpty()) {
-            _state.value = ModelDownloadState.Done(emptyList())
-            return@withContext true
+    suspend fun downloadMissing(
+        kinds: List<DetectionModelKind> = missingKinds(),
+    ): DownloadOutcome = withContext(Dispatchers.IO) {
+        val requested = kinds.distinct()
+            .map(DetectionModelRegistry::forKind)
+            .filterNot { isModelInstalled(it) }
+        if (requested.isEmpty()) {
+            _state.value = ModelDownloadState.Idle
+            return@withContext DownloadOutcome.NoModelsNeeded
         }
-        if (!wifiAvailability.isOnWifi.value) {
-            _state.value = ModelDownloadState.Warning(
-                "Modeller yalnız Wi-Fi üzerinden indirilebilir. Wi-Fi'a bağlanıp yeniden deneyin.",
-            )
-            return@withContext false
+        if (downloadSettings.wifiOnly.first() && !wifiAvailability.isOnWifi.value) {
+            val message = "Modeller yalnız Wi-Fi üzerinden indirilebilir. " +
+                "Wi-Fi'a bağlanıp yeniden deneyin."
+            _state.value = ModelDownloadState.Warning(message)
+            return@withContext DownloadOutcome.WifiRequired
         }
         cancelRequested = false
-        val total = required.sumOf { it.sizeBytes }
+        val total = requested.sumOf { it.sizeBytes }
         var doneBytes = 0L
         val installed = mutableListOf<DetectionModelKind>()
-        for (model in required) {
+        val failed = mutableListOf<ModelFailure>()
+        for (model in requested) {
             if (isModelInstalled(model)) {
                 doneBytes += model.sizeBytes
                 installed += model.kind
                 continue
+            }
+            if (cancelRequested) {
+                _state.value = ModelDownloadState.Idle
+                return@withContext DownloadOutcome.Cancelled
             }
             _state.value = ModelDownloadState.Running(
                 kind = model.kind,
@@ -124,31 +180,88 @@ class ModelDownloadRepository @Inject constructor(
                 totalBytesForAll = total,
                 bytesDownloadedForAll = doneBytes,
             )
-            val outcome = downloadSingle(model) { downloaded ->
-                _state.value = ModelDownloadState.Running(
-                    kind = model.kind,
-                    fileName = model.fileName,
-                    bytesDownloaded = downloaded,
-                    totalBytesForAll = total,
-                    bytesDownloadedForAll = doneBytes + downloaded,
-                )
-            }
-            if (outcome.isFailure) {
-                val message = outcome.exceptionOrNull()?.message ?: "Model indirilemedi"
-                _state.value = if (cancelRequested) {
-                    ModelDownloadState.Idle
-                } else {
-                    ModelDownloadState.Error(message)
+            val outcome = try {
+                downloadSingle(model) { downloaded ->
+                    _state.value = ModelDownloadState.Running(
+                        kind = model.kind,
+                        fileName = model.fileName,
+                        bytesDownloaded = downloaded,
+                        totalBytesForAll = total,
+                        bytesDownloadedForAll = doneBytes + downloaded,
+                    )
                 }
-                return@withContext false
+            } catch (cancelled: CancellationException) {
+                _state.value = ModelDownloadState.Idle
+                throw cancelled
             }
-            doneBytes += model.sizeBytes
-            installed += model.kind
+            outcome.fold(
+                onSuccess = {
+                    doneBytes += model.sizeBytes
+                    installed += model.kind
+                },
+                onFailure = { throwable ->
+                    failed += ModelFailure(
+                        kind = model.kind,
+                        fileName = model.fileName,
+                        message = throwable.message ?: "Model indirilemedi",
+                    )
+                },
+            )
         }
         fingerprintProvider.invalidate()
-        _state.value = ModelDownloadState.Done(installed)
-        true
+        _state.value = if (failed.isEmpty()) {
+            ModelDownloadState.Done(installed)
+        } else {
+            ModelDownloadState.Partial(installed, failed)
+        }
+        DownloadOutcome.Completed(installed, failed)
     }
+
+    /**
+     * Modeli siler: yalnız `filesDir/models` altındaki dosya ve manifest
+     * kaydı kaldırılır; Room/Kütüphane verisine dokunulmaz. Açık ONNX oturumu
+     * hemen kapatılır ([ModelSessionReleaser]).
+     */
+    suspend fun delete(kind: DetectionModelKind): Boolean = withContext(Dispatchers.IO) {
+        val model = DetectionModelRegistry.forKind(kind)
+        runCatching { sessionReleaser.release(kind) }
+        val file = modelStore.fileFor(model)
+        val removed = !file.exists() || file.delete()
+        modelStore.partFileFor(model).delete()
+        modelStore.unregister(model.fileName)
+        fingerprintProvider.invalidate()
+        _state.value = ModelDownloadState.Idle
+        removed
+    }
+
+    /**
+     * SAF ile seçilen `.onnx`, `inference.yml` veya `.txt` dosyasını kurar.
+     * `.onnx` resmî dosyayla bayt eşitliği (boyut + SHA-256) ister; sözlük
+     * dosyası 18.708 giriş kuralına uymalıdır.
+     */
+    suspend fun importFromUri(kind: DetectionModelKind, uri: Uri): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val model = DetectionModelRegistry.forKind(kind)
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes()
+                } ?: error("Dosya açılamadı: ${model.fileName}")
+                require(bytes.isNotEmpty()) { "Dosya boş: ${model.fileName}" }
+                if (model.extractYamlDictionary) {
+                    installDictionary(model, bytes)
+                } else {
+                    installOnnx(model, bytes)
+                }
+                runCatching { sessionReleaser.release(kind) }
+                fingerprintProvider.invalidate()
+                _state.value = ModelDownloadState.Idle
+                Result.success(Unit)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                Result.failure(throwable)
+            }
+        }
 
     /** Tek model indirir; hata/iptalde `.part` silinir, hedef dosya yazılmaz. */
     private suspend fun downloadSingle(
@@ -203,7 +316,7 @@ class ModelDownloadRepository @Inject constructor(
                 modelStore.registerInstalled(model, sha, written, model.expectedDictionaryEntries)
             }
             Result.success(Unit)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        } catch (cancelled: CancellationException) {
             part.delete()
             throw cancelled
         } catch (throwable: Throwable) {
@@ -224,7 +337,7 @@ class ModelDownloadRepository @Inject constructor(
                 "Sözlük giriş sayısı beklenenden farklı: ${entries.size}/${model.expectedDictionaryEntries}"
             }
             val temporary = File(target.absolutePath + ".tmp")
-            temporary.writeText(entries.joinToString("\n"), Charsets.UTF_8)
+            temporary.writeText(ModelDictionaryImport.serialize(entries), Charsets.UTF_8)
             if (target.exists()) target.delete()
             check(temporary.renameTo(target)) { "Sözlük dosyası yazılamadı: ${model.fileName}" }
             part.delete()
@@ -238,34 +351,49 @@ class ModelDownloadRepository @Inject constructor(
         }
     }
 
-    /**
-     * SAF ile seçilen `.onnx` / sözlük dosyasını kurar. Resmî dosyalarla
-     * bayt eşitliği (SHA-256) aranır; eşleşmezse kurulmaz.
-     */
-    suspend fun importBytes(model: DetectionModel, bytes: ByteArray): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            try {
-                val sha = MessageDigest.getInstance("SHA-256")
-                    .digest(bytes)
-                    .joinToString("") { "%02x".format(it) }
-                if (!sha.equals(model.sha256, ignoreCase = true)) {
-                    error("Dosya resmî modelle eşleşmiyor (SHA-256): ${model.fileName}")
-                }
-                if (!model.extractYamlDictionary && bytes.size.toLong() != model.sizeBytes) {
-                    error("Dosya boyutu beklenenden farklı: ${model.fileName}")
-                }
-                val part = modelStore.partFileFor(model)
-                modelStore.directory().mkdirs()
-                part.writeBytes(bytes)
-                finalizeVerified(model, part, bytes.size.toLong())
-                modelStore.registerInstalled(model, sha, bytes.size.toLong(), model.expectedDictionaryEntries)
-                fingerprintProvider.invalidate()
-                Result.success(Unit)
-            } catch (throwable: Throwable) {
-                modelStore.partFileFor(model).delete()
-                Result.failure(throwable)
-            }
+    /** SAF'tan gelen `.onnx`: resmî boyut ve SHA-256 eşleşmesi zorunlu. */
+    private suspend fun installOnnx(model: DetectionModel, bytes: ByteArray) {
+        require(bytes.size.toLong() == model.sizeBytes) {
+            "Dosya boyutu beklenenden farklı: ${bytes.size}/${model.sizeBytes} (${model.fileName})"
         }
+        val sha = sha256Hex(bytes)
+        require(sha.equals(model.sha256, ignoreCase = true)) {
+            "Dosya resmî modelle eşleşmiyor (SHA-256): ${model.fileName}"
+        }
+        modelStore.directory().mkdirs()
+        val part = modelStore.partFileFor(model)
+        part.writeBytes(bytes)
+        finalizeVerified(model, part, bytes.size.toLong())
+        modelStore.registerInstalled(model, sha, bytes.size.toLong(), 0)
+    }
+
+    /** SAF'tan gelen sözlük (`inference.yml` veya `.txt`): 18.708 giriş kuralı. */
+    private suspend fun installDictionary(model: DetectionModel, bytes: ByteArray) {
+        val entries = ModelDictionaryImport.parse(
+            text = bytes.toString(Charsets.UTF_8),
+            expectedEntries = model.expectedDictionaryEntries,
+        )
+        val content = ModelDictionaryImport.serialize(entries).toByteArray(Charsets.UTF_8)
+        modelStore.directory().mkdirs()
+        val part = modelStore.partFileFor(model)
+        part.writeBytes(content)
+        val target = modelStore.fileFor(model)
+        val temporary = File(target.absolutePath + ".tmp")
+        temporary.writeBytes(content)
+        if (target.exists()) target.delete()
+        check(temporary.renameTo(target)) { "Sözlük dosyası yazılamadı: ${model.fileName}" }
+        part.delete()
+        check(target.length() > 0L) { "Boş sözlük dosyası: ${model.fileName}" }
+        modelStore.registerInstalled(
+            model = model,
+            sha256 = sha256Hex(content),
+            sizeBytes = target.length(),
+            dictionaryEntries = entries.size,
+        )
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun isModelInstalled(model: DetectionModel): Boolean = modelStore.isInstalled(model)
 }

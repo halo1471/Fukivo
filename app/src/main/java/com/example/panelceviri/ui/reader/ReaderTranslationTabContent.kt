@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.CircularProgressIndicator
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.ui.translation.SectionTitle
@@ -54,6 +55,12 @@ fun ReaderTranslationTabContent(
         com.example.panelceviri.domain.render.RenderLayerMode.ORIGINAL,
     onRenderLayerModeChange: (com.example.panelceviri.domain.render.RenderLayerMode) -> Unit = {},
     onLiveAutoTranslateChange: (Boolean) -> Unit = {},
+    /** Aşama 13.1: algılama modu seçimi (Ayarlar ile aynı store). */
+    detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+    detectionModeInstallable: Map<DetectionPipelineMode, Boolean> = emptyMap(),
+    includeTextFree: Boolean = false,
+    onDetectionPipelineModeChange: (DetectionPipelineMode) -> Unit = {},
+    onIncludeTextFreeChange: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onOpenBubbleEditor != null || onOpenPageBoundary != null) {
@@ -110,6 +117,37 @@ fun ReaderTranslationTabContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        SectionTitle("Algılama")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DetectionPipelineMode.entries.forEach { mode ->
+                val installable = detectionModeInstallable[mode] ?: false
+                val blocked = mode.needsAnyModel && !installable
+                FilterChip(
+                    selected = detectionPipelineMode == mode,
+                    enabled = !blocked,
+                    onClick = { onDetectionPipelineModeChange(mode) },
+                    label = { Text(mode.displayName + if (blocked) " ⬇" else "") },
+                )
+            }
+        }
+        Text(
+            text = if (detectionPipelineMode.requiresPaddle) {
+                "Paddle hattı Aşama 13.2'de etkinleşecek; şimdilik ML Kit yedeği çalışır."
+            } else {
+                "Modeller Ayarlar > Çeviri > Algılama bölümünden indirilir."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Anlatım ve baloncuk dışı yazıları da algıla (text_free)",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Switch(checked = includeTextFree, onCheckedChange = onIncludeTextFreeChange)
+        }
 
         SectionTitle("Canlı çeviri")
         Row(

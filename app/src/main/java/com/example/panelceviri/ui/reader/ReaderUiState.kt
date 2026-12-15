@@ -1,6 +1,8 @@
 package com.example.panelceviri.ui.reader
 
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
+import com.example.panelceviri.domain.detection.ModelInstallPlan
 import com.example.panelceviri.domain.reader.ReaderSeriesKey
 import com.example.panelceviri.domain.reader.ReaderSettings
 import com.example.panelceviri.domain.reader.ReaderSettingsOverride
@@ -59,6 +61,12 @@ data class ReaderUiState(
     val translationSettings: TranslationSettings = TranslationSettings.DEFAULTS,
     val translationProfiles: List<EngineProfileSummary> = emptyList(),
     val translationGlossary: Map<String, String> = emptyMap(),
+    /** Aşama 13.1: okuyucu içinden algılama modu seçimi (Ayarlar ile aynı store). */
+    val detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+    /** Baloncuk dışı/anlatı yazıları (text_free); varsayılan kapalı. */
+    val includeTextFree: Boolean = false,
+    /** Modeller kurulu mu; çiplerin seçilebilirliği için. */
+    val detectionModeInstallable: Map<DetectionPipelineMode, Boolean> = emptyMap(),
     /**
      * true: temiz okuma (baloncuk katmanı kapalı, Kitap ikonu).
      * false: OCR/baloncuk katmanı açık (satır ortası tıklaması / analiz sonrası).
