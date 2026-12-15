@@ -771,7 +771,7 @@ class ChapterAnalysisRepository @Inject constructor(
             val text = paddleOcr.recognizeBubbleText(crop)
             if (text.isBlank()) raw else raw.copy(textHint = text)
         } finally {
-            crop.recycle()
+            recycleOwned(crop)
         }
     }
 
@@ -884,7 +884,11 @@ class ChapterAnalysisRepository @Inject constructor(
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
                 candidate.box, allBoxes, pageWidth, pageHeight,
             )
-            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(
+                padded.width.coerceAtLeast(32),
+                padded.height.coerceAtLeast(32),
+                Bitmap.Config.ARGB_8888,
+            )
             try {
                 // Foto 1-2 koruması: kırpım kenarına bitişik koyu panel çizgisi/
                 // baloncuk konturu kenardan bağlı bileşen olarak beyazla maskelenir;
@@ -956,19 +960,28 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
                 try {
                     val textEngine: OcrEngine = if (usePaddleOcr) paddleOcr else ocrEngine
-                    var result = textEngine.recognize(ocrBitmap, sourceLang)
+                    // Kök neden koruması: kırpım/maske zincirinde recycle edilmiş
+                    // bitmap ML Kit'e gidemez. ocrBitmap crop'un kendisi ise
+                    // (maskesiz yol) sahiplik crop'ta kalır; kopya ise sahibi biziz
+                    // ve finally'de bırakılır. Recycle edilmişse temiz kopya alınır.
+                    val safeOcrBitmap = if (ocrBitmap.isRecycled) {
+                        copyBitmapSafe(ocrBitmap)
+                    } else {
+                        ocrBitmap
+                    }
+                    var result = textEngine.recognize(safeOcrBitmap, sourceLang)
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
-                        result = secondPass(ocrBitmap, sourceLang, result, textEngine)
+                        result = secondPass(safeOcrBitmap, sourceLang, result, textEngine)
                     }
                     rawText = result.text
                     confidence = result.confidence
                     maxAngle = maxOf(maxAngle, result.maxLineAngleDeg)
                     maxLineHeight = maxOf(maxLineHeight, result.maxLineHeightPx)
                 } finally {
-                    if (ocrBitmap !== crop) ocrBitmap.recycle()
+                    if (ocrBitmap !== crop) recycleOwned(ocrBitmap)
                 }
             } finally {
-                crop.recycle()
+                recycleOwned(crop)
             }
         }
 
@@ -1116,7 +1129,7 @@ class ChapterAnalysisRepository @Inject constructor(
             ) ?: return false
             stats.lum >= 165f && stats.variance < 55f && stats.saturation < 0.25f
         } finally {
-            crop.recycle()
+            recycleOwned(crop)
         }
     }
 
@@ -1148,7 +1161,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 contextFraction = BubbleRegionExpander.USE_FULL_BITMAP,
             ) != null
         } finally {
-            crop.recycle()
+            recycleOwned(crop)
         }
     }
 
@@ -1175,7 +1188,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 candidates += engine.recognize(variant, sourceLang)
             }
         } finally {
-            variants.forEach { runCatching { it.recycle() } }
+            variants.forEach { recycleOwned(it) }
         }
         return OcrSecondPassSelector.chooseBest(candidates) ?: first
     }
@@ -1505,15 +1518,21 @@ class ChapterAnalysisRepository @Inject constructor(
             }
 
         /**
-         * İstisnayı tanı satırına çevirir: sınıf + mesaj + en yakın çerçeve
-         * (dosya:satır). Mesaj boşsa yığın çerçevesi gösterilir; asla
-         * "bilinmeyen hata" yazılmaz ve metin içeriği sızmaz.
+         * İstisnayı tanı satırına çevirir: sınıf + mesaj + ilk çerçeve ve ilk
+         * uygulama çerçevesi (com.example.panelceviri). Mesaj boşsa çerçeveler
+         * gösterilir; asla "bilinmeyen hata" yazılmaz ve metin içeriği sızmaz.
          */
         internal fun describeThrowable(throwable: Throwable): String {
             val message = throwable.message?.trim().orEmpty()
-            val frame = throwable.stackTrace.firstOrNull()
-            val location = frame?.let { "${it.fileName}:${it.lineNumber}" } ?: "?"
-            val base = "${throwable.javaClass.simpleName}"
+            val frames = throwable.stackTrace
+            val first = frames.firstOrNull()
+            val appFrame = frames.firstOrNull { it.className.startsWith("com.example.panelceviri") }
+            val location = listOfNotNull(
+                first?.let { "${it.fileName}:${it.lineNumber}" },
+                appFrame?.let { "${it.fileName}:${it.lineNumber}" },
+            ).distinct().joinToString(" <- ")
+                .ifEmpty { "?" }
+            val base = throwable.javaClass.simpleName
             return if (message.isNotEmpty()) {
                 "$base: $message @$location"
             } else {
@@ -1521,7 +1540,34 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
 
-        /** Zincir özeti biçimlendirici (saf; birim test edilebilir). */
+        /**
+     * Bitmap sahipliği kuralı (Tur 1 kalan-5): fonksiyonlar parametre olarak
+     * aldıkları (sahip olmadıkları) bitmap'i ASLA recycle etmez. Bu yardımcı
+     * yalnız sahip olunan geçici bitmap'leri güvenli bırakır: zaten recycle
+     * edilmişse (isRecycled) tekrar çağrılmaz, null güvenlidir.
+     */
+    internal fun recycleOwned(bitmap: Bitmap?) {
+        if (bitmap == null || bitmap.isRecycled) return
+        runCatching { bitmap.recycle() }
+    }
+
+    /**
+     * Recycle edilmiş bitmap için güvenli kopya üretir. Kaynak zaten
+     * recycle edilmişse içerik kurtarılamaz; boş beyaz bitmap döner
+     * (OCR boş sonuç verir, aday zinciri kırılmaz).
+     */
+    internal fun copyBitmapSafe(source: Bitmap): Bitmap {
+        if (source.isRecycled) {
+            return Bitmap.createBitmap(
+                source.width.coerceAtLeast(32),
+                source.height.coerceAtLeast(32),
+                Bitmap.Config.ARGB_8888,
+            )
+        }
+        return Bitmap.createBitmap(source)
+    }
+
+    /** Zincir özeti biçimlendirici (saf; birim test edilebilir). */
         internal fun formatChainDiagnosticSuffix(
             primaryCandidates: Int,
             afterNms: Int,
