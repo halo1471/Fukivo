@@ -195,12 +195,21 @@ class OnnxBubbleDetector @Inject constructor(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
 
     private fun detectInternal(bitmap: Bitmap): List<RawDetection> {
-        val activeSession = ensureSession() ?: return emptyList()
-        val env = environment ?: return emptyList()
+        val activeSession = ensureSession() ?: run {
+            lastError = "Oturum kurulamadı (ensureSession null)"
+            return emptyList()
+        }
+        val env = environment ?: run {
+            lastError = "ONNX ortamı yok"
+            return emptyList()
+        }
         val shape = activeSession.inputShape()
         val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
         val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
-        val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
+        val inputName = activeSession.inputInfo.keys.firstOrNull() ?: run {
+            lastError = "Girdi adı okunamadı"
+            return emptyList()
+        }
         if (inputInfo == null) {
             val shapeText = shape.joinToString(",")
             inputInfo = "$inputName [$shapeText]"
@@ -307,6 +316,7 @@ class OnnxBubbleDetector @Inject constructor(
                     rawCandidates += parsed.size
                     aboveThreshold += parsed.size
                     lastOutputsCount = outputs.size
+                    if (parsed.isNotEmpty()) lastError = null
                     parsed.maxOfOrNull { it.score }?.let { sliceMax ->
                         if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
                         if (sliceMax > rawMaxScore) rawMaxScore = sliceMax
@@ -339,10 +349,19 @@ class OnnxBubbleDetector @Inject constructor(
         val candidates = mutableListOf<RawDetection>()
 
         fun typeForClass(classIndex: Int): BubbleType {
+            // ogkalu README: 0=bubble, 1=text_bubble (sıkı iç kutu), 2=text_free.
+            // Mutlak dalda indeks doğrudan eşlenir; eski YOLO etiketi label listesinden.
+            if (absoluteBoxes) {
+                return when (classIndex) {
+                    2 -> BubbleType.FREE_TEXT
+                    else -> BubbleType.BUBBLE
+                }
+            }
             val label = labels.getOrNull(classIndex)?.lowercase().orEmpty()
             return when {
                 label.contains("sfx") -> BubbleType.SFX
-                label.contains("free") -> BubbleType.FREE_TEXT
+                label == "text_free" || label == "free_text" || label == "free" ->
+                    BubbleType.FREE_TEXT
                 else -> BubbleType.BUBBLE
             }
         }
@@ -483,9 +502,11 @@ class OnnxBubbleDetector @Inject constructor(
     }
 
     /**
-     * Çıktı tensörünü doğrudan tampon üzerinden okur (boxing'siz, ORT 1.20 uyumlu).
-     * Float/Long/Int tamponları sırayla denenir; okunamazsa lastError yazılır.
-     * İlk çıktının şekli/türü tanı için saklanır.
+     * Çıktı tensörünü TensorInfo.type'a göre doğru tamponla okur (ORT 1.20):
+     * FLOAT->floatBuffer, INT64->longBuffer, INT32->intBuffer. Tip uyumsuz
+     * tampon null döner (Kotlin platform tipi bunu gizleyip NPE'e çevirir);
+     * bu yüzden önce tip seçilir, tampon null ise zincire girilmez.
+     * Okunamayan çıktı lastError'a yazılır; hiçbiri sessizce geçilmez.
      */
     private fun readTensorValues(tensor: OnnxTensor): FloatArray? {
         val info = tensor.info
@@ -494,23 +515,36 @@ class OnnxBubbleDetector @Inject constructor(
             val typeName = info?.type?.name ?: "?"
             outputShapeText = "$typeName [$shapeText]"
         }
-        return runCatching {
-            val floatBuffer = tensor.floatBuffer.duplicate()
-            FloatArray(floatBuffer.remaining()).also { floatBuffer.get(it) }
-        }.onFailure {
-            lastError = "FloatBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
-        }.getOrNull() ?: runCatching {
-            val longBuffer = tensor.longBuffer.duplicate()
-            FloatArray(longBuffer.remaining()) { longBuffer.get().toFloat() }
-        }.onFailure {
-            lastError = "LongBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
-        }.getOrNull() ?: runCatching {
-            val intBuffer = tensor.intBuffer.duplicate()
-            FloatArray(intBuffer.remaining()) { intBuffer.get().toFloat() }
-        }.onFailure {
-            lastError = "IntBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
-        }.getOrNull() ?: flattenValue(runCatching { tensor.value }.getOrNull())
+        val branch = bufferBranchFor(info?.type?.name)
+        val fromBuffer: FloatArray? = when (branch) {
+            TensorBufferBranch.FLOAT -> runCatching {
+                tensor.floatBuffer?.duplicate()?.let { buffer ->
+                    FloatArray(buffer.remaining()).also { buffer.get(it) }
+                }
+            }.getOrNull()
+            TensorBufferBranch.LONG -> runCatching {
+                tensor.longBuffer?.duplicate()?.let { buffer ->
+                    FloatArray(buffer.remaining()) { buffer.get().toFloat() }
+                }
+            }.getOrNull()
+            TensorBufferBranch.INT -> runCatching {
+                tensor.intBuffer?.duplicate()?.let { buffer ->
+                    FloatArray(buffer.remaining()) { buffer.get().toFloat() }
+                }
+            }.getOrNull()
+            TensorBufferBranch.VALUE -> null
+        }
+        if (fromBuffer != null) return fromBuffer
+        val fallback = flattenValue(runCatching { tensor.value }.getOrNull())
+        if (fallback == null) {
+            lastError = "Çıktı tensörü okunamadı (tip=${info?.type?.name}, dal=$branch)"
+            android.util.Log.w(TAG, lastError ?: "bilinmeyen hata")
+        }
+        return fallback
     }
+
+    /** TensorInfo.type adından tampon dalı seçimi (saf; birim test edilebilir). */
+    internal enum class TensorBufferBranch { FLOAT, LONG, INT, VALUE }
 
     private fun flattenValue(value: Any?): FloatArray? {
         if (value == null) return null
@@ -597,5 +631,12 @@ class OnnxBubbleDetector @Inject constructor(
         const val INTER_OP_THREADS = 1
 
         val DEFAULT_CLASS_LABELS: List<String> = listOf("bubble", "text_bubble", "text_free")
+
+        internal fun bufferBranchFor(typeName: String?): TensorBufferBranch = when (typeName?.uppercase()) {
+            "FLOAT" -> TensorBufferBranch.FLOAT
+            "INT64" -> TensorBufferBranch.LONG
+            "INT32" -> TensorBufferBranch.INT
+            else -> TensorBufferBranch.VALUE
+        }
     }
 }

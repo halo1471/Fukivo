@@ -216,6 +216,9 @@ fun ReaderScreen(
             viewModel.setShowOriginalWhilePressed(false)
         }
     }
+    // Ekran/oturum açılışında model durumunu tazele (Ayarlar'dan indirme sonrası
+    // okuyucu çiplerinin bayat kalmaması için; sheet açılışı ayrıca tazeler).
+    LaunchedEffect(target) { viewModel.refreshDetectionModelStatus() }
 
     BackHandler(onBack = onBack)
 
@@ -971,6 +974,7 @@ fun ReaderScreen(
         }
 
         if (showSettingsSheet) {
+            LaunchedEffect(Unit) { viewModel.refreshDetectionModelStatus() }
             val effectiveScope =
                 if (state.seriesKey == null) ReaderSettingsScope.GLOBAL else settingsScope
             ReaderSettingsSheet(

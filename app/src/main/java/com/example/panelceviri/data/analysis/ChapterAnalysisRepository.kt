@@ -449,6 +449,7 @@ class ChapterAnalysisRepository @Inject constructor(
 
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
         var slicesLoaded = 0
+        var primaryReturnedCountTotal = 0
         try {
             val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
             slicesLoaded = slices.size
@@ -457,6 +458,21 @@ class ChapterAnalysisRepository @Inject constructor(
                     currentCoroutineContext().ensureActive()
                     // Mod 5 (hibrit): Ascon önce koşar, oturumu kapanır; Paddle ana
                     // gruplar + Ascon tamamlayıcıları birleşir (Baş Mimar şartı 1).
+                    val primaryReturned: List<RawDetection> = if (
+                        usePaddleGrouped || usePaddleBubble ||
+                        effectiveMode == DetectionPipelineMode.ASCON_MLKIT
+                    ) {
+                        emptyList()
+                    } else {
+                        try {
+                            primaryDetector!!.detect(slice.bitmap)
+                        } catch (throwable: Throwable) {
+                            if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                            Log.w(TAG, "Birincil dedektör hata verdi; boş liste", throwable)
+                            emptyList()
+                        }
+                    }
+                    primaryReturnedCountTotal += primaryReturned.size
                     val primaryRaws = when {
                         usePaddleGrouped -> paddleGroupedRaws(slice.bitmap)
                         usePaddleBubble -> hybridPaddleAsconRaws(slice.bitmap, includeTextFree)
@@ -466,9 +482,10 @@ class ChapterAnalysisRepository @Inject constructor(
                         effectiveMode == DetectionPipelineMode.ONNX_MLKIT ->
                             // text_free kapısı (Tur 1): Mod 1'in FREE_TEXT sınıfı
                             // anahtar kapalıyken hiç girmez.
-                            primaryDetector!!.detect(slice.bitmap)
-                                .filter { includeTextFree || it.type != BubbleType.FREE_TEXT }
-                        else -> primaryDetector!!.detect(slice.bitmap)
+                            primaryReturned.filter {
+                                includeTextFree || it.type != BubbleType.FREE_TEXT
+                            }
+                        else -> primaryReturned
                     }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
@@ -513,9 +530,11 @@ class ChapterAnalysisRepository @Inject constructor(
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
         val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
-        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks)
+        val afterPostProcess = DetectionPostProcessor.postProcess(withoutLeaks)
+        val primaryCandidates = collected.size
+        val afterNms = afterPostProcess.size
 
-        val withoutManualOverlaps = postProcessed.filter { candidate ->
+        val withoutManualOverlaps = afterPostProcess.filter { candidate ->
             manualPreserved.none { manual ->
                 manual.box.intersectionOverSmallerArea(candidate.box) >= MANUAL_OVERLAP_IOA
             }
@@ -595,7 +614,10 @@ class ChapterAnalysisRepository @Inject constructor(
             diagnosticSummary = when {
                 useAscon -> asconDetector.diagnosticSummary()
                 useLegacyOnnx -> onnxDetector.diagnosticSummary() +
-                    " rescueAktif=${if (rescueDetector != null) "evet" else "hayır"}"
+                    " rescueAktif=${if (rescueDetector != null) "evet" else "hayır"} " +
+                    "dönen=$primaryReturnedCountTotal " +
+                    " adayZinciri[birincil=$primaryCandidates nmsSonrasi=$afterNms " +
+                    "ocrSonrasi=${ocrResults.size}]"
                 else -> ""
             },
         )
