@@ -45,6 +45,7 @@ class SettingsViewModel @Inject constructor(
     private val settingsBackupManager: SettingsBackupManager,
     private val modelDownloadRepository: com.example.panelceviri.data.model.ModelDownloadRepository,
     private val modelStore: com.example.panelceviri.data.model.ModelStore,
+    private val paddleRecVerifier: com.example.panelceviri.ml.ocr.paddle.PaddleRecVerifier,
 ) : ViewModel() {
 
     private val _pendingImport = MutableStateFlow<String?>(null)
@@ -144,6 +145,8 @@ class SettingsViewModel @Inject constructor(
         val missingCount: Int = 0,
         val allReady: Boolean = false,
         val statusText: String = "",
+        /** APK içinde eski ONNX asset'i var mı (Mod 1 kullanılabilirliği). */
+        val legacyOnnxAssetAvailable: Boolean = false,
     )
 
     private val _models = MutableStateFlow(ModelsUiState())
@@ -191,6 +194,7 @@ class SettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val outcome = runCatching { modelDownloadRepository.downloadMissing(missing) }.getOrNull()
+            autoVerifyPaddleRec()
             refreshModelStatus()
             _backupMessage.value = downloadMessage(outcome)
         }
@@ -202,6 +206,7 @@ class SettingsViewModel @Inject constructor(
             val outcome = runCatching {
                 modelDownloadRepository.downloadMissing(listOf(kind))
             }.getOrNull()
+            autoVerifyPaddleRec()
             refreshModelStatus()
             _backupMessage.value = downloadMessage(outcome)
         }
@@ -221,6 +226,7 @@ class SettingsViewModel @Inject constructor(
             if (target != current) {
                 runCatching { detectionSettingsStore.setPipelineMode(target) }
             }
+            autoVerifyPaddleRec()
             refreshModelStatus()
             val name = com.example.panelceviri.domain.detection.ModelInstallPlan.displayName(kind)
             _backupMessage.value = when {
@@ -235,6 +241,7 @@ class SettingsViewModel @Inject constructor(
     fun importModel(kind: com.example.panelceviri.domain.detection.DetectionModelKind, uri: Uri) {
         viewModelScope.launch {
             val result = modelDownloadRepository.importFromUri(kind, uri)
+            autoVerifyPaddleRec()
             refreshModelStatus()
             val name = com.example.panelceviri.domain.detection.ModelInstallPlan.displayName(kind)
             _backupMessage.value = result.fold(
@@ -250,7 +257,11 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshModelStatus() {
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { modelStore.ensureMigrated() }
             val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
+            val recVerified = runCatching { modelStore.isRecVerified() }.getOrDefault(false)
+            val legacyAssetAvailable = runCatching { onnxBubbleDetector.isLegacyAssetAvailable() }
+                .getOrDefault(false)
             val statuses = com.example.panelceviri.domain.detection.DetectionModelRegistry.all.map { model ->
                 ModelStatus(
                     kind = model.kind,
@@ -272,12 +283,19 @@ class SettingsViewModel @Inject constructor(
                     .allReady(installed),
                 statusText = com.example.panelceviri.domain.detection.ModelInstallPlan
                     .statusMessage(installed),
+                legacyOnnxAssetAvailable = legacyAssetAvailable,
             )
             _modeInstallable.value =
                 com.example.panelceviri.domain.analysis.DetectionPipelineMode.entries
                     .associateWith { mode ->
-                        com.example.panelceviri.domain.detection.ModelInstallPlan
+                        val filesOk = com.example.panelceviri.domain.detection.ModelInstallPlan
                             .isSatisfied(mode, installed)
+                        // Paddle modları sözlük+Rec doğrulaması olmadan açılmaz
+                        // (Baş Mimar şartı 2); ONNX asset kapısı Commit B ile.
+                        when {
+                            mode.requiresPaddle -> filesOk && recVerified
+                            else -> filesOk
+                        }
                     }
             _detectorInfo.value = runCatching { onnxBubbleDetector.info() }.getOrNull()
         }
@@ -318,7 +336,30 @@ class SettingsViewModel @Inject constructor(
 
     init {
         refreshModelStatus()
+        autoVerifyPaddleRec()
     }
+
+    /**
+     * Baş Mimar şartı 2: Rec zaten inmişse kullanıcı yeniden indirtilmez;
+     * rec+dict kurulu ama doğrulanmamışsa deneme çıkarımı otomatik çalışır,
+     * sonucuna göre Paddle modları açılır veya açık hata gösterilir.
+     */
+    private fun autoVerifyPaddleRec() {
+        viewModelScope.launch(Dispatchers.Default) {
+            runCatching {
+                val result = paddleRecVerifier.verify()
+                if (result is com.example.panelceviri.ml.ocr.paddle.RecVerificationResult.Failed) {
+                    _recVerificationError.value = result.message
+                } else {
+                    _recVerificationError.value = null
+                }
+            }
+            refreshModelStatus()
+        }
+    }
+
+    private val _recVerificationError = MutableStateFlow<String?>(null)
+    val recVerificationError: StateFlow<String?> = _recVerificationError.asStateFlow()
 
     val networkLogEnabled = settingsStore.networkLogEnabled.stateIn(
         scope = viewModelScope,

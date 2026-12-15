@@ -1,6 +1,7 @@
 package com.example.panelceviri.data.model
 
 import android.content.Context
+import android.util.Log
 import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.detection.DetectionModel
 import com.example.panelceviri.domain.detection.DetectionModelKind
@@ -20,12 +21,16 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * İndirilen modellerin deposu: `filesDir/models`.
+ * İndirilen modellerin deposu: `filesDir/models/<alt-klasör>` (Aşama 13.2).
  *
  * Dosyalar APK'ya gömülmez. Her model indirme/içe aktarma sonunda SHA-256 ve
  * boyut doğrulanır; `models.json` yalnızca doğrulanmış dosyaları kaydeder.
  * Eski/bozuk dosya çalışma anında kullanılmaz (boyut ya da sözlük sayısı
  * uyuşmazsa kurulu sayılmaz).
+ *
+ * Alt klasör düzeni (izolasyon): Ascon `models/ascon`, Paddle `models/paddle`.
+ * Önceki sürümde `models/` köküne inmiş geçerli dosyalar [ensureMigrated] ile
+ * SHA koruyarak otomatik taşınır; kullanıcı yeniden indirme yapmaz.
  */
 @Singleton
 class ModelStore @Inject constructor(
@@ -38,6 +43,9 @@ class ModelStore @Inject constructor(
     @Volatile
     private var manifestCache: ModelManifest? = null
 
+    @Volatile
+    private var migrated = false
+
     @Serializable
     data class ManifestEntry(
         val fileName: String,
@@ -47,6 +55,11 @@ class ModelStore @Inject constructor(
         val installedAt: Long = 0L,
         /** YAML'dan çıkarılan sözlük için giriş sayısı; diğer modellerde 0. */
         val dictionaryEntries: Int = 0,
+        /**
+         * Paddle Rec deneme çıkarımıyla doğrulanan son çıktı sınıf sayısı
+         * (beklenen: sözlük girişi + 2). 0 = henüz doğrulanmadı.
+         */
+        val recClassCount: Int = 0,
     )
 
     @Serializable
@@ -56,9 +69,56 @@ class ModelStore @Inject constructor(
 
     fun directory(): File = File(context.filesDir, DIR_NAME)
 
-    fun fileFor(model: DetectionModel): File = File(directory(), model.fileName)
+    fun subdirName(kind: DetectionModelKind): String = when (kind) {
+        DetectionModelKind.ASCON_BUBBLE -> ASCON_SUBDIR
+        DetectionModelKind.PADDLE_DET,
+        DetectionModelKind.PADDLE_REC,
+        DetectionModelKind.PADDLE_DICT -> PADDLE_SUBDIR
+    }
 
-    fun partFileFor(model: DetectionModel): File = File(directory(), model.fileName + ".part")
+    fun fileFor(model: DetectionModel): File =
+        File(File(directory(), subdirName(model.kind)), model.fileName)
+
+    fun partFileFor(model: DetectionModel): File =
+        File(File(directory(), subdirName(model.kind)), model.fileName + ".part")
+
+    /**
+     * Eski `models/` köküne indirilmiş geçerli dosyaları alt klasörlere taşır
+     * (tek seferlik; aynı SHA/boyut korunur, manifest kayıtları dosya adıyla
+     * eşleştiği için değişmez). Tüm okuma/indirme yolları başında çağrılır.
+     */
+    suspend fun ensureMigrated() {
+        if (migrated) return
+        mutex.withLock {
+            if (migrated) return@withLock
+            withContext(Dispatchers.IO) {
+                for (model in DetectionModelRegistry.all) {
+                    val legacy = File(directory(), model.fileName)
+                    val target = fileFor(model)
+                    if (legacy.isFile && !target.isFile) {
+                        target.parentFile?.mkdirs()
+                        val moved = legacy.renameTo(target)
+                        if (!moved) {
+                            runCatching {
+                                legacy.copyTo(target, overwrite = true)
+                                legacy.delete()
+                            }
+                        }
+                        Log.i(TAG, "Model alt klasöre taşındı: ${model.fileName} → ${target.parent}")
+                    }
+                    if (legacy.isFile && target.isFile) {
+                        // Hedef zaten varsa eski kopyayı temizle (çift disk kullanımı).
+                        runCatching { legacy.delete() }
+                    }
+                    val legacyPart = File(directory(), model.fileName + ".part")
+                    if (legacyPart.isFile) {
+                        runCatching { legacyPart.delete() }
+                    }
+                }
+            }
+            migrated = true
+        }
+    }
 
     fun isInstalled(model: DetectionModel): Boolean {
         val file = fileFor(model)
@@ -83,6 +143,53 @@ class ModelStore @Inject constructor(
     ).all { isInstalled(it) }
 
     fun bubbleInstalled(): Boolean = isInstalled(DetectionModelRegistry.ASCON_BUBBLE)
+
+    /**
+     * Rec çıkarımı sözlükle doğrulandı mı? Deneme çıkarımı son çıktı sınıf
+     * sayısı == sözlük girişi + 2 (blank + boşluk) olmalı (Baş Mimar şartı 2).
+     */
+    fun isRecVerified(): Boolean {
+        val dict = DetectionModelRegistry.PADDLE_DICT
+        val expected = dict.expectedDictionaryEntries + 2
+        val entry = manifest().entries[DetectionModelRegistry.PADDLE_REC.fileName] ?: return false
+        return entry.recClassCount == expected
+    }
+
+    fun recVerifiedClassCount(): Int =
+        manifest().entries[DetectionModelRegistry.PADDLE_REC.fileName]?.recClassCount ?: 0
+
+    /** Doğrulama sonucunu manifest'e işler (0 = doğrulanamadı/sıfırlama). */
+    suspend fun registerRecVerification(classCount: Int) {
+        mutex.withLock {
+            val current = manifest()
+            val fileName = DetectionModelRegistry.PADDLE_REC.fileName
+            val existing = current.entries[fileName]
+            if (existing == null) {
+                if (classCount == 0) return@withLock
+                writeManifest(
+                    current.copy(
+                        entries = current.entries + (
+                            fileName to ManifestEntry(
+                                fileName = fileName,
+                                sha256 = DetectionModelRegistry.PADDLE_REC.sha256,
+                                sizeBytes = DetectionModelRegistry.PADDLE_REC.sizeBytes,
+                                version = DetectionModelRegistry.PADDLE_REC.version,
+                                installedAt = System.currentTimeMillis(),
+                                recClassCount = classCount,
+                            )
+                            ),
+                    ),
+                )
+            } else {
+                writeManifest(
+                    current.copy(
+                        entries = current.entries +
+                            (fileName to existing.copy(recClassCount = classCount)),
+                    ),
+                )
+            }
+        }
+    }
 
     /** Kurulu modellerin kısa SHA-256 damgası; moda göre parmak izi. */
     fun fingerprintFor(mode: DetectionPipelineMode): String {
@@ -176,7 +283,10 @@ class ModelStore @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "ModelStore"
         const val DIR_NAME = "models"
         const val MANIFEST_NAME = "models.json"
+        const val ASCON_SUBDIR = "ascon"
+        const val PADDLE_SUBDIR = "paddle"
     }
 }

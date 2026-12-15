@@ -58,9 +58,11 @@ class PaddleOcrEngine @Inject constructor(
     @Volatile
     private var dictionary: List<String>? = null
 
-    /** Det + Rec + Sözlük dosyalarının üçü de doğrulanmış kurulu mu? */
+    /** Det + Rec + Sözlük dosyaları doğrulanmış ve Rec sözlükle sınamalı eşleşmiş mi? */
     fun isAvailable(): Boolean = runCatching {
-        modelStore.paddleInstalled() && loadDictionary() != null
+        modelStore.paddleInstalled() &&
+            modelStore.isRecVerified() &&
+            loadDictionary() != null
     }.getOrDefault(false)
 
     /** Açık det/rec oturumlarını ve sözlük önbelleğini bırakır (Aşama 13.1/13.2). */
@@ -74,6 +76,7 @@ class PaddleOcrEngine @Inject constructor(
 
     override suspend fun recognize(bitmap: Bitmap, sourceLang: SourceLang): OcrResult =
         withContext(Dispatchers.Default) {
+            modelStore.ensureMigrated()
             if (!isAvailable()) return@withContext OcrResult(text = "", confidence = null)
             val (text, confidence) = recognizeBubbleInternal(bitmap)
             OcrResult(
@@ -89,6 +92,7 @@ class PaddleOcrEngine @Inject constructor(
      * atlanır. Model yoksa boş liste döner; girdi bitmap sahipliği çağırandadır.
      */
     suspend fun detectLines(bitmap: Bitmap): List<PaddleLine> = withContext(Dispatchers.Default) {
+        modelStore.ensureMigrated()
         if (!isAvailable()) return@withContext emptyList()
         runCatching { detectLinesInternal(bitmap) }.getOrDefault(emptyList())
     }
@@ -100,6 +104,7 @@ class PaddleOcrEngine @Inject constructor(
      */
     suspend fun recognizeBubbleText(bitmap: Bitmap): String =
         withContext(Dispatchers.Default) {
+            modelStore.ensureMigrated()
             if (!isAvailable()) return@withContext ""
             runCatching { recognizeBubbleInternal(bitmap).text }.getOrDefault("")
         }
@@ -331,6 +336,7 @@ class PaddleOcrEngine @Inject constructor(
         return holder.obtainNamed(slot, key) { file.readBytes() }
     }
 
+    /** Kurulu sözlük girişleri; boşluk-glyph'ler korunur (trim yok — Baş Mimar şartı 1). */
     private fun loadDictionary(): List<String>? {
         dictionary?.let { return it }
         val file = modelStore.fileFor(DetectionModelRegistry.PADDLE_DICT)

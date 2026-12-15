@@ -67,6 +67,12 @@ class OnnxBubbleDetector @Inject constructor(
         true
     }.getOrDefault(false)
 
+    /** Eski (APK asset) ONNX modeli cihazda var mı? Mod 1 kullanılabilirliği. */
+    fun isLegacyAssetAvailable(): Boolean = runCatching {
+        context.assets.open(MODEL_ASSET).close()
+        true
+    }.getOrDefault(false)
+
     fun classLabels(): List<String> {
         val fromFile = runCatching {
             context.assets.open(LABELS_ASSET).bufferedReader().useLines { lines ->

@@ -77,4 +77,54 @@ class PaddleDictionaryParserTest {
         """.trimIndent()
         assertEquals(listOf("a"), PaddleDictionaryParser.parse(yaml))
     }
+
+    @Test
+    fun `ideografik bosluk girişi trim ile kaybolmaz`() {
+        // Gerçek dosyanın 1792. satırı: "  - 　" (dash + boşluk + U+3000).
+        val yaml = "character_dict:\n" +
+            "  - 'a'\n" +
+            "  - \u3000\n" +
+            "  - 'b'\n"
+        assertEquals(listOf("a", "\u3000", "b"), PaddleDictionaryParser.parse(yaml))
+    }
+
+    @Test
+    fun `gercek dosya duzeninde 1748 sonrasi kesilmez`() {
+        // Resmî inference.yml biçimi: başlık bölümünde iç içe listeler,
+        // character_dict 2 girintide, öğe 1749 U+3000, liste EOF'a kadar.
+        val header = "Global:\n  model_name: PP-OCRv6_small_rec\n" +
+            "Hpi:\n  backend_configs:\n    paddle_infer:\n" +
+            "      trt_dynamic_shapes: &id001\n        x:\n" +
+            "        - - 1\n          - 3\n          - 48\n          - 160\n"
+        val builder = StringBuilder(header).append("  character_dict:\n")
+        repeat(1748) { builder.append("  - 'g").append(it).append("'\n") }
+        builder.append("  - \u3000\n") // 1749. giriş: U+3000
+        builder.append("  - \$\n")     // 1750. giriş: düz skaler
+        builder.append("  - \u3013\n") // 1751. giriş: geta işareti
+        val entries = PaddleDictionaryParser.parse(builder.toString())
+        assertEquals(1751, entries.size)
+        assertEquals("\u3000", entries[1748])
+        assertEquals("$", entries[1749])
+        assertEquals("\u3013", entries[1750])
+    }
+
+    @Test
+    fun `yari genislik bozuk girinti ogeleri atlanir`() {
+        // Öğe olmayan daha derin satır (devam satırı) listeyi bitirmez.
+        val yaml = "character_dict:\n" +
+            "  - 'a'\n" +
+            "    ignore: x\n" +
+            "  - 'b'\n"
+        assertEquals(listOf("a", "b"), PaddleDictionaryParser.parse(yaml))
+    }
+
+    @Test
+    fun `bosluk glifleri ascii trimden kurtulur`() {
+        assertEquals("\u3000", PaddleDictionaryParser.decodeScalar("\u3000"))
+        assertEquals("\u00A0", PaddleDictionaryParser.decodeScalar("\u00A0"))
+        assertEquals("\uFF9E", PaddleDictionaryParser.decodeScalar("\uFF9E"))
+        // YAML'ın söktüğü ASCII sondaki boşluklar yine de düşer.
+        assertEquals("abc", PaddleDictionaryParser.decodeScalar("abc  "))
+        assertEquals(" ", PaddleDictionaryParser.decodeScalar("' '"))
+    }
 }

@@ -69,4 +69,25 @@ class ModelDictionaryImportTest {
         assertEquals(entries, ModelDictionaryImport.parse(text, entries.size))
         assertTrue(!text.endsWith("\n"))
     }
+
+    @Test
+    fun `u3000 girisi okurken de korunur`() {
+        // Baş Mimar şartı 1: ppocr_v6_dict.txt OKURKEN trim/isNotBlank uygulanmaz;
+        // yalnız dosya sonu boş satırı düşer, U+3000 dahil tüm girişler kalır.
+        val entries = listOf("a", "\u3000", "\u3013", "\uFF9E", "b")
+        val text = ModelDictionaryImport.serialize(entries)
+        val reparsed = ModelDictionaryImport.parse(text, entries.size)
+        assertEquals(entries, reparsed)
+        assertEquals("\u3000", reparsed[1])
+    }
+
+    @Test
+    fun `resmi sozluk boyutu programatik uretilir`() {
+        // 18.708 satırlık sözlük; 1749. satır U+3000 (resmî yml ile aynı konum).
+        val lines = MutableList(18_708) { index -> if (index == 1748) "\u3000" else "g$index" }
+        val text = ModelDictionaryImport.serialize(lines)
+        val parsed = ModelDictionaryImport.parse(text, 18_708)
+        assertEquals(18_708, parsed.size)
+        assertEquals("\u3000", parsed[1748])
+    }
 }

@@ -122,7 +122,12 @@ class ModelDownloadRepository @Inject constructor(
 
     fun installedKinds(): Set<DetectionModelKind> = modelStore.installedKinds()
 
-    /** Kayıt defteri sırasına göre eksik modeller. */
+    /** Kayıt defteri sırasına göre eksik modeller (taşıma sonrası taze okuma). */
+    suspend fun missingKindsAfterMigration(): List<DetectionModelKind> {
+        modelStore.ensureMigrated()
+        return ModelInstallPlan.missingKinds(installedKinds())
+    }
+
     fun missingKinds(): List<DetectionModelKind> = ModelInstallPlan.missingKinds(installedKinds())
 
     fun isModeInstalled(mode: DetectionPipelineMode): Boolean = modelStore.isModeInstalled(mode)
@@ -145,6 +150,7 @@ class ModelDownloadRepository @Inject constructor(
     suspend fun downloadMissing(
         kinds: List<DetectionModelKind> = missingKinds(),
     ): DownloadOutcome = withContext(Dispatchers.IO) {
+        modelStore.ensureMigrated()
         val requested = kinds.distinct()
             .map(DetectionModelRegistry::forKind)
             .filterNot { isModelInstalled(it) }
@@ -223,6 +229,7 @@ class ModelDownloadRepository @Inject constructor(
      * hemen kapatılır ([ModelSessionReleaser]).
      */
     suspend fun delete(kind: DetectionModelKind): Boolean = withContext(Dispatchers.IO) {
+        modelStore.ensureMigrated()
         val model = DetectionModelRegistry.forKind(kind)
         runCatching { sessionReleaser.release(kind) }
         val file = modelStore.fileFor(model)
@@ -241,6 +248,7 @@ class ModelDownloadRepository @Inject constructor(
      */
     suspend fun importFromUri(kind: DetectionModelKind, uri: Uri): Result<Unit> =
         withContext(Dispatchers.IO) {
+            modelStore.ensureMigrated()
             val model = DetectionModelRegistry.forKind(kind)
             try {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->

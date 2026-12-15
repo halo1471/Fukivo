@@ -80,6 +80,7 @@ fun SettingsScreen(
     val modeInstallable by viewModel.modeInstallable.collectAsStateWithLifecycle()
     val modelDownloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
+    val recVerificationError by viewModel.recVerificationError.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
@@ -216,6 +217,21 @@ fun SettingsScreen(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
+            recVerificationError?.let { message ->
+                Text(
+                    text = "PaddleOCR Rec doğrulaması: $message",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (!models.legacyOnnxAssetAvailable) {
+                Text(
+                    text = "\"ONNX + ML Kit (Eski Ana)\": APK içinde eski ONNX modeli yok; " +
+                        "seçilirse ML Kit yedeği çalışır.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             when (val state = modelDownloadState) {
                 is ModelDownloadState.Running -> {
                     LinearProgressIndicator(
