@@ -399,6 +399,12 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideDetectionFingerprintProvider(
+        impl: com.example.panelceviri.data.analysis.DataDetectionFingerprintProvider,
+    ): com.example.panelceviri.domain.analysis.DetectionFingerprintProvider = impl
+
+    @Provides
+    @Singleton
     fun provideChapterTranslationRunner(
         impl: com.example.panelceviri.data.analysis.DefaultChapterTranslationRunner,
     ): com.example.panelceviri.data.analysis.ChapterTranslationRunner = impl

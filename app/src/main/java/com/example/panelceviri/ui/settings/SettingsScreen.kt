@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
@@ -41,6 +42,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.model.ModelDownloadState
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.theme.AppPalette
 import com.example.panelceviri.domain.theme.ThemeMode
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
@@ -71,7 +74,11 @@ fun SettingsScreen(
     val readerSettings by viewModel.readerSettings.collectAsStateWithLifecycle()
     val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsStateWithLifecycle()
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
-    val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
+    val pipelineMode by viewModel.pipelineMode.collectAsStateWithLifecycle()
+    val includeTextFree by viewModel.includeTextFree.collectAsStateWithLifecycle()
+    val modeInstallable by viewModel.modeInstallable.collectAsStateWithLifecycle()
+    val modelDownloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
+    val installedModeBytes by viewModel.installedModeBytes.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
@@ -88,7 +95,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::prepareImport) }
 
-    LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
+    LaunchedEffect(Unit) {
+        viewModel.refreshStreamCacheSize()
+        viewModel.refreshModelStatus()
+    }
 
     LaunchedEffect(backupMessage) {
         val message = backupMessage ?: return@LaunchedEffect
@@ -140,57 +150,101 @@ fun SettingsScreen(
                 text = "Çeviri > Algılama",
                 style = MaterialTheme.typography.titleMedium,
             )
-            val info = detectorInfo
-            if (info == null) {
-                Text(
-                    text = "ONNX bilgisi yükleniyor...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    text = "ONNX modeli: " +
-                        if (info.modelAvailable) {
-                            "bulundu (assets/bubble_detector.onnx)"
-                        } else {
-                            "bulunamadı (assets/bubble_detector.onnx)"
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = "Sınıflar: ${info.classLabels.joinToString(", ").ifBlank { "—" }}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = "Girdi boyutu: " +
-                        if (info.modelAvailable) {
-                            "${info.inputWidth}×${info.inputHeight}"
-                        } else {
-                            "—"
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (!info.modelAvailable && !useFallbackDetector) {
-                    Text(
-                        text = "Model yokken ML Kit yedeği otomatik çalışır.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(
+                text = "Mod yalnızca hangi yerel modellerin kullanılacağını belirler; " +
+                    "orijinal sayfa görseli hiçbir modda değiştirilmez.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DetectionPipelineMode.entries.forEach { mode ->
+                    val installable = modeInstallable[mode] ?: false
+                    val blocked = mode.needsAnyModel && !installable
+                    FilterChip(
+                        selected = pipelineMode == mode,
+                        enabled = !blocked,
+                        onClick = { viewModel.setPipelineMode(mode) },
+                        label = { Text(mode.displayName + if (blocked) " ⬇" else "") },
                     )
+                }
+            }
+            Text(
+                text = when {
+                    pipelineMode.requiresPaddle ->
+                        "Paddle hattı Aşama 13.2'de etkinleşecek; şimdilik ML Kit yedeği çalışır."
+                    pipelineMode.requiresBubbleModel && modeInstallable[pipelineMode] != true ->
+                        "Ascon modeli indirilmedi (yedek kullanılıyor)."
+                    else -> "Aktif: ${pipelineMode.displayName}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Kurulu modeller: " +
+                    Formatter.formatFileSize(context, installedModeBytes) + " / " +
+                    Formatter.formatFileSize(context, viewModel.totalDownloadBytes) +
+                    " · Ascon: " + if (detectorInfo?.modelAvailable == true) "var" else "yok",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (val state = modelDownloadState) {
+                is ModelDownloadState.Running -> {
+                    LinearProgressIndicator(
+                        progress = { state.percent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "${state.fileName} · %${state.percent}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = viewModel::cancelModelDownload) {
+                        Text("İndirmeyi iptal et")
+                    }
+                }
+                is ModelDownloadState.Done -> {
+                    Text(
+                        text = "Modeller hazır. Mod seçimini değiştirebilirsiniz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                is ModelDownloadState.Warning -> {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                is ModelDownloadState.Error -> {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                ModelDownloadState.Idle -> Unit
+            }
+            if (modelDownloadState !is ModelDownloadState.Running) {
+                Button(onClick = viewModel::downloadModels) {
+                    Text("Modelleri indir (yalnız Wi-Fi)")
                 }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Yedek dedektörü kullan", modifier = Modifier.weight(1f))
+                Text(
+                    text = "Anlatım ve baloncuk dışı yazıları da algıla (text_free)",
+                    modifier = Modifier.weight(1f),
+                )
                 Switch(
-                    checked = useFallbackDetector,
-                    onCheckedChange = viewModel::setUseFallbackDetector,
+                    checked = includeTextFree,
+                    onCheckedChange = viewModel::setIncludeTextFree,
                 )
             }
             Text(
-                text = "Kapalıyken ONNX modeli varsa ONNX çalışır, yoksa ML Kit yedeği " +
-                    "otomatik kullanılır. Açıkken ONNX varken de yedek dedektör zorlanır.",
+                text = "Kapalıyken yalnızca konuşma baloncukları çevrilir; anlatı kutuları ve " +
+                    "baloncuk dışı yazılar atlanır. Açmak yanlış algılamaları artırabilir.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

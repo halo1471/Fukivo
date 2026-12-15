@@ -23,6 +23,12 @@ data class InpaintCoreParams(
     val contourVerified: Boolean = false,
     /** Baloncuk metin açısı (derece); |angle|>=12 ise maske döndürülmüş kutuyla sınırlanır. */
     val angleDeg: Float = 0f,
+    /**
+     * Kırpım koordinatındaki komşu baloncuk/metin kutuları. Hedef dikdörtgenin
+     * düz zemin genişletmesi bu kutuların içine giremez (Aşama 13 regresyonu:
+     * komşu baloncuğun kenarını yutup yazıyı üst üste bindiriyordu).
+     */
+    val siblingRects: List<BubbleBox> = emptyList(),
 )
 
 data class InpaintCoreResult(
@@ -62,6 +68,15 @@ object InpaintPixelCore {
     const val BG_TOLERANCE = 48f
     const val GLYPH_TOLERANCE = 56f
     const val COLORED_CHROMA = 28
+
+    /** Hedef genişletmesinin kendi baloncuk kutusunun dışına taşabileceği en fazla px. */
+    const val EXPAND_BOUNDARY_PAD_PX = 4
+
+    /** Hedef genişletmesinin aday alana göre en büyük oranı (genişlik ve yükseklik). */
+    const val EXPAND_MAX_FACTOR = 1.15f
+
+    /** Genişletmenin komşu kutu kenarından koruyacağı en küçük boşluk (px). */
+    const val SIBLING_GAP_PX = 2
 
     /**
      * Exterior flood sonrası "gerçek interior bölgesi" eşiği: en büyük interior
@@ -312,9 +327,11 @@ object InpaintPixelCore {
             onnxBubble = params.onnxBubble,
         )
         // 10) Genişletme + dikey merkez kilidi (#53): sıkı kutu aynı düz
-        // baloncuk zemininde duvara 6px kala genişletilir; sonra dikey merkez
-        // bubble.box merkezinden >%15 uzaktaysa ona kilitlenir ve alt kenar
-        // kontur bandının üstünde tutulur.
+        // baloncuk zemininde duvara 6px kala genişletilir; ancak genişletme
+        // kendi baloncuk kutusu + 4px sınırını, adayın 1.15 katını ve komşu
+        // kutuları aşamaz (Aşama 13: sızma/saç-kulak silinmesi regresyonu).
+        // Sonra dikey merkez bubble.box merkezinden >%15 uzaktaysa ona
+        // kilitlenir ve alt kenar kontur bandının üstünde tutulur.
         // Oyuklu (LIR) hedefte genişletme/kilit yapılmaz: oyuk köşeye taşma olur,
         // asimetrik hedef kasten merkezden uzaktadır.
         val targetRect = if (carved) {
@@ -327,6 +344,8 @@ object InpaintPixelCore {
                 width = width,
                 height = height,
                 dominantBg = dominantBg,
+                boundaryRect = rect,
+                siblingRects = params.siblingRects,
             )
             lockVerticalCenter(expanded, rect, interiorForTarget, width)
         }
@@ -1232,6 +1251,14 @@ object InpaintPixelCore {
      * kenar satır/sütun interior + baskın renge yakın kaldıkça büyür; duvar
      * bandından en az 6px içeride durulur. Sıkı İngilizce kutusunun dışında
      * kalan gerçek baloncuk içi alanı typeset'e açılır.
+     *
+     * Aşama 13 sınırları (regresyon: komşu panele/baloncuğa sızma, saç-kulak
+     * silinmesi, üst üste binen yazı):
+     * - Genişletme kendi baloncuk kutusu [boundaryRect] + 4px dışına çıkamaz.
+     * - Genişlik ve yükseklik adayın 1.15 katından fazla büyümez; aşan kısım
+     *   merkez korunarak kırpılır.
+     * - [siblingRects] komşu kutularına 2px'ten fazla yaklaşamaz; kesişim
+     *   yönündeki kenar adayın kenarına geri çekilir.
      */
     private fun expandWithinFlatBg(
         candidate: BubbleBox,
@@ -1240,6 +1267,8 @@ object InpaintPixelCore {
         width: Int,
         height: Int,
         dominantBg: Int,
+        boundaryRect: BubbleBox = candidate,
+        siblingRects: List<BubbleBox> = emptyList(),
     ): BubbleBox {
         // Düzlük yalnızca pikselden ölçülür: flood sızıntısında interior
         // baloncuk içinde false olabiliyor; kontur pikselleri mesafeyle elenir.
@@ -1292,8 +1321,94 @@ object InpaintPixelCore {
         while (y < height && flatRow(y, candidate.left, candidate.right)) y++
         bottomLimit = maxOf(candidate.bottom, y - margin).coerceAtMost(height)
 
-        val expanded = BubbleBox.of(leftLimit, topLimit, rightLimit, bottomLimit)
-        return if (expanded.width <= 0 || expanded.height <= 0) candidate else expanded
+        val flat = BubbleBox.of(leftLimit, topLimit, rightLimit, bottomLimit)
+        val bounded = clampToBoundary(flat, candidate, boundaryRect, width, height)
+        val sized = clampExpansionSize(bounded, candidate, width, height)
+        val trimmed = trimAtSiblings(sized, candidate, siblingRects)
+        return if (trimmed.width <= 0 || trimmed.height <= 0) sized else trimmed
+    }
+
+    /** Kendi baloncuk kutusu + [EXPAND_BOUNDARY_PAD_PX] dışına taşmayı engeller. */
+    internal fun clampToBoundary(
+        expanded: BubbleBox,
+        candidate: BubbleBox,
+        boundaryRect: BubbleBox,
+        width: Int,
+        height: Int,
+    ): BubbleBox {
+        val pad = EXPAND_BOUNDARY_PAD_PX
+        val outerLeft = (boundaryRect.left - pad).coerceIn(0, width)
+        val outerTop = (boundaryRect.top - pad).coerceIn(0, height)
+        val outerRight = (boundaryRect.right + pad).coerceIn(0, width)
+        val outerBottom = (boundaryRect.bottom + pad).coerceIn(0, height)
+        if (outerRight - outerLeft < candidate.width || outerBottom - outerTop < candidate.height) {
+            // Sınır adaydan küçükse genişletme yapılmaz (kutu korunur).
+            return candidate
+        }
+        return BubbleBox(
+            max(expanded.left, outerLeft),
+            max(expanded.top, outerTop),
+            min(expanded.right, outerRight),
+            min(expanded.bottom, outerBottom),
+        ).let { if (it.width <= 0 || it.height <= 0) candidate else it }
+    }
+
+    /**
+     * Genişletme boyutu adayın [EXPAND_MAX_FACTOR] katını aşamaz; aşan kısım
+     * merkez korunarak kırpılır (tek taraflı büyüme yazıyı kaydırmasın).
+     */
+    internal fun clampExpansionSize(
+        expanded: BubbleBox,
+        candidate: BubbleBox,
+        width: Int,
+        height: Int,
+    ): BubbleBox {
+        val maxWidth = max(candidate.width, (candidate.width * EXPAND_MAX_FACTOR).toInt())
+            .coerceAtMost(width)
+        val maxHeight = max(candidate.height, (candidate.height * EXPAND_MAX_FACTOR).toInt())
+            .coerceAtMost(height)
+        if (expanded.width <= maxWidth && expanded.height <= maxHeight) return expanded
+        val w = min(expanded.width, maxWidth)
+        val h = min(expanded.height, maxHeight)
+        val left = (expanded.centerX - w / 2f).toInt().coerceIn(0, max(0, width - w))
+        val top = (expanded.centerY - h / 2f).toInt().coerceIn(0, max(0, height - h))
+        return BubbleBox(left, top, left + w, top + h)
+    }
+
+    /** Komşu kutuya [SIBLING_GAP_PX]'ten fazla yaklaşan kenarı adaya geri çeker. */
+    internal fun trimAtSiblings(
+        expanded: BubbleBox,
+        candidate: BubbleBox,
+        siblings: List<BubbleBox>,
+    ): BubbleBox {
+        if (siblings.isEmpty()) return expanded
+        var left = expanded.left
+        var top = expanded.top
+        var right = expanded.right
+        var bottom = expanded.bottom
+        val gap = SIBLING_GAP_PX
+        for (sibling in siblings) {
+            val verticalOverlap = sibling.bottom > candidate.top && sibling.top < candidate.bottom
+            val horizontalOverlap = sibling.right > candidate.left && sibling.left < candidate.right
+            if (verticalOverlap) {
+                if (sibling.left >= candidate.right && sibling.left - gap < right) {
+                    right = max(candidate.right, sibling.left - gap)
+                }
+                if (sibling.right <= candidate.left && sibling.right + gap > left) {
+                    left = min(candidate.left, sibling.right + gap)
+                }
+            }
+            if (horizontalOverlap) {
+                if (sibling.top >= candidate.bottom && sibling.top - gap < bottom) {
+                    bottom = max(candidate.bottom, sibling.top - gap)
+                }
+                if (sibling.bottom <= candidate.top && sibling.bottom + gap > top) {
+                    top = min(candidate.top, sibling.bottom + gap)
+                }
+            }
+        }
+        val trimmed = BubbleBox(left, top, right, bottom)
+        return if (trimmed.width <= 0 || trimmed.height <= 0) expanded else trimmed
     }
 
     /**

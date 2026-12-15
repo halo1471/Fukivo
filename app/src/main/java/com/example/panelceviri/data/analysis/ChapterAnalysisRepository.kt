@@ -24,6 +24,7 @@ import com.example.panelceviri.domain.analysis.BoundaryStitchScorer
 import com.example.panelceviri.domain.analysis.BubbleId
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionFingerprintProvider
 import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.PageAnalysisResult
@@ -120,6 +121,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val renderPatchDao: RenderPatchDao,
     private val renderPatchCache: RenderPatchCacheManager,
     private val translationCacheStore: com.example.panelceviri.data.translation.TranslationCacheStore,
+    private val fingerprintProvider: DetectionFingerprintProvider = DetectionFingerprintProvider.None,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -361,11 +363,25 @@ class ChapterAnalysisRepository @Inject constructor(
         val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
         val sourceLang = resolveSourceLang()
 
-        val forceFallback = detectionSettings.useFallbackDetectorNow()
-        val onnxAvailable = onnxDetector.isModelAvailable()
-        val useOnnx = !forceFallback && onnxAvailable
-        val fallbackActive = !useOnnx
-        val detectorName = if (useOnnx) OnnxBubbleDetector.DETECTOR_NAME else "ML Kit (yedek)"
+        // Aşama 13: 4 modlu hat. Ascon modeli yoksa ML Kit yedeğine düşülür
+        // (uygulama engellenmez). Paddle hatları 13.2'de bağlanacak; modeller
+        // kurulu olsa bile şimdilik ML Kit yedeği çalışır ve loglanır.
+        val requestedMode = detectionSettings.pipelineModeNow()
+        val includeTextFree = detectionSettings.includeTextFreeNow()
+        val asconReady = onnxDetector.isAsconAvailable()
+        val useAscon = requestedMode.requiresBubbleModel && asconReady
+        if (requestedMode.requiresBubbleModel && !asconReady) {
+            Log.w(TAG, "Ascon modeli indirilmedi (yedek kullanılıyor): mod=$requestedMode")
+        }
+        if (requestedMode.requiresPaddle) {
+            Log.w(TAG, "Paddle hattı 13.2'de etkinleşecek (yedek kullanılıyor): mod=$requestedMode")
+        }
+        val fallbackActive = !useAscon
+        val detectorName = if (useAscon) {
+            "${OnnxBubbleDetector.DETECTOR_NAME} (Ascon)"
+        } else {
+            "ML Kit (yedek)"
+        }
 
         val fallbackDetector = if (fallbackActive) {
             MlKitBlockDetector(sourceLang, DetectionSource.FALLBACK)
@@ -381,7 +397,7 @@ class ChapterAnalysisRepository @Inject constructor(
         } else {
             null
         }
-        val primaryDetector: BubbleDetector = if (useOnnx) onnxDetector else fallbackDetector!!
+        val primaryDetector: BubbleDetector = if (useAscon) onnxDetector else fallbackDetector!!
 
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
         try {
@@ -389,8 +405,11 @@ class ChapterAnalysisRepository @Inject constructor(
             try {
                 for (slice in slices) {
                     currentCoroutineContext().ensureActive()
-                    val primaryRaws = primaryDetector.detect(slice.bitmap)
-                        .filter { !useOnnx || it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
+                    val primaryRaws = if (useAscon) {
+                        onnxDetector.detect(slice.bitmap, includeTextFree)
+                    } else {
+                        primaryDetector.detect(slice.bitmap)
+                    }.filter { !useAscon || it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
                     }
@@ -484,6 +503,9 @@ class ChapterAnalysisRepository @Inject constructor(
         val entities = combined.map { DetectedBubbleEntity.fromDomain(it) }
         bubbleDao.deleteAutoByPage(pagePath)
         if (entities.isNotEmpty()) bubbleDao.insertAll(entities)
+        if (chapterId != null) {
+            runCatching { fingerprintProvider.recordChapter(chapterId) }
+        }
 
         PageAnalysisResult(
             chapterId = chapterId,

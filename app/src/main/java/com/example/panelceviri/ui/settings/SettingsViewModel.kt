@@ -43,6 +43,8 @@ class SettingsViewModel @Inject constructor(
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val themePreferencesStore: ThemePreferencesStore,
     private val settingsBackupManager: SettingsBackupManager,
+    private val modelDownloadRepository: com.example.panelceviri.data.model.ModelDownloadRepository,
+    private val modelStore: com.example.panelceviri.data.model.ModelStore,
 ) : ViewModel() {
 
     private val _pendingImport = MutableStateFlow<String?>(null)
@@ -112,7 +114,71 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** "Yedek dedektörü kullan" zorlama anahtarı; varsayılan false. */
+    /** Aşama 13: algılama hattı modu; varsayılan Ascon + ML Kit (modelsiz ML Kit yedeği). */
+    val pipelineMode: StateFlow<com.example.panelceviri.domain.analysis.DetectionPipelineMode> =
+        detectionSettingsStore.pipelineMode
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_MODE,
+            )
+
+    /** Baloncuk dışı/anlatı yazıları (text_free); varsayılan kapalı. */
+    val includeTextFree: StateFlow<Boolean> = detectionSettingsStore.includeTextFree
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Modeller kurulu mu; mod çiplerinin seçilebilirliğini belirler. */
+    private val _modeInstallable =
+        MutableStateFlow<Map<com.example.panelceviri.domain.analysis.DetectionPipelineMode, Boolean>>(
+            emptyMap(),
+        )
+    val modeInstallable: StateFlow<Map<com.example.panelceviri.domain.analysis.DetectionPipelineMode, Boolean>> =
+        _modeInstallable.asStateFlow()
+
+    private val _installedModeBytes = MutableStateFlow(0L)
+    val installedModeBytes: StateFlow<Long> = _installedModeBytes.asStateFlow()
+
+    /** Mod seçimi: model isteyen modeller kurulu değilse istek yok sayılır. */
+    fun setPipelineMode(mode: com.example.panelceviri.domain.analysis.DetectionPipelineMode) {
+        val installable = _modeInstallable.value[mode] ?: true
+        if (mode.needsAnyModel && !installable) {
+            _backupMessage.value = "Bu mod için önce modelleri indirin."
+            return
+        }
+        viewModelScope.launch { runCatching { detectionSettingsStore.setPipelineMode(mode) } }
+    }
+
+    fun setIncludeTextFree(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setIncludeTextFree(enabled) } }
+    }
+
+    val modelDownloadState: StateFlow<com.example.panelceviri.data.model.ModelDownloadState> =
+        modelDownloadRepository.state
+
+    /** Tüm modellerin toplam indirme boyutu (ilerleme/özet metni için). */
+    val totalDownloadBytes: Long get() = modelDownloadRepository.totalDownloadBytes
+
+    fun downloadModels() {
+        viewModelScope.launch {
+            runCatching { modelDownloadRepository.downloadFor(pipelineMode.value) }
+            refreshModelStatus()
+        }
+    }
+
+    fun cancelModelDownload() {
+        modelDownloadRepository.cancel()
+    }
+
+    fun refreshModelStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _modeInstallable.value = com.example.panelceviri.domain.analysis.DetectionPipelineMode
+                .entries
+                .associateWith { mode -> modelDownloadRepository.isModeInstalled(mode) }
+            _installedModeBytes.value = runCatching { modelStore.installedBytes() }.getOrDefault(0L)
+        }
+    }
+
+    /** Geriye dönük API: yalnız ML Kit modu yedeği zorlar. */
     val useFallbackDetector: StateFlow<Boolean> = detectionSettingsStore.useFallbackDetector
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 

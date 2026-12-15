@@ -126,6 +126,30 @@ class SettingsBackupManagerTest {
     }
 
     @Test
+    fun `eski yedekte yedek dedektor anahtari okunur mod anahtari null kalir`() {
+        val json = """{"version":1,"detection":{"useFallbackDetector":true}}"""
+        val decoded = decodeSettingsBackup(json)
+        assertEquals(null, decoded.detection.pipelineMode)
+        assertTrue(decoded.detection.useFallbackDetector)
+        assertFalse(decoded.detection.includeTextFree)
+    }
+
+    @Test
+    fun `yeni yedek algilama modu ve text_free tasir`() {
+        val backup = SettingsBackup(
+            detection = DetectionBackupDto(
+                pipelineMode = "PADDLE_GROUPED",
+                includeTextFree = true,
+                useFallbackDetector = false,
+            ),
+        )
+        val decoded = decodeSettingsBackup(encodeSettingsBackup(backup))
+        assertEquals("PADDLE_GROUPED", decoded.detection.pipelineMode)
+        assertTrue(decoded.detection.includeTextFree)
+        assertFalse(decoded.detection.useFallbackDetector)
+    }
+
+    @Test
     fun `ice aktarma yeni profili anahtarsiz ekler`() = runBlocking {
         val dto = sampleProfile().toBackupDto()
         importProfilesInto(profileStore, listOf(dto))

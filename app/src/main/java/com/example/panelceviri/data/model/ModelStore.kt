@@ -1,0 +1,182 @@
+package com.example.panelceviri.data.model
+
+import android.content.Context
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
+import com.example.panelceviri.domain.detection.DetectionModel
+import com.example.panelceviri.domain.detection.DetectionModelKind
+import com.example.panelceviri.domain.detection.DetectionModelRegistry
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/**
+ * İndirilen modellerin deposu: `filesDir/models`.
+ *
+ * Dosyalar APK'ya gömülmez. Her model indirme/içe aktarma sonunda SHA-256 ve
+ * boyut doğrulanır; `models.json` yalnızca doğrulanmış dosyaları kaydeder.
+ * Eski/bozuk dosya çalışma anında kullanılmaz (boyut ya da sözlük sayısı
+ * uyuşmazsa kurulu sayılmaz).
+ */
+@Singleton
+class ModelStore @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val mutex = Mutex()
+
+    @Volatile
+    private var manifestCache: ModelManifest? = null
+
+    @Serializable
+    data class ManifestEntry(
+        val fileName: String,
+        val sha256: String,
+        val sizeBytes: Long,
+        val version: String,
+        val installedAt: Long = 0L,
+        /** YAML'dan çıkarılan sözlük için giriş sayısı; diğer modellerde 0. */
+        val dictionaryEntries: Int = 0,
+    )
+
+    @Serializable
+    data class ModelManifest(
+        val entries: Map<String, ManifestEntry> = emptyMap(),
+    )
+
+    fun directory(): File = File(context.filesDir, DIR_NAME)
+
+    fun fileFor(model: DetectionModel): File = File(directory(), model.fileName)
+
+    fun partFileFor(model: DetectionModel): File = File(directory(), model.fileName + ".part")
+
+    fun isInstalled(model: DetectionModel): Boolean {
+        val file = fileFor(model)
+        if (!file.isFile || file.length() <= 0L) return false
+        if (model.extractYamlDictionary) {
+            val entry = manifest().entries[model.fileName] ?: return false
+            return entry.version == model.version &&
+                entry.dictionaryEntries == model.expectedDictionaryEntries
+        }
+        return file.length() == model.sizeBytes
+    }
+
+    fun isModeInstalled(mode: DetectionPipelineMode): Boolean {
+        if (!mode.needsAnyModel) return true
+        return DetectionModelRegistry.requiredFor(mode).all { isInstalled(it) }
+    }
+
+    fun paddleInstalled(): Boolean = listOf(
+        DetectionModelRegistry.PADDLE_DET,
+        DetectionModelRegistry.PADDLE_REC,
+        DetectionModelRegistry.PADDLE_DICT,
+    ).all { isInstalled(it) }
+
+    fun bubbleInstalled(): Boolean = isInstalled(DetectionModelRegistry.ASCON_BUBBLE)
+
+    /** Kurulu modellerin kısa SHA-256 damgası; moda göre parmak izi. */
+    fun fingerprintFor(mode: DetectionPipelineMode): String {
+        val required = DetectionModelRegistry.requiredFor(mode)
+        if (required.isEmpty()) return "none"
+        return required.joinToString(";") { model ->
+            val short = model.sha256.take(12)
+            if (isInstalled(model)) short else "missing"
+        }
+    }
+
+    fun installedKinds(): Set<DetectionModelKind> = DetectionModelRegistry.all
+        .filter { isInstalled(it) }
+        .map { it.kind }
+        .toSet()
+
+    fun installedBytes(): Long = DetectionModelRegistry.all.sumOf { model ->
+        val file = fileFor(model)
+        if (isInstalled(model) && file.isFile) file.length() else 0L
+    }
+
+    /** SHA-256 (hex, küçük harf). Akış hâlinde hesaplar; dosyayı belleğe almaz. */
+    suspend fun sha256(file: File): String = withContext(Dispatchers.IO) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Doğrulanmış dosyayı manifeste işler; atomik yazım. */
+    suspend fun registerInstalled(
+        model: DetectionModel,
+        sha256: String,
+        sizeBytes: Long,
+        dictionaryEntries: Int = 0,
+    ) {
+        mutex.withLock {
+            val current = manifest()
+            val entry = ManifestEntry(
+                fileName = model.fileName,
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                version = model.version,
+                installedAt = System.currentTimeMillis(),
+                dictionaryEntries = dictionaryEntries,
+            )
+            val updated = current.copy(entries = current.entries + (model.fileName to entry))
+            writeManifest(updated)
+        }
+    }
+
+    suspend fun unregister(fileName: String) {
+        mutex.withLock {
+            val current = manifest()
+            if (fileName !in current.entries) return@withLock
+            writeManifest(current.copy(entries = current.entries - fileName))
+        }
+    }
+
+    private fun manifest(): ModelManifest {
+        manifestCache?.let { return it }
+        val file = File(directory(), MANIFEST_NAME)
+        val parsed = if (file.isFile) {
+            runCatching { json.decodeFromString<ModelManifest>(file.readText(Charsets.UTF_8)) }
+                .getOrDefault(ModelManifest())
+        } else {
+            ModelManifest()
+        }
+        manifestCache = parsed
+        return parsed
+    }
+
+    private fun writeManifest(manifest: ModelManifest) {
+        val dir = directory()
+        dir.mkdirs()
+        val target = File(dir, MANIFEST_NAME)
+        val tmp = File(dir, MANIFEST_NAME + ".tmp")
+        tmp.writeText(json.encodeToString(manifest), Charsets.UTF_8)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            error("Model manifesti yazılamadı")
+        }
+        manifestCache = manifest
+    }
+
+    companion object {
+        const val DIR_NAME = "models"
+        const val MANIFEST_NAME = "models.json"
+    }
+}

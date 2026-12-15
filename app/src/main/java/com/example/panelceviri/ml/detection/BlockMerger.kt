@@ -109,11 +109,15 @@ object BlockMerger {
             val guaranteedGap = aligned && compatible && dy <= GUARANTEED_GAP_FACTOR * pairAvgHeight
             val legacyGap = legacySameColumn && dy <= gapThreshold
             // ML Kit'in kendi blok gruplaması: aynı bloktan gelen satırlar
-            // bariyer yoksa merkez/örtüşme/dy kapılarından bağımsız birleşir.
-            val sameBlock = last.blockIndex >= 0 && last.blockIndex == line.blockIndex
+            // bariyer yoksa ve aralarındaki dikey boşluk tek satır yüksekliğinin
+            // 2.2 katını aşmıyorsa, zeminleri uyumluysa birleşir (Aşama 13:
+            // aynı blok artık sınırsız boşluğu ve uyumsuz zemini aşamaz).
+            val minPairHeight = min(last.box.height, line.box.height).toFloat().coerceAtLeast(1f)
+            val sameBlock = last.blockIndex >= 0 && last.blockIndex == line.blockIndex &&
+                compatible && dy <= GUARANTEED_GAP_FACTOR * minPairHeight
             // Bloklar arası kısa satır: küçük satırın merkezi geniş satırın
             // aralığındaysa, dy küçükse ve zeminler açık/uyumlu ise birleşir.
-            val crossBlockShort = isCrossBlockShortMerge(last, line, dy)
+            val crossBlockShort = compatible && isCrossBlockShortMerge(last, line, dy)
             if (!crossesBarrier &&
                 (sameBlock || crossBlockShort || (compatible && (guaranteedGap || legacyGap)))
             ) {

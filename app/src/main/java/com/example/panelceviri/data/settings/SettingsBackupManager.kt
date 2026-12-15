@@ -8,6 +8,7 @@ import com.example.panelceviri.data.translation.TranslationProfileStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.updates.LibraryUpdateInterval
 import com.example.panelceviri.data.updates.LibraryUpdateScheduler
+import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.navigation.MainTab
 import com.example.panelceviri.domain.navigation.NavigationPreferences
 import com.example.panelceviri.domain.reader.ReaderSettingsStore
@@ -81,6 +82,14 @@ internal data class TranslationSettingsBackupDto(
 
 @Serializable
 internal data class DetectionBackupDto(
+    /**
+     * Yeni mod anahtarı (Aşama 13). `null` ise yedek eski sürümden gelmiştir
+     * ve [useFallbackDetector] üzerinden göç edilir.
+     */
+    val pipelineMode: String? = null,
+    /** Baloncuk dışı/anlatı yazıları da algılansın mı (varsayılan kapalı). */
+    val includeTextFree: Boolean = false,
+    /** Aşama 12.2 uyumluluğu: eski sürümlerle geri dönüş için korunur. */
     val useFallbackDetector: Boolean = false,
 )
 
@@ -243,6 +252,8 @@ class SettingsBackupManager @Inject constructor(
             )
         },
         detection = DetectionBackupDto(
+            pipelineMode = detectionSettingsStore.pipelineMode.first().name,
+            includeTextFree = detectionSettingsStore.includeTextFree.first(),
             useFallbackDetector = detectionSettingsStore.useFallbackDetector.first(),
         ),
         downloads = DownloadBackupDto(
@@ -310,7 +321,10 @@ class SettingsBackupManager @Inject constructor(
             )
         }
 
-        detectionSettingsStore.setUseFallbackDetector(backup.detection.useFallbackDetector)
+        val restoredMode = DetectionPipelineMode.fromStored(backup.detection.pipelineMode)
+            ?: DetectionPipelineMode.fromLegacyFallback(backup.detection.useFallbackDetector)
+        detectionSettingsStore.setPipelineMode(restoredMode)
+        detectionSettingsStore.setIncludeTextFree(backup.detection.includeTextFree)
 
         downloadSettingsStore.setWifiOnly(backup.downloads.wifiOnly)
         downloadSettingsStore.setMaxConcurrentChapters(backup.downloads.maxConcurrentChapters)

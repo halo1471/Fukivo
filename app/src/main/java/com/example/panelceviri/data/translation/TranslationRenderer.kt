@@ -24,6 +24,7 @@ interface TranslationRenderer {
         bubble: DetectedBubble,
         settings: TranslationSettings,
         textOverride: String? = null,
+        siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
     ): RenderedPatch?
 
     /**
@@ -47,8 +48,9 @@ class PatchTranslationRenderer @Inject constructor(
         bubble: DetectedBubble,
         settings: TranslationSettings,
         textOverride: String?,
+        siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
     ): RenderedPatch? {
-        val generated = generator.generate(bubble, settings, textOverride) ?: return null
+        val generated = generator.generate(bubble, settings, textOverride, siblingBoxes) ?: return null
         return generated.toRendered()
     }
 

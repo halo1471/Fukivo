@@ -46,6 +46,7 @@ class RenderPatchGeneratorDiskTest {
             pagePath: String,
             bubble: DetectedBubble,
             forcedMethod: CleanMethod,
+            siblingBoxes: List<BubbleBox>,
         ): InpaintResult? {
             calls++
             return null

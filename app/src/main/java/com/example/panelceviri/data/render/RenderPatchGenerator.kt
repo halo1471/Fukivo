@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionFingerprintProvider
 import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
 import com.example.panelceviri.domain.render.RenderEligibility
@@ -46,18 +47,21 @@ class RenderPatchGenerator @Inject constructor(
     private val typesetter: Typesetter,
     private val cacheManager: RenderPatchCacheManager,
     private val patchDao: RenderPatchDao,
+    private val fingerprintProvider: DetectionFingerprintProvider = DetectionFingerprintProvider.None,
 ) {
 
     suspend fun generate(
         bubble: DetectedBubble,
         settings: TranslationSettings,
         textOverride: String? = null,
+        siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
     ): GeneratedPatch? = generateInternal(
         bubble = bubble,
         settings = settings,
         textOverride = textOverride,
         persistBubblePatch = true,
         stitchGroupId = null,
+        siblingBoxes = siblingBoxes,
     )
 
     private suspend fun generateInternal(
@@ -67,6 +71,7 @@ class RenderPatchGenerator @Inject constructor(
         persistBubblePatch: Boolean,
         stitchGroupId: String?,
         typesetWidthOverride: Int? = null,
+        siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
     ): GeneratedPatch? {
         if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
             return null
@@ -77,12 +82,14 @@ class RenderPatchGenerator @Inject constructor(
         } else {
             RenderPatch.bubbleKey(bubble.id)
         }
+        val detectionFingerprint = runCatching { fingerprintProvider.current() }.getOrDefault("")
         // Hash'i güncel disk yaması varsa inpaint atlanır (kaydırma akıcılığı).
-        tryDiskPatch(bubble, settings, text, patchKey)?.let { return it }
+        tryDiskPatch(bubble, settings, text, patchKey, detectionFingerprint)?.let { return it }
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
-        val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: return null
+        val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced, siblingBoxes) ?: return null
+        val pageWidth = pageWidthFor(bubble.pagePath)
+        val pageScale = TypesetLayoutEngine.pageScaleFor(pageWidth)
         val typeset = if (!text.isNullOrBlank()) {
-            val pageScale = pageScaleFor(bubble.pagePath)
             typesetter.layout(
                 TypesetInput(
                     text = text,
@@ -91,7 +98,7 @@ class RenderPatchGenerator @Inject constructor(
                     manualFontSizeSp = bubble.manualFontSizeSp?.times(pageScale),
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize * pageScale,
-                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
+                    maxFontSizeSp = autoMaxSp(settings, bubble, pageWidth, pageScale),
                     applyEllipseShrink = applyEllipseShrinkFor(bubble),
                     customFontPath = settings.customFontPath,
                     pageScale = pageScale,
@@ -114,6 +121,7 @@ class RenderPatchGenerator @Inject constructor(
             minFontSizeSp = settings.overlayMinFontSize,
             maxFontSizeSp = settings.overlayMaxFontSize,
             fontIdentity = customFontIdentity(settings),
+            detectionFingerprint = detectionFingerprint,
         )
         val file = cacheManager.putBitmap(hash, inpainted.patchBitmap)
         val patch = RenderPatch(
@@ -147,28 +155,26 @@ class RenderPatchGenerator @Inject constructor(
         )
     }
 
-    /** Sayfa genişliğinden punto ölçeği (bounds-only okuma; bulunamazsa 1080 varsayımı). */
-    private fun pageScaleFor(pagePath: String): Float {
-        val pageWidthPx = runCatching { CropBitmaps.pageSize(pagePath)?.first }.getOrNull() ?: 1080
-        return TypesetLayoutEngine.pageScaleFor(pageWidthPx)
-    }
+    /** Sayfa genişliğini (bounds-only okuma; bulunamazsa 1080 varsayımı) döndürür. */
+    private fun pageWidthFor(pagePath: String): Int =
+        runCatching { CropBitmaps.pageSize(pagePath)?.first }.getOrNull() ?: 1080
 
     /**
-     * Otomatik tavan punto (sayfa-px): ayar üst sınırının ölçeklenmişi ile
-     * orijinal satır yüksekliğinin ~1.35 katı (en az 15sp*ölçek) tavanından
-     * küçük olanı; büyük baloncukta kısa metin dev pankarta şişmez.
+     * Otomatik tavan punto (sayfa-px). Aşama 13'te bant [TypesetLayoutEngine.autoMaxSp]
+     * içine taşındı: sert tavan sayfa genişliğinin %4.5'i, yumuşak taban %2.6'sı.
      */
-    private fun effectiveMaxSp(
+    private fun autoMaxSp(
         settings: TranslationSettings,
         bubble: DetectedBubble,
+        pageWidthPx: Int,
         pageScale: Float,
-    ): Float {
-        val scaledMin = settings.overlayMinFontSize * pageScale
-        val scaledMax = settings.overlayMaxFontSize * pageScale
-        if (bubble.maxLineHeightPx <= 0) return scaledMax.coerceAtLeast(scaledMin)
-        val cap = maxOf(15f * pageScale, bubble.maxLineHeightPx * 1.35f)
-        return minOf(scaledMax, cap).coerceAtLeast(scaledMin)
-    }
+    ): Float = TypesetLayoutEngine.autoMaxSp(
+        pageWidthPx = pageWidthPx,
+        pageScale = pageScale,
+        overlayMinSp = settings.overlayMinFontSize,
+        overlayMaxSp = settings.overlayMaxFontSize,
+        maxLineHeightPx = bubble.maxLineHeightPx,
+    )
 
     /** Özel font dosyası kimliği: inputHash'e girer, dosya değişirse yama yenilenir. */
     private fun customFontIdentity(settings: TranslationSettings): String {
@@ -224,13 +230,15 @@ class RenderPatchGenerator @Inject constructor(
         settings: TranslationSettings,
         text: String?,
         patchKey: String,
+        detectionFingerprint: String,
     ): GeneratedPatch? {
         val existing = runCatching { patchDao.getByKey(patchKey) }.getOrNull()
             ?.toDomain() ?: return null
         // Hash değeri (sp) ile typeset değeri (sayfa-px) ayrı taşınır:
         // bubble.manualFontSizeSp kullanıcı sp'sidir (ölçeklenir),
         // existing.fontSizeSp zaten sayfa-px olarak kayıtlıdır (ölçeklenmez).
-        val pageScale = pageScaleFor(bubble.pagePath)
+        val pageWidth = pageWidthFor(bubble.pagePath)
+        val pageScale = TypesetLayoutEngine.pageScaleFor(pageWidth)
         data class ManualCandidate(val hashValue: Float?, val typesetValue: Float?)
         val manualCandidates = mutableListOf<ManualCandidate>()
         bubble.manualFontSizeSp?.let { manualCandidates += ManualCandidate(it, it * pageScale) }
@@ -254,6 +262,7 @@ class RenderPatchGenerator @Inject constructor(
                 minFontSizeSp = settings.overlayMinFontSize,
                 maxFontSizeSp = settings.overlayMaxFontSize,
                 fontIdentity = customFontIdentity(settings),
+                detectionFingerprint = detectionFingerprint,
             ) == existing.inputHash
         }
         if (matchedIndex < 0) return null
@@ -262,12 +271,12 @@ class RenderPatchGenerator @Inject constructor(
         val file = File(existing.patchFilePath)
         if (!file.exists()) return null
         val bitmap = decodePatchBitmap(file.absolutePath) ?: return null
-        val (pageWidth, pageHeight) = CropBitmaps.pageSize(bubble.pagePath)
+        val (sizeWidth, sizeHeight) = CropBitmaps.pageSize(bubble.pagePath)
             ?: run {
                 bitmap.recycle()
                 return null
             }
-        val expectedCropRect = expectedCropRect(bubble, pageWidth, pageHeight)
+        val expectedCropRect = expectedCropRect(bubble, sizeWidth, sizeHeight)
         if (bitmap.width != expectedCropRect.width || bitmap.height != expectedCropRect.height) {
             bitmap.recycle()
             return null
@@ -283,7 +292,7 @@ class RenderPatchGenerator @Inject constructor(
                     manualFontSizeSp = matchedTypeset ?: existing.fontSizeSp.takeIf { it > 0f },
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize * pageScale,
-                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
+                    maxFontSizeSp = autoMaxSp(settings, bubble, pageWidth, pageScale),
                     applyEllipseShrink = applyEllipseShrink,
                     customFontPath = settings.customFontPath,
                     pageScale = pageScale,
@@ -382,6 +391,7 @@ class RenderPatchGenerator @Inject constructor(
         partText: String,
         groupId: String,
         typesetWidthOverride: Int? = null,
+        siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
     ): GeneratedPatch? = generateInternal(
         bubble = bubble,
         settings = settings,
@@ -389,6 +399,7 @@ class RenderPatchGenerator @Inject constructor(
         persistBubblePatch = false,
         stitchGroupId = groupId,
         typesetWidthOverride = typesetWidthOverride,
+        siblingBoxes = siblingBoxes,
     )
 
     /**

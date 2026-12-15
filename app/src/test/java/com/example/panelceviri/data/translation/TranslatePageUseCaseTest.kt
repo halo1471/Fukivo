@@ -127,6 +127,7 @@ class TranslatePageUseCaseTest {
             bubble: DetectedBubble,
             settings: TranslationSettings,
             textOverride: String?,
+            siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
         ): RenderedPatch {
             bubbleCalls += 1
             return RenderedPatch("bubble:${bubble.id}", bubble.pagePath, bubble.pageIndex, 12f)
@@ -380,5 +381,30 @@ class TranslatePageUseCaseTest {
 
         assertEquals(base, same)
         assertTrue(base != otherVersion)
+    }
+
+    @Test
+    fun `algilama parmak izi onbellek anahtarini ayirir`() = runBlocking {
+        val resolved = FakeResolver(CountingTranslator()).resolve(null)
+        val useCase = newUseCase(FakeSource())
+
+        val legacy = useCase.cacheKeyFor("hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved)
+        val blank = useCase.cacheKeyFor(
+            "hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved,
+            detectionFingerprint = "",
+        )
+        val ascon = useCase.cacheKeyFor(
+            "hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved,
+            detectionFingerprint = "mode=BUBBLE_PLUS_MLKIT|model=50801cf1f07c",
+        )
+        val mlKit = useCase.cacheKeyFor(
+            "hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved,
+            detectionFingerprint = "mode=MLKIT_FALLBACK|model=none",
+        )
+
+        // Parmak izi verilmezse eski anahtarla aynı kalır (geriye uyum).
+        assertEquals(legacy, blank)
+        assertTrue(legacy != ascon)
+        assertTrue(ascon != mlKit)
     }
 }

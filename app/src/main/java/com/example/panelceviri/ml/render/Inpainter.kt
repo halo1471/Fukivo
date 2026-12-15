@@ -27,7 +27,17 @@ data class InpaintResult(
 )
 
 interface Inpainter {
-    suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult?
+    /**
+     * [siblingBoxes] sayfa koordinatında komşu baloncuk kutularıdır; hedef
+     * dikdörtgenin düz zemin genişletmesi bu kutulara giremez (Aşama 13).
+     * Boş liste eski davranışla aynıdır.
+     */
+    suspend fun inpaint(
+        pagePath: String,
+        bubble: DetectedBubble,
+        forcedMethod: CleanMethod,
+        siblingBoxes: List<BubbleBox> = emptyList(),
+    ): InpaintResult?
 }
 
 /** Sayfa dosyasını salt-okunur okuyup bölge kırpımı üretir; orijinale asla yazmaz. */
@@ -87,7 +97,12 @@ internal object CropBitmaps {
         box.bottom + cropRect.top,
     )
 
-    internal fun paramsFor(bubble: DetectedBubble, forcedMethod: CleanMethod, cropRect: BubbleBox): InpaintCoreParams {
+    internal fun paramsFor(
+        bubble: DetectedBubble,
+        forcedMethod: CleanMethod,
+        cropRect: BubbleBox,
+        siblingBoxes: List<BubbleBox> = emptyList(),
+    ): InpaintCoreParams {
         val base = BubbleBox(
             bubble.box.left - cropRect.left,
             bubble.box.top - cropRect.top,
@@ -115,6 +130,14 @@ internal object CropBitmaps {
             forcedMethod = forcedMethod,
             contourVerified = bubble.hasBubbleRegion,
             angleDeg = bubble.maxLineAngleDeg,
+            siblingRects = siblingBoxes.map { sibling ->
+                BubbleBox(
+                    sibling.left - cropRect.left,
+                    sibling.top - cropRect.top,
+                    sibling.right - cropRect.left,
+                    sibling.bottom - cropRect.top,
+                )
+            },
         )
     }
 
@@ -204,12 +227,21 @@ internal object CropBitmaps {
 }
 
 /** Kırpım piksellerinden çekirdek çalıştırır ve [InpaintResult] üretir (OpenCV'siz ortak yol). */
-internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: CleanMethod, cropRect: BubbleBox): Pair<InpaintCoreResult, InpaintResult> {
+internal fun runInpaintCore(
+    crop: Bitmap,
+    bubble: DetectedBubble,
+    forcedMethod: CleanMethod,
+    cropRect: BubbleBox,
+    siblingBoxes: List<BubbleBox> = emptyList(),
+): Pair<InpaintCoreResult, InpaintResult> {
     val w = crop.width
     val h = crop.height
     val pixels = IntArray(w * h)
     crop.getPixels(pixels, 0, w, 0, 0, w, h)
-    val core = InpaintPixelCore.compute(pixels, w, h, CropBitmaps.paramsFor(bubble, forcedMethod, cropRect))
+    val core = InpaintPixelCore.compute(
+        pixels, w, h,
+        CropBitmaps.paramsFor(bubble, forcedMethod, cropRect, siblingBoxes),
+    )
     CropBitmaps.logMaskDiagnostics(bubble, core, CleanMethod.SOLID)
     val filled = pixels.copyOf()
     fillSolid(filled, core.mask, core.dominantBg)

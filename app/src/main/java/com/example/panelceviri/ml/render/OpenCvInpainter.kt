@@ -1,6 +1,7 @@
 package com.example.panelceviri.ml.render
 
 import android.graphics.Bitmap
+import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.render.CleanMethod
 import javax.inject.Inject
@@ -21,7 +22,12 @@ import org.opencv.photo.Photo
 @Singleton
 class OpenCvInpainter @Inject constructor() : Inpainter {
 
-    override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
+    override suspend fun inpaint(
+        pagePath: String,
+        bubble: DetectedBubble,
+        forcedMethod: CleanMethod,
+        siblingBoxes: List<BubbleBox>,
+    ): InpaintResult? =
         withContext(Dispatchers.Default) {
             runCatching {
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
@@ -40,7 +46,7 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                     workCrop.getPixels(pixels, 0, w, 0, 0, w, h)
                     val core = InpaintPixelCore.compute(
                         pixels, w, h,
-                        CropBitmaps.paramsFor(bubble, forcedMethod, workRect),
+                        CropBitmaps.paramsFor(bubble, forcedMethod, workRect, siblingBoxes),
                     )
                     val filled: IntArray
                     var resolvedMethod = core.method
@@ -124,7 +130,12 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
 @Singleton
 class FakeInpainter @Inject constructor() : Inpainter {
 
-    override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
+    override suspend fun inpaint(
+        pagePath: String,
+        bubble: DetectedBubble,
+        forcedMethod: CleanMethod,
+        siblingBoxes: List<BubbleBox>,
+    ): InpaintResult? =
         withContext(Dispatchers.Default) {
             runCatching {
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
@@ -137,7 +148,7 @@ class FakeInpainter @Inject constructor() : Inpainter {
                 val crop = CropBitmaps.decodeCrop(pagePath, cropRect) ?: return@runCatching null
                 val (workCrop, workRect) = CropBitmaps.padPageEdgeCrop(crop, cropRect, pageHeight)
                 try {
-                    runInpaintCore(workCrop, bubble, forcedMethod, workRect).second
+                    runInpaintCore(workCrop, bubble, forcedMethod, workRect, siblingBoxes).second
                 } finally {
                     if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()
                     if (!crop.isRecycled) crop.recycle()
