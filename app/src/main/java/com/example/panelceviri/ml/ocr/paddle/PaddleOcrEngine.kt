@@ -136,7 +136,7 @@ class PaddleOcrEngine @Inject constructor(
         val crops = mutableListOf<Bitmap>()
         try {
             ordered.mapNotNullTo(crops) { detected ->
-                copyRegion(bitmap, detected.box)
+                copyRegionPadded(bitmap, detected.box)
             }
             val decoded = recognizeCropsInternal(crops, dict)
             val texts = decoded.map { it.text }
@@ -160,7 +160,7 @@ class PaddleOcrEngine @Inject constructor(
             .map { boxes[it] }
         val crops = mutableListOf<Bitmap>()
         try {
-            ordered.mapNotNullTo(crops) { detected -> copyRegion(bitmap, detected.box) }
+            ordered.mapNotNullTo(crops) { detected -> copyRegionPadded(bitmap, detected.box) }
             val decoded = recognizeCropsInternal(crops, dict)
             // Halka zemin istatistiği (Mod 4): kaynak bitmap'ten bir kez okunur.
             val sourcePixels = IntArray(bitmap.width * bitmap.height)
@@ -253,7 +253,12 @@ class PaddleOcrEngine @Inject constructor(
         }
     }
 
-    /** Satır kırpımlarını batch-8 Rec ile çözer; girdi sırası korunur. */
+    /**
+     * Satır kırpımlarını tek tek (batch=1) akışlı Rec ile çözer; girdi sırası
+     * korunur. Batch-8 çıktısı (8x400x18710 float ≈ 239 MB + kopya/boxing)
+     * LDPlayer'da OOM ile süreci öldürüyordu; batch=1 + FloatBuffer akışı
+     * bellek tavanını tek satırla sınırlar (Baş Mimar şartı 1).
+     */
     private suspend fun recognizeCropsInternal(
         crops: List<Bitmap>,
         dict: List<String>,
@@ -265,89 +270,65 @@ class PaddleOcrEngine @Inject constructor(
         val results = MutableList(crops.size) {
             PaddleCtcDecoder.DecodedText("", 0f, emptyList())
         }
-        val chunks = PaddleRecBatch.chunks(crops.indices.toList())
-        for (chunk in chunks) {
-            val decodedChunk = runRecChunk(
-                session = session,
-                env = env,
-                inputName = inputName,
-                crops = chunk.map { crops[it] },
-                dict = dict,
-            ) ?: continue
-            chunk.forEachIndexed { offset, index -> results[index] = decodedChunk[offset] }
+        crops.forEachIndexed { index, crop ->
+            results[index] = recognizeSingleCrop(session, env, inputName, crop, dict)
+                ?: PaddleCtcDecoder.DecodedText("", 0f, emptyList())
         }
         return results
     }
 
-    private suspend fun runRecChunk(
+    private suspend fun recognizeSingleCrop(
         session: OrtSession,
         env: ai.onnxruntime.OrtEnvironment,
         inputName: String,
-        crops: List<Bitmap>,
+        crop: Bitmap,
         dict: List<String>,
-    ): List<PaddleCtcDecoder.DecodedText>? = inferenceMutex.withLock {
-        val sizes = crops.map { PaddlePreprocess.recResize(it.width, it.height) }
-        val batchWidth = PaddleRecBatch.batchWidth(sizes.map { it.width })
+    ): PaddleCtcDecoder.DecodedText? = inferenceMutex.withLock {
+        val requested = PaddlePreprocess.recResize(crop.width, crop.height)
+        val targetWidth = requested.width.coerceAtMost(MAX_EFFECTIVE_REC_WIDTH)
         val height = PaddlePreprocess.REC_HEIGHT
-        val plane = height * batchWidth
-        val input = FloatArray(crops.size * 3 * plane)
-        val scaledBitmaps = mutableListOf<Bitmap>()
+        val scaled = scaledCopy(crop, targetWidth, height)
         try {
-            crops.forEachIndexed { index, crop ->
-                val targetWidth = sizes[index].width
-                val scaled = scaledCopy(crop, targetWidth, height)
-                scaledBitmaps += scaled
-                val pixels = IntArray(targetWidth * height)
-                scaled.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, height)
-                val chw = PaddlePreprocess.toChwBgr(
-                    pixels = pixels,
-                    width = targetWidth,
-                    height = height,
-                    mean = REC_MEAN,
-                    std = REC_STD,
-                )
-                val base = index * 3 * plane
-                for (channel in 0 until 3) {
-                    val sourcePlane = channel * targetWidth * height
-                    val targetPlane = base + channel * plane
-                    for (row in 0 until height) {
-                        val sourceStart = sourcePlane + row * targetWidth
-                        val targetStart = targetPlane + row * batchWidth
-                        System.arraycopy(chw, sourceStart, input, targetStart, targetWidth)
-                    }
+            val pixels = IntArray(targetWidth * height)
+            scaled.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, height)
+            val input = PaddlePreprocess.toChwBgr(
+                pixels = pixels,
+                width = targetWidth,
+                height = height,
+                mean = REC_MEAN,
+                std = REC_STD,
+            )
+            val tensor = OnnxTensor.createTensor(
+                env,
+                FloatBuffer.wrap(input),
+                longArrayOf(1, 3, height.toLong(), targetWidth.toLong()),
+            )
+            try {
+                session.run(mapOf(inputName to tensor)).use { results ->
+                    if (results.size() == 0) return@withLock null
+                    val outTensor = results[0] as? OnnxTensor ?: return@withLock null
+                    val runtimeShape = outTensor.info?.shape?.map { it.toInt() } ?: emptyList()
+                    val classCount = runtimeShape.getOrNull(2)?.takeIf { it > 0 }
+                        ?: holder.outputShape(REC_SLOT).getOrNull(2)?.takeIf { it > 0 }
+                        ?: (dict.size + 2)
+                    val total = outTensor.floatBuffer.remaining()
+                    val timeSteps = runtimeShape.getOrNull(1)?.takeIf { it > 0 }
+                        ?: (total / classCount).takeIf { it > 0 }
+                        ?: return@withLock null
+                    val buffer = outTensor.floatBuffer.duplicate()
+                    PaddleCtcDecoder.decodeStreaming(
+                        buffer = buffer,
+                        timeSteps = timeSteps,
+                        classCount = classCount,
+                        dictionary = dict,
+                        applySoftmax = true,
+                    )
                 }
+            } finally {
+                runCatching { tensor.close() }
             }
         } finally {
-            scaledBitmaps.forEach { runCatching { it.recycle() } }
-        }
-        val tensor = OnnxTensor.createTensor(
-            env,
-            FloatBuffer.wrap(input),
-            longArrayOf(crops.size.toLong(), 3, height.toLong(), batchWidth.toLong()),
-        )
-        try {
-            val flat = runSession(session, inputName, tensor) ?: return@withLock null
-            val output = holder.outputShape(REC_SLOT)
-            val classCount = output.getOrNull(2)?.takeIf { it > 0 }
-                ?: (dict.size + 2).takeIf { flat.isNotEmpty() && flat.size % (dict.size + 2) == 0 }
-                ?: return@withLock null
-            val timeSteps = output.getOrNull(1)?.takeIf { it > 0 }
-                ?: (flat.size / (crops.size * classCount)).takeIf { it > 0 }
-                ?: return@withLock null
-            val perItem = timeSteps * classCount
-            if (perItem <= 0 || flat.size < perItem * crops.size) return@withLock null
-            List(crops.size) { index ->
-                val slice = flat.copyOfRange(index * perItem, (index + 1) * perItem)
-                PaddleCtcDecoder.decode(
-                    logits = slice,
-                    timeSteps = timeSteps,
-                    classCount = classCount,
-                    dictionary = dict,
-                    applySoftmax = true,
-                )
-            }
-        } finally {
-            runCatching { tensor.close() }
+            scaled.recycle()
         }
     }
 
@@ -384,7 +365,18 @@ class PaddleOcrEngine @Inject constructor(
         tensor: OnnxTensor,
     ): FloatArray? = runCatching {
         session.run(mapOf(inputName to tensor)).use { results ->
-            if (results.size() == 0) null else flattenValue(results[0].value)
+            if (results.size() == 0) {
+                null
+            } else {
+                val value = results[0]
+                if (value is OnnxTensor) {
+                    // Toplu FloatBuffer kopyası: boxing yok, tek tahsis.
+                    val buffer = value.floatBuffer.duplicate()
+                    FloatArray(buffer.remaining()).also { buffer.get(it) }
+                } else {
+                    flattenValue(value.value)
+                }
+            }
         }
     }.getOrNull()
 
@@ -464,10 +456,70 @@ class PaddleOcrEngine @Inject constructor(
         return copy
     }
 
+    /**
+     * Rec için paylı kırpım: Det kutusu etrafına (yüksekliğin ~%18'i, 4-12 px)
+     * kenar medyan rengiyle dolu pay eklenir. Sıkı kırpım harf kenarlarını
+     * kesip "S"yi "G"ye çeviriyordu (yerel kanıt: sıkı "RUTYOUSEEMSURR",
+     * paylı "BUTYOUSEEMSUPR"). Pay rengi sabiti beyaz değil kırpım kenar
+     * medyanıdır (açık baloncukta beyaz, koyu baloncukta koyu — kontrast
+     * korunur).
+     */
+    private fun copyRegionPadded(source: Bitmap, box: BubbleBox): Bitmap? {
+        val clamped = box.clampTo(source.width, source.height)
+        if (clamped.width < MIN_LINE_PX || clamped.height < MIN_LINE_PX) return null
+        val pad = (clamped.height * 0.18f).roundToInt().coerceIn(4, 12)
+        val expanded = clamped.expanded(pad, pad).clampTo(source.width, source.height)
+        val fillColor = medianEdgeColor(source, clamped)
+        val copy = Bitmap.createBitmap(expanded.width, expanded.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(copy)
+        canvas.drawColor(fillColor)
+        val offsetX = clamped.left - expanded.left
+        val offsetY = clamped.top - expanded.top
+        canvas.drawBitmap(
+            source,
+            Rect(clamped.left, clamped.top, clamped.right, clamped.bottom),
+            Rect(offsetX, offsetY, offsetX + clamped.width, offsetY + clamped.height),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        return copy
+    }
+
+    /** Kutu kenar piksellerinin kanal bazlı medyan rengi. */
+    private fun medianEdgeColor(source: Bitmap, box: BubbleBox): Int {
+        val reds = mutableListOf<Int>()
+        val greens = mutableListOf<Int>()
+        val blues = mutableListOf<Int>()
+        fun sample(x: Int, y: Int) {
+            val pixel = source.getPixel(x, y)
+            reds += android.graphics.Color.red(pixel)
+            greens += android.graphics.Color.green(pixel)
+            blues += android.graphics.Color.blue(pixel)
+        }
+        for (x in box.left until box.right) {
+            sample(x, box.top)
+            if (box.bottom - 1 > box.top) sample(x, box.bottom - 1)
+        }
+        for (y in box.top until box.bottom) {
+            sample(box.left, y)
+            if (box.right - 1 > box.left) sample(box.right - 1, y)
+        }
+        fun median(values: List<Int>): Int =
+            if (values.isEmpty()) 255 else values.sorted()[values.size / 2]
+        return android.graphics.Color.rgb(median(reds), median(greens), median(blues))
+    }
+
     companion object {
         const val DET_SLOT = "paddle-det"
         const val REC_SLOT = "paddle-rec"
         const val MIN_LINE_PX = 3
+
+        /**
+         * Rec etkin genişlik tavanı (batch=1'de bile): T azami 200 adım
+         * (1600/8) => çıktı ~15 MB ile sınırlı. Resmi aralık 3200'e çıksa da
+         * mobil bellek güvenliği önceliklidir; uzun satırlar oran korunarak
+         * bu genişliğe sığar.
+         */
+        const val MAX_EFFECTIVE_REC_WIDTH = 1600
 
         val REC_MEAN = floatArrayOf(0.5f, 0.5f, 0.5f)
         val REC_STD = floatArrayOf(0.5f, 0.5f, 0.5f)

@@ -12,6 +12,9 @@ enum class DetectionModelKind {
     PADDLE_DET,
     PADDLE_REC,
     PADDLE_DICT,
+
+    /** Mod 1 (eski ONNX): ogkalu RT-DETR int8; yalnız tekil indirilir (67 MB). */
+    ONNX_LEGACY,
 }
 
 data class DetectionModel(
@@ -40,6 +43,7 @@ object DetectionModelRegistry {
     const val ASCON_COMMIT = "9a9c036fa366de697566392019ac4ec62003ab03"
     const val PADDLE_DET_COMMIT = "28fe5895c24fd108c19eb3e8479f4ab385fbfc62"
     const val PADDLE_REC_COMMIT = "b8f84f0b80c529de40b4fbb3544b84fa7233a513"
+    const val LEGACY_ONNX_COMMIT = "285afd8af56c5830cb099aceeebe0c66ee632022"
 
     val ASCON_BUBBLE = DetectionModel(
         kind = DetectionModelKind.ASCON_BUBBLE,
@@ -83,12 +87,35 @@ object DetectionModelRegistry {
         expectedDictionaryEntries = 18_708,
     )
 
-    val all: List<DetectionModel> = listOf(ASCON_BUBBLE, PADDLE_DET, PADDLE_REC, PADDLE_DICT)
+    /**
+     * Mod 1 (eski ONNX + ML Kit) modeli: ogkalu RT-DETR-v2 int8.
+     * APK asset'i yoksa `filesDir/models/onnx/bubble_detector.onnx` yolundan
+     * yüklenir; asset varsa öncelik asset'tedir. 67 MB olduğu için toplu
+     * indirmenin dışında tutulur (tekil İndir/Sil/SAF ile sunulur).
+     * Kaynak: depreciation84/comic-text-and-bubble-detector-int8 (yerel
+     * doğrulama: boyut + SHA-256 + çift girdili RT-DETR imzası).
+     */
+    val ONNX_LEGACY = DetectionModel(
+        kind = DetectionModelKind.ONNX_LEGACY,
+        fileName = "bubble_detector.onnx",
+        url = "https://huggingface.co/depreciation84/comic-text-and-bubble-detector-int8/resolve/" +
+            "$LEGACY_ONNX_COMMIT/detector_rtdetr_int8c.onnx",
+        sizeBytes = 67_055_821L,
+        sha256 = "d501da38f5faeac2c4fbfd5ea33f9f0b24471b22400d4c9f6bae307e7733d5a4",
+        version = "ogkalu-rtdetr-int8c@$LEGACY_ONNX_COMMIT",
+    )
+
+    val all: List<DetectionModel> = listOf(ASCON_BUBBLE, PADDLE_DET, PADDLE_REC, PADDLE_DICT, ONNX_LEGACY)
 
     val byKind: Map<DetectionModelKind, DetectionModel> = all.associateBy { it.kind }
 
-    /** Tüm modellerin toplam indirme boyutu (YAML sözlük dosyası dahil). */
-    val totalDownloadBytes: Long = all.sumOf { it.sizeBytes }
+    /**
+     * Toplu indirme boyutu (ONNX_LEGACY hariç): "Eksik tüm modelleri indir"
+     * yalnız bu toplamı indirir; 67 MB legacy model tekil indirle sunulur.
+     */
+    val totalDownloadBytes: Long = all
+        .filterNot { it.kind == DetectionModelKind.ONNX_LEGACY }
+        .sumOf { it.sizeBytes }
 
     fun forKind(kind: DetectionModelKind): DetectionModel = byKind.getValue(kind)
 

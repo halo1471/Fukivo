@@ -64,8 +64,29 @@ class DetectionModelRegistryTest {
 
     @Test
     fun `toplam boyut yaklasik 36_6 mb`() {
+        // Toplu indirme toplamı ONNX_LEGACY (67 MB) hariçtir.
         assertEquals(36_781_564L, DetectionModelRegistry.totalDownloadBytes)
         assertTrue(DetectionModelRegistry.totalDownloadBytes < 40_000_000L)
+    }
+
+    @Test
+    fun `legacy onnx kaydi ogkalu kaynagina sabitli`() {
+        val legacy = DetectionModelRegistry.ONNX_LEGACY
+        assertEquals("bubble_detector.onnx", legacy.fileName)
+        assertEquals(67_055_821L, legacy.sizeBytes)
+        assertEquals(64, legacy.sha256.length)
+        assertEquals(
+            "d501da38f5faeac2c4fbfd5ea33f9f0b24471b22400d4c9f6bae307e7733d5a4",
+            legacy.sha256,
+        )
+        assertTrue(legacy.url.contains("depreciation84/comic-text-and-bubble-detector-int8"))
+        assertTrue(legacy.url.contains(DetectionModelRegistry.LEGACY_ONNX_COMMIT))
+        assertTrue(legacy.url.endsWith("detector_rtdetr_int8c.onnx"))
+        // Mod 1 asset-öncelikli: requiredFor boş kalır (seçilebilirlik UI'da
+        // asset/dosya varlığına göre ayrıca kapılanır).
+        assertTrue(
+            DetectionModelRegistry.requiredFor(DetectionPipelineMode.ONNX_MLKIT).isEmpty(),
+        )
     }
 
     @Test

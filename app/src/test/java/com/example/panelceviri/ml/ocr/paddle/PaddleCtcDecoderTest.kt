@@ -89,4 +89,22 @@ class PaddleCtcDecoderTest {
         assertEquals("a", decoded.text)
         assertEquals(1f, decoded.confidence, 0.0001f)
     }
+
+    @Test
+    fun `akisli cozucu dizi cozucusuyle birebir ayni sonucu verir`() {
+        val classCount = dictionary.size + 2
+        val logits = step(classCount, 1) + step(classCount, 1) + step(classCount, 0) +
+            step(classCount, dictionary.size + 1) + step(classCount, 2) + step(classCount, 3)
+        val fromArray = PaddleCtcDecoder.decode(logits, 6, classCount, dictionary)
+        val fromStream = PaddleCtcDecoder.decodeStreaming(
+            java.nio.FloatBuffer.wrap(logits.copyOf()),
+            6,
+            classCount,
+            dictionary,
+        )
+        assertEquals(fromArray.text, fromStream.text)
+        assertEquals(fromArray.classIndices, fromStream.classIndices)
+        assertEquals(fromArray.confidence, fromStream.confidence, 0.0001f)
+        assertEquals("a bc", fromStream.text)
+    }
 }

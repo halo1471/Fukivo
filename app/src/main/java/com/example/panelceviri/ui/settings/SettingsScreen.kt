@@ -228,8 +228,9 @@ fun SettingsScreen(
             }
             if (!models.legacyOnnxAssetAvailable) {
                 Text(
-                    text = "\"ONNX + ML Kit (Eski Ana)\": APK içinde eski ONNX modeli yok; " +
-                        "seçilirse ML Kit yedeği çalışır.",
+                    text = "\"ONNX + ML Kit (Eski Ana)\": ne APK içinde ne indirilen modeller arasında " +
+                        "eski ONNX modeli yok; seçilirse ML Kit yedeği çalışır. " +
+                        "İsterseniz aşağıdaki satırdan indirebilirsiniz.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

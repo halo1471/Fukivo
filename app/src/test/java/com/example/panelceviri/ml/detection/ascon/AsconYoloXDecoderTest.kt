@@ -125,4 +125,18 @@ class AsconYoloXDecoderTest {
         assertEquals(448, wide.width)
         assertEquals(224, wide.height)
     }
+
+    @Test
+    fun `karo baslangiclari kapsama tam ve bindirmeli`() {
+        assertEquals(listOf(0), AsconYoloXDecoder.tileOrigins(448))
+        assertEquals(listOf(0), AsconYoloXDecoder.tileOrigins(896))
+        // 1500px dilim: adımlar 0,672 ve son karo kenara kenetlenir (604).
+        assertEquals(listOf(0, 604), AsconYoloXDecoder.tileOrigins(1500))
+        // 3000px: 0, 672, 1344, 2016 ve kenar 2104.
+        assertEquals(
+            listOf(0, 672, 1344, 2016, 2104),
+            AsconYoloXDecoder.tileOrigins(3000),
+        )
+        assertTrue(AsconYoloXDecoder.tileOrigins(0).isEmpty())
+    }
 }

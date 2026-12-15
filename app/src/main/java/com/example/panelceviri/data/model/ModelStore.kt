@@ -74,6 +74,7 @@ class ModelStore @Inject constructor(
         DetectionModelKind.PADDLE_DET,
         DetectionModelKind.PADDLE_REC,
         DetectionModelKind.PADDLE_DICT -> PADDLE_SUBDIR
+        DetectionModelKind.ONNX_LEGACY -> ONNX_SUBDIR
     }
 
     fun fileFor(model: DetectionModel): File =
@@ -330,5 +331,6 @@ class ModelStore @Inject constructor(
         const val MANIFEST_NAME = "models.json"
         const val ASCON_SUBDIR = "ascon"
         const val PADDLE_SUBDIR = "paddle"
+        const val ONNX_SUBDIR = "onnx"
     }
 }

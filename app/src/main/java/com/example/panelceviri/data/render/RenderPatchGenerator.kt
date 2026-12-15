@@ -24,6 +24,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val TAG = "RenderPatchGen"
+
 /** Üretilmiş yama + önizleme bitmap'leri (bitmap'lerin sahibi çağırandır). */
 data class GeneratedPatch(
     val patch: RenderPatch,
@@ -87,6 +89,13 @@ class RenderPatchGenerator @Inject constructor(
         tryDiskPatch(bubble, settings, text, patchKey, detectionFingerprint)?.let { return it }
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
         val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced, siblingBoxes) ?: return null
+        if (!hasAnyMaskPixel(inpainted.maskBitmap)) {
+            android.util.Log.w(
+                TAG,
+                "mask=0 yama: id=${bubble.id} box=${bubble.box} " +
+                    "kaynak=${bubble.detectionSource} bölge=${bubble.hasBubbleRegion}",
+            )
+        }
         val pageWidth = pageWidthFor(bubble.pagePath)
         val pageScale = TypesetLayoutEngine.pageScaleFor(pageWidth)
         val typeset = if (!text.isNullOrBlank()) {
@@ -335,7 +344,18 @@ class RenderPatchGenerator @Inject constructor(
     }
 
     private fun inferShape(bubble: DetectedBubble): BubbleShapeKind = when {
-        CropBitmaps.onnxBubble(bubble) -> BubbleShapeKind.OVAL_BUBBLE
+        CropBitmaps.onnxBubble(bubble) -> {
+            // Üstü/altı kesik (sayfa kenarına değen) ve bölge kanıtı olmayan
+            // ONNX kutuda elips maske dejenere olup mask=0 üretebiliyordu;
+            // bu durumda dikdörtgen maske yolu (glif bileşenleri) kullanılır.
+            // InpaintPixelCore (clean=v24) dokunulmaz; seçim yalnız buradadır.
+            val touchesPageEdge = bubble.touchesTop || bubble.touchesBottom
+            if (bubble.hasBubbleRegion || !touchesPageEdge) {
+                BubbleShapeKind.OVAL_BUBBLE
+            } else {
+                BubbleShapeKind.RECTANGLE
+            }
+        }
         bubble.hasBubbleRegion -> BubbleShapeKind.ELLIPSE
         else -> BubbleShapeKind.RECTANGLE
     }
@@ -367,6 +387,16 @@ class RenderPatchGenerator @Inject constructor(
             (centerX + outerWidth / 2f).toInt(),
             (centerY + outerHeight / 2f).toInt(),
         )
+    }
+
+    /** Maske bitmap'inde hiç silinecek piksel var mı? (mask=0 tanısı için.) */
+    private fun hasAnyMaskPixel(maskBitmap: Bitmap): Boolean {
+        val width = maskBitmap.width
+        val height = maskBitmap.height
+        if (width <= 0 || height <= 0) return false
+        val pixels = IntArray(width * height)
+        maskBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        return pixels.any { pixel -> ((pixel ushr 24) and 0xFF) != 0 }
     }
 
     /** Yama alpha'sından maske bitmap'i türetir (opaque alan = maske). */

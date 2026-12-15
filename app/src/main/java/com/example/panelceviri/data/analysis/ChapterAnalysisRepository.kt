@@ -381,7 +381,7 @@ class ChapterAnalysisRepository @Inject constructor(
         val includeTextFree = detectionSettings.includeTextFreeNow()
         val asconReady = runCatching { asconDetector.isAvailable() }.getOrDefault(false)
         val paddleReady = runCatching { paddleOcr.isAvailable() }.getOrDefault(false)
-        val legacyAssetReady = runCatching { onnxDetector.isLegacyAssetAvailable() }.getOrDefault(false)
+        val legacyAssetReady = runCatching { onnxDetector.isLegacyModelAvailable() }.getOrDefault(false)
         val effectiveMode = DetectionModeResolver.resolve(
             requestedMode,
             asconReady,
@@ -423,7 +423,12 @@ class ChapterAnalysisRepository @Inject constructor(
         } else {
             null
         }
-        val rescueDetector = if (DetectionPolicy.shouldRunMlKitRescue(fallbackActive)) {
+        // Paddle modlarında ML Kit rescue kapalıdır (izolasyon: yalnız aktif
+        // modun sınıfları çalışır; rescue kopyaları FREE_TEXT tersliği yapıyordu).
+        val rescueDetector = if (
+            !fallbackActive && !effectiveMode.requiresPaddle &&
+            DetectionPolicy.shouldRunMlKitRescue(fallbackActive)
+        ) {
             MlKitBlockDetector(
                 sourceLang,
                 DetectionSource.MLKIT_RESCUE,
@@ -447,23 +452,15 @@ class ChapterAnalysisRepository @Inject constructor(
             try {
                 for (slice in slices) {
                     currentCoroutineContext().ensureActive()
-                    val detectedRaws = when {
+                    // Mod 5 (hibrit): Ascon önce koşar, oturumu kapanır; Paddle ana
+                    // gruplar + Ascon tamamlayıcıları birleşir (Baş Mimar şartı 1).
+                    val primaryRaws = when {
                         usePaddleGrouped -> paddleGroupedRaws(slice.bitmap)
-                        useAscon -> asconDetector.detect(slice.bitmap, includeTextFree)
+                        usePaddleBubble -> hybridPaddleAsconRaws(slice.bitmap, includeTextFree)
+                        effectiveMode == DetectionPipelineMode.ASCON_MLKIT ->
+                            asconDetector.detect(slice.bitmap, includeTextFree)
+                                .filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
                         else -> primaryDetector!!.detect(slice.bitmap)
-                    }
-                    val filteredRaws = if (useAscon) {
-                        detectedRaws.filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
-                    } else {
-                        detectedRaws
-                    }
-                    // BUBBLE_PLUS_PADDLE (13.2 kritik kural): çok satırlı Ascon
-                    // kırpıntısı doğrudan Rec'e verilmez; Paddle Det baloncuk
-                    // içindeki tek satırları okur, Rec batch-8 ile birleşir.
-                    val primaryRaws = if (usePaddleBubble) {
-                        filteredRaws.map { raw -> withPaddleBubbleText(raw, slice.bitmap) }
-                    } else {
-                        filteredRaws
                     }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
@@ -550,6 +547,7 @@ class ChapterAnalysisRepository @Inject constructor(
                     allBoxes = withoutManualOverlaps.map { it.box },
                     withinBudget = System.currentTimeMillis() < deadline,
                     usePaddleOcr = effectiveMode.requiresPaddle,
+                    includeTextFree = includeTextFree,
                 )
             }
             if (finished == null) {
@@ -603,7 +601,10 @@ class ChapterAnalysisRepository @Inject constructor(
      * yalnız `ml/ocr/paddle` paketindeki yardımcıdan gelir; ayrı baloncuklardaki
      * satırlar siyah panel çizgisi/zemin uyumsuzluğunda asla karışmaz.
      */
-    private suspend fun paddleGroupedRaws(bitmap: Bitmap): List<RawDetection> {
+    private suspend fun paddleGroupedRaws(
+        bitmap: Bitmap,
+        confirmedByAscon: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
+    ): List<RawDetection> {
         val lines = paddleOcr.detectLines(bitmap)
         if (lines.isEmpty()) return emptyList()
         val pixels = IntArray(bitmap.width * bitmap.height)
@@ -620,24 +621,66 @@ class ChapterAnalysisRepository @Inject constructor(
                 fgSaturation = line.fgSaturation,
             )
         }
+        // Karışma koruması: panel çizgisi VEYA siyah baloncuk konturu VEYA
+        // belirgin hiza kayması varsa satırlar asla birleşmez (Foto 1 davası:
+        // ana diyalog ile sol-alt iç konuşma satırları ayrı bloklar kalır).
         val blocks = SimpleLineGrouper.group(textLines) { upper, lower ->
             com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
-                .isBarrierBetween(barriers, upper.box, lower.box)
+                .isBarrierBetween(barriers, upper.box, lower.box) ||
+                com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
+                    .hasDarkContourBetween(pixels, bitmap.width, bitmap.height, upper.box, lower.box) ||
+                com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
+                    .isMisaligned(upper.box, lower.box)
         }
         val lineByBox = lines.associateBy { it.box }
         return blocks.mapNotNull { block ->
             if (block.box.width < 8 || block.box.height < 8) return@mapNotNull null
             val detScores = block.lines.mapNotNull { lineByBox[it.box]?.detScore }
+            val confirmed = block.box.area > 0 && confirmedByAscon.any { asconBox ->
+                block.box.intersectionAreaWith(asconBox).toFloat() >=
+                    0.5f * block.box.area.toFloat()
+            }
             RawDetection(
                 box = block.box,
                 type = BubbleType.BUBBLE,
                 detectionSource = DetectionSource.ONNX,
                 score = detScores.maxOrNull() ?: 0.90f,
+                bubbleRegionPresent = confirmed,
                 textHint = block.text,
                 maxLineAngleDeg = block.maxAngleDeg,
                 maxLineHeightPx = block.maxLineHeightPx,
+                paddleGrouped = true,
             )
         }
+    }
+
+    /**
+     * Mod 5 hibrit (Paddle ana + Ascon tamamlayıcı, Baş Mimar şartı 1):
+     * Önce Ascon koşar ve kutuları hafif listede saklanır; Ascon oturumu
+     * HEMEN kapatılır; sonra Paddle ana grupları üretir. Ascon'un
+     * bubble/text_bubble kutuları Paddle gruplarını BUBBLE doğrulamada ve
+     * Paddle'ın kaçırdığı (<%35 kapsanan) baloncuklarda tamamlayıcı okumada
+     * kullanılır. İki dedektör oturumu RAM'de asla aynı anda bulunmaz.
+     */
+    private suspend fun hybridPaddleAsconRaws(
+        sliceBitmap: Bitmap,
+        includeTextFree: Boolean,
+    ): List<RawDetection> {
+        val asconAll = asconDetector.detect(sliceBitmap, includeTextFree)
+            .filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
+        asconDetector.releaseSessions()
+        val paddleRaws = paddleGroupedRaws(
+            sliceBitmap,
+            confirmedByAscon = asconAll.map { it.box },
+        )
+        val complement = asconAll.filter { ascon ->
+            val covered = paddleRaws.maxOfOrNull { paddle ->
+                paddle.box.intersectionAreaWith(ascon.box).toFloat() /
+                    ascon.box.area.toFloat().coerceAtLeast(1f)
+            } ?: 0f
+            covered < 0.35f
+        }.map { raw -> withPaddleBubbleText(raw, sliceBitmap) }
+        return paddleRaws + complement
     }
 
     /**
@@ -683,6 +726,7 @@ class ChapterAnalysisRepository @Inject constructor(
         allBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
         withinBudget: Boolean,
         usePaddleOcr: Boolean = false,
+        includeTextFree: Boolean = false,
     ): DetectedBubble? {
         val rawText: String
         val confidence: Float?
@@ -697,12 +741,28 @@ class ChapterAnalysisRepository @Inject constructor(
             hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
         // Paddle hatlarında (13.2) hint zaten Rec çıktısıdır; ONNX kaynaklı
         // dolu hint de hızlı yoldan geçer (Ascon hint'i her zaman null'dur).
+        var paddleEnclosed: Boolean? = null
         if (hint?.textHint != null && !hintSuspicious &&
             (candidate.detectionSource != DetectionSource.ONNX || hint.textHint.isNotBlank())
         ) {
             rawText = hint.textHint
             confidence = null
             regionPoints = null
+            if (hint.paddleGrouped && !regionPresent) {
+                // Sınıflandırma tersliği düzeltmesi: Paddle grubunun gerçekten
+                // kapalı baloncukta olup olmadığı geniş pencerede doğrulanır;
+                // doğrulanmazsa FREE_TEXT/SFX yolu uygulanır (aşağıda).
+                val enclosed = verifyBubbleEnclosure(
+                    candidate.box,
+                    pagePath,
+                    pageWidth,
+                    pageHeight,
+                )
+                paddleEnclosed = enclosed
+                if (enclosed) regionPresent = true
+            } else if (hint.paddleGrouped) {
+                paddleEnclosed = true
+            }
         } else {
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
                 candidate.box, allBoxes, pageWidth, pageHeight,
@@ -782,7 +842,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // küçük kırpımda görünmediği için SFX tetikleri tek başına karar veriyordu.
         val sfxCandidate = !regionPresent &&
             SfxClassifier.wouldBeSfx(cleaned, maxAngle, maxLineHeight, pageWidth)
-        val enclosedByBubble = if (sfxCandidate) {
+        val enclosedByBubble = paddleEnclosed ?: if (sfxCandidate) {
             val enclosed = verifyBubbleEnclosure(candidate.box, pagePath, pageWidth, pageHeight)
             Log.d(
                 SFX_TAG,
@@ -804,11 +864,26 @@ class ChapterAnalysisRepository @Inject constructor(
             enclosedByBubble = enclosedByBubble,
         )
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
+        // Paddle grubu sınıflandırması: kapalı baloncuk doğrulandıysa BUBBLE,
+        // doğrulanmadıysa SFX tetiği yoksa FREE_TEXT. text_free kapalıyken
+        // FREE_TEXT paddle grupları (duvar/tabela yazıları) elenir.
+        val paddleResolvedType: BubbleType? = paddleEnclosed?.let { enclosed ->
+            when {
+                enclosed -> BubbleType.BUBBLE
+                finalType == BubbleType.SFX -> BubbleType.SFX
+                else -> BubbleType.FREE_TEXT
+            }
+        }
+        if (paddleResolvedType == BubbleType.FREE_TEXT && !includeTextFree) {
+            Log.d(TAG, "Paddle FREE_TEXT elendi (text_free kapalı): box=${candidate.box} text='$cleaned'")
+            return null
+        }
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
 
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
-            type = if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
+            type = paddleResolvedType
+                ?: if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
             manualType = candidate.manualType,
             ocrText = cleaned.ifBlank { null },
             ocrRawText = rawText.ifBlank { null },

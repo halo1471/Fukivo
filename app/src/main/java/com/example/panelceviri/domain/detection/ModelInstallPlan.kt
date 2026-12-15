@@ -13,9 +13,14 @@ import com.example.panelceviri.domain.analysis.DetectionPipelineMode
  */
 object ModelInstallPlan {
 
-    /** Kayıt defteri sırasına göre eksik modeller (Ascon, Det, Rec, Sözlük). */
+    /**
+     * Kayıt defteri sırasına göre eksik modeller (Ascon, Det, Rec, Sözlük).
+     * ONNX_LEGACY (67 MB) toplu indirme listesine DAHİL DEĞİLDİR: yalnız
+     * satırındaki tekil "İndir" ile kurulur (Baş Mimar şartı 4).
+     */
     fun missingKinds(installed: Set<DetectionModelKind>): List<DetectionModelKind> =
-        DetectionModelRegistry.all.map { it.kind }.filterNot { it in installed }
+        DetectionModelRegistry.all.map { it.kind }
+            .filterNot { it == DetectionModelKind.ONNX_LEGACY || it in installed }
 
     /** Modun gerektirdiği tüm dosyalar kurulu mu? */
     fun isSatisfied(mode: DetectionPipelineMode, installed: Set<DetectionModelKind>): Boolean =
@@ -52,6 +57,7 @@ object ModelInstallPlan {
         DetectionModelKind.PADDLE_DET -> "PaddleOCR Det"
         DetectionModelKind.PADDLE_REC -> "PaddleOCR Rec"
         DetectionModelKind.PADDLE_DICT -> "PaddleOCR Sözlük"
+        DetectionModelKind.ONNX_LEGACY -> "ONNX Eski Dedektör (RT-DETR)"
     }
 
     /**

@@ -21,12 +21,27 @@ class BubbleTextReconcilerTest {
     ) = DetectionRegion(box, kind, score)
 
     @Test
-    fun `baloncuk icindeki text_bubble yutulur`() {
-        val bubble = region(BubbleBox(0, 0, 100, 100), DetectionRegionKind.BUBBLE)
-        val textBubble = region(BubbleBox(10, 10, 90, 90), DetectionRegionKind.TEXT_BUBBLE)
+    fun `baloncuk icindeki text_bubble sikisi tercih edilir`() {
+        // Geniş bubble (dış siyah çerçeve dahil) yerine sıkı text_bubble kutusu
+        // kullanılır; kapalı baloncuk bilgisi enclosedByBubble ile korunur.
+        val bubble = region(BubbleBox(0, 0, 100, 100), DetectionRegionKind.BUBBLE, 0.8f)
+        val textBubble = region(BubbleBox(10, 10, 90, 90), DetectionRegionKind.TEXT_BUBBLE, 0.9f)
         val result = BubbleTextReconciler.reconcile(listOf(bubble, textBubble))
         assertEquals(1, result.size)
-        assertEquals(DetectionRegionKind.BUBBLE, result[0].kind)
+        assertEquals(DetectionRegionKind.TEXT_BUBBLE, result[0].kind)
+        assertEquals(BubbleBox(10, 10, 90, 90), result[0].box)
+        assertTrue(result[0].enclosedByBubble)
+        assertEquals(0.9f, result[0].score, 0.0001f)
+    }
+
+    @Test
+    fun `kismen kapsanan text_bubble ayri kalir`() {
+        val bubble = region(BubbleBox(0, 0, 100, 100), DetectionRegionKind.BUBBLE)
+        val partial = region(BubbleBox(60, 10, 160, 90), DetectionRegionKind.TEXT_BUBBLE)
+        val result = BubbleTextReconciler.reconcile(listOf(bubble, partial))
+        assertEquals(2, result.size)
+        assertTrue(result.any { it.kind == DetectionRegionKind.BUBBLE })
+        assertTrue(result.any { it.kind == DetectionRegionKind.TEXT_BUBBLE && !it.enclosedByBubble })
     }
 
     @Test

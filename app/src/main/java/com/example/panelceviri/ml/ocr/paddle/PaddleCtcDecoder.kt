@@ -1,5 +1,6 @@
 package com.example.panelceviri.ml.ocr.paddle
 
+import java.nio.FloatBuffer
 import kotlin.math.exp
 
 /**
@@ -48,6 +49,65 @@ object PaddleCtcDecoder {
             }
             val probability = if (applySoftmax) {
                 softmaxProbability(logits, base, classCount, bestIndex)
+            } else {
+                bestValue.coerceIn(0f, 1f)
+            }
+            if (bestIndex == BLANK_INDEX || bestIndex == previous) {
+                previous = bestIndex
+                continue
+            }
+            previous = bestIndex
+            val character = characterFor(bestIndex, dictionary, classCount)
+            if (character != null) {
+                text.append(character)
+                selected += bestIndex
+                probabilities += probability
+            }
+        }
+        val confidence = if (probabilities.isEmpty()) 0f else probabilities.average().toFloat()
+        return DecodedText(text.toString(), confidence, selected)
+    }
+
+    /**
+     * Akışlı (streaming) CTC çözümü: logits tamponu kopyalanmadan, her adım
+     * tek geçişte argmax + softmax güveniyle okunur. Büyük batch çıkışlarında
+     * (örn. 8x400x18710) FloatArray kopyası/boxing yerine native tampon
+     * doğrudan kullanılır; bellek tavanı tek satırla sınırlı kalır.
+     * [buffer] konum 0'dan başlayan, [timeSteps]x[classCount] değer içermeli.
+     */
+    fun decodeStreaming(
+        buffer: FloatBuffer,
+        timeSteps: Int,
+        classCount: Int,
+        dictionary: List<String>,
+        applySoftmax: Boolean = true,
+    ): DecodedText {
+        if (timeSteps <= 0 || classCount <= 0) return DecodedText("", 0f, emptyList())
+        val available = buffer.remaining() / classCount
+        val steps = minOf(timeSteps, available)
+        if (steps <= 0) return DecodedText("", 0f, emptyList())
+        val row = FloatArray(classCount)
+        val text = StringBuilder()
+        val selected = mutableListOf<Int>()
+        val probabilities = mutableListOf<Float>()
+        var previous = -1
+        for (t in 0 until steps) {
+            buffer.get(row)
+            var bestIndex = 0
+            var bestValue = Float.NEGATIVE_INFINITY
+            for (c in 0 until classCount) {
+                val value = row[c]
+                if (value > bestValue) {
+                    bestValue = value
+                    bestIndex = c
+                }
+            }
+            val probability = if (applySoftmax) {
+                var sum = 0.0
+                for (c in 0 until classCount) {
+                    sum += exp((row[c] - bestValue).toDouble())
+                }
+                if (sum <= 0.0) 0f else (1.0 / sum).toFloat()
             } else {
                 bestValue.coerceIn(0f, 1f)
             }

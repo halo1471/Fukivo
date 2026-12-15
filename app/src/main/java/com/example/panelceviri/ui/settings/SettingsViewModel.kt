@@ -260,7 +260,7 @@ class SettingsViewModel @Inject constructor(
             runCatching { modelStore.ensureMigrated() }
             val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
             val recVerified = runCatching { modelStore.isRecVerified() }.getOrDefault(false)
-            val legacyAssetAvailable = runCatching { onnxBubbleDetector.isLegacyAssetAvailable() }
+            val legacyAssetAvailable = runCatching { onnxBubbleDetector.isLegacyModelAvailable() }
                 .getOrDefault(false)
             val statuses = com.example.panelceviri.domain.detection.DetectionModelRegistry.all.map { model ->
                 ModelStatus(
@@ -291,9 +291,10 @@ class SettingsViewModel @Inject constructor(
                         val filesOk = com.example.panelceviri.domain.detection.ModelInstallPlan
                             .isSatisfied(mode, installed)
                         // Paddle modları sözlük+Rec doğrulaması olmadan açılmaz
-                        // (Baş Mimar şartı 2); ONNX asset kapısı Commit B ile.
+                        // (Baş Mimar şartı 2); eski ONNX yalnız asset/dosya varsa açılır.
                         when {
                             mode.requiresPaddle -> filesOk && recVerified
+                            mode.requiresLegacyOnnxAsset -> legacyAssetAvailable
                             else -> filesOk
                         }
                     }

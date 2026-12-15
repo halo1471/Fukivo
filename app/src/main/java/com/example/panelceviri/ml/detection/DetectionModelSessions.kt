@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 class DetectionModelSessions @Inject constructor(
     private val asconBubbleDetector: AsconBubbleDetector,
     private val paddleOcrEngine: PaddleOcrEngine,
+    private val onnxBubbleDetector: OnnxBubbleDetector,
 ) : ModelSessionReleaser {
 
     override suspend fun release(kind: DetectionModelKind) {
@@ -30,6 +31,7 @@ class DetectionModelSessions @Inject constructor(
                 DetectionModelKind.PADDLE_DET,
                 DetectionModelKind.PADDLE_REC,
                 DetectionModelKind.PADDLE_DICT -> paddleOcrEngine.release()
+                DetectionModelKind.ONNX_LEGACY -> onnxBubbleDetector.releaseSession()
             }
         } catch (cancellation: CancellationException) {
             throw cancellation

@@ -720,7 +720,7 @@ class ReaderViewModel @Inject constructor(
             runCatching { modelStore.ensureMigrated() }
             val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
             val recVerified = runCatching { modelStore.isRecVerified() }.getOrDefault(false)
-            val legacyAsset = runCatching { onnxBubbleDetector.isLegacyAssetAvailable() }
+            val legacyAsset = runCatching { onnxBubbleDetector.isLegacyModelAvailable() }
                 .getOrDefault(false)
             _state.update { current ->
                 current.copy(

@@ -41,6 +41,7 @@ import kotlin.math.roundToInt
 @Singleton
 class OnnxBubbleDetector @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val modelStore: com.example.panelceviri.data.model.ModelStore,
 ) : BubbleDetector {
 
     override val name: String = DETECTOR_NAME
@@ -57,7 +58,15 @@ class OnnxBubbleDetector @Inject constructor(
         true
     }.getOrDefault(false)
 
-    fun isModelAvailable(): Boolean = isLegacyAssetAvailable()
+    /** İndirilen eski ONNX dosyası (filesDir/models/onnx/bubble_detector.onnx). */
+    fun legacyModelFile(): java.io.File =
+        modelStore.fileFor(com.example.panelceviri.domain.detection.DetectionModelRegistry.ONNX_LEGACY)
+
+    /** Asset veya indirilen dosya var mı? (asset önceliklidir.) */
+    fun isLegacyModelAvailable(): Boolean = isLegacyAssetAvailable() ||
+        runCatching { legacyModelFile().let { it.isFile && it.length() > 0L } }.getOrDefault(false)
+
+    fun isModelAvailable(): Boolean = isLegacyModelAvailable()
 
     fun classLabels(): List<String> {
         val fromFile = runCatching {
@@ -141,15 +150,36 @@ class OnnxBubbleDetector @Inject constructor(
                 FloatBuffer.wrap(input),
                 longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong()),
             )
+            // RT-DETR-v2 (ogkalu) çift girdi ister: images + orig_target_sizes [W,H].
+            // Yalnız session bu girdiyi istiyorsa eklenir; tek girdili eski
+            // YOLO yolu bozulmaz (Baş Mimar şartı 4).
+            val absoluteBoxes = ORIG_TARGET_SIZES_INPUT in activeSession.inputInfo
+            var sizesTensor: OnnxTensor? = null
+            val feed = mutableMapOf<String, OnnxTensor>(inputName to tensor)
+            if (absoluteBoxes) {
+                sizesTensor = OnnxTensor.createTensor(
+                    env,
+                    java.nio.LongBuffer.wrap(
+                        longArrayOf(bitmap.width.toLong(), bitmap.height.toLong()),
+                    ),
+                    longArrayOf(1, 2),
+                )
+                feed[ORIG_TARGET_SIZES_INPUT] = sizesTensor
+            }
             val labels = classLabels()
             try {
-                activeSession.run(mapOf(inputName to tensor)).use { results ->
+                activeSession.run(feed).use { results ->
                     val outputs = mutableListOf<NamedTensor>()
                     val outputNames = activeSession.outputInfo.keys.toList()
                     for (index in 0 until results.size()) {
                         val value = results[index]
-                        val outputShape = (activeSession.outputInfo.values.toList().getOrNull(index) as? TensorInfo)
-                            ?.shape?.map { it.toInt() } ?: emptyList()
+                        // Çalışma anı şekli öncelikli (metadata dinamik boyutlarda boş dönebilir).
+                        val runtimeShape = (value as? OnnxTensor)?.info?.shape
+                            ?.map { it.toInt() } ?: emptyList()
+                        val outputShape = runtimeShape.ifEmpty {
+                            (activeSession.outputInfo.values.toList().getOrNull(index) as? TensorInfo)
+                                ?.shape?.map { it.toInt() } ?: emptyList()
+                        }
                         val name = outputNames.getOrNull(index) ?: "output$index"
                         val flat = flattenValue(value.value)
                         if (flat != null && outputShape.isNotEmpty()) {
@@ -166,10 +196,12 @@ class OnnxBubbleDetector @Inject constructor(
                         scale = scale,
                         bitmapWidth = bitmap.width,
                         bitmapHeight = bitmap.height,
+                        absoluteBoxes = absoluteBoxes,
                     )
                 }
             } finally {
                 runCatching { tensor.close() }
+                runCatching { sizesTensor?.close() }
             }
         } finally {
             letterboxed.recycle()
@@ -188,6 +220,7 @@ class OnnxBubbleDetector @Inject constructor(
         scale: Float,
         bitmapWidth: Int,
         bitmapHeight: Int,
+        absoluteBoxes: Boolean = false,
     ): List<RawDetection> {
         val candidates = mutableListOf<RawDetection>()
 
@@ -232,7 +265,19 @@ class OnnxBubbleDetector @Inject constructor(
             } else {
                 x1 = cx; y1 = cy; x2 = w; y2 = h
             }
-            val box = toBitmapBox(x1, y1, x2, y2) ?: return
+            val box = if (absoluteBoxes) {
+                // RT-DETR-v2 (ogkalu): kutular orig_target_sizes ile orijinal
+                // bitmap koordinatlarındadır; letterbox dönüşümü uygulanmaz.
+                val absolute = BubbleBox.of(
+                    x1.roundToInt(),
+                    y1.roundToInt(),
+                    x2.roundToInt(),
+                    y2.roundToInt(),
+                ).clampTo(bitmapWidth, bitmapHeight)
+                if (absolute.width >= MIN_BOX_PX && absolute.height >= MIN_BOX_PX) absolute else null
+            } else {
+                toBitmapBox(x1, y1, x2, y2)
+            } ?: return
             candidates += RawDetection(box, typeForClass(classIndex), DetectionSource.ONNX, score)
         }
 
@@ -325,6 +370,8 @@ class OnnxBubbleDetector @Inject constructor(
         if (value == null) return null
         return when (value) {
             is FloatArray -> value
+            is LongArray -> FloatArray(value.size) { value[it].toFloat() }
+            is IntArray -> FloatArray(value.size) { value[it].toFloat() }
             is Array<*> -> {
                 val out = ArrayList<Float>(value.size * 8)
                 fun walk(node: Any?) {
@@ -344,6 +391,15 @@ class OnnxBubbleDetector @Inject constructor(
         }
     }
 
+    /** Açık oturumu kapatır (model silinince bellekten düşürülür). */
+    fun releaseSession() {
+        synchronized(this) {
+            runCatching { session?.close() }
+            session = null
+            environment = null
+        }
+    }
+
     private fun ensureSession(): OrtSession? {
         session?.let { return it }
         return synchronized(this) {
@@ -351,7 +407,12 @@ class OnnxBubbleDetector @Inject constructor(
             val created = runCatching {
                 val env = OrtEnvironment.getEnvironment()
                 environment = env
-                val bytes = context.assets.open(MODEL_ASSET).use { it.readBytes() }
+                // Asset öncelikli; yoksa indirilen filesDir/models/onnx dosyası.
+                val bytes = if (isLegacyAssetAvailable()) {
+                    context.assets.open(MODEL_ASSET).use { it.readBytes() }
+                } else {
+                    legacyModelFile().readBytes()
+                }
                 // Pil optimizasyonu (#56): ONNX iş parçacığı sayısını sınırla.
                 val options = OrtSession.SessionOptions()
                 options.setIntraOpNumThreads(INTRA_OP_THREADS)
@@ -368,6 +429,7 @@ class OnnxBubbleDetector @Inject constructor(
     companion object {
         const val DETECTOR_NAME = "ONNX"
         const val MODEL_ASSET = "bubble_detector.onnx"
+        const val ORIG_TARGET_SIZES_INPUT = "orig_target_sizes"
         const val LABELS_ASSET = "bubble_labels.txt"
         const val DEFAULT_INPUT_SIZE = 640
         const val MIN_BOX_PX = 8

@@ -1,6 +1,7 @@
 package com.example.panelceviri.ml.detection.ascon
 
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -166,6 +167,102 @@ class AsconBubbleDetector @Inject constructor(
             return emptyList()
         }
 
+        // Kare tiling (896px karo, %25 bindirme): 1500px dilimi tek letterbox'a
+        // ezmek yerine her karo 448'e ölçeklenir; kutular karo ofsetiyle sayfa
+        // koordinatına çevrilip sınıf başına global NMS uygulanır.
+        val originsX = AsconYoloXDecoder.tileOrigins(bitmap.width)
+        val originsY = AsconYoloXDecoder.tileOrigins(bitmap.height)
+        val allRegions = mutableListOf<com.example.panelceviri.domain.analysis.DetectionRegion>()
+        for (originY in originsY) {
+            for (originX in originsX) {
+                val tileWidth = minOf(AsconYoloXDecoder.TILE_SIZE_PX, bitmap.width - originX)
+                val tileHeight = minOf(AsconYoloXDecoder.TILE_SIZE_PX, bitmap.height - originY)
+                val ownedTile = if (
+                    originX == 0 && originY == 0 &&
+                    tileWidth == bitmap.width && tileHeight == bitmap.height
+                ) {
+                    null
+                } else {
+                    copyTileRegion(bitmap, originX, originY, tileWidth, tileHeight)
+                }
+                val tileBitmap = ownedTile ?: bitmap
+                try {
+                    val tileRegions = decodeTile(
+                        tileBitmap,
+                        activeSession,
+                        env,
+                        inputName,
+                        inputWidth,
+                        inputHeight,
+                    )
+                    if (tileRegions != null) {
+                        allRegions += tileRegions.map { region ->
+                            region.copy(
+                                box = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                                    region.box.left + originX,
+                                    region.box.top + originY,
+                                    region.box.right + originX,
+                                    region.box.bottom + originY,
+                                ),
+                            )
+                        }
+                    }
+                } finally {
+                    ownedTile?.recycle()
+                }
+            }
+        }
+        val rawRegions = nmsGlobal(allRegions)
+        val reconciled = BubbleTextReconciler.reconcile(rawRegions, includeTextFree)
+        sliceCount += originsX.size * originsY.size
+        rawTotal += allRegions.size
+        abovePrimaryTotal += allRegions.count {
+            it.score >= com.example.panelceviri.domain.analysis.DetectionPolicy.PRIMARY_CONFIDENCE
+        }
+        reconciledTotal += reconciled.size
+        allRegions.maxOfOrNull { it.score }?.let { tileMax ->
+            if (tileMax > maxScoreOverall) maxScoreOverall = tileMax
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            val perClass = rawRegions.groupingBy { it.kind }.eachCount()
+            Log.d(
+                TAG,
+                String.format(
+                    "dilim %dx%d karolar=%d ham=%d %s reconcile=%d textFree=%b",
+                    bitmap.width,
+                    bitmap.height,
+                    originsX.size * originsY.size,
+                    allRegions.size,
+                    perClass,
+                    reconciled.size,
+                    includeTextFree,
+                ),
+            )
+        }
+        return reconciled.map { region ->
+            RawDetection(
+                box = region.box,
+                type = when (region.kind) {
+                    com.example.panelceviri.domain.analysis.DetectionRegionKind.TEXT_FREE ->
+                        BubbleType.FREE_TEXT
+                    else -> BubbleType.BUBBLE
+                },
+                detectionSource = com.example.panelceviri.domain.analysis.DetectionSource.ONNX,
+                score = region.score,
+                bubbleRegionPresent = region.enclosedByBubble,
+            )
+        }
+    }
+
+    /** Tek karoyu Ascon ile çözer; kutular karo koordinatlarındadır. */
+    private fun decodeTile(
+        bitmap: Bitmap,
+        activeSession: OrtSession,
+        env: OrtEnvironment,
+        inputName: String,
+        inputWidth: Int,
+        inputHeight: Int,
+    ): List<com.example.panelceviri.domain.analysis.DetectionRegion>? {
         val scale = min(inputWidth.toFloat() / bitmap.width, inputHeight.toFloat() / bitmap.height)
         val scaledWidth = max(1, (bitmap.width * scale).roundToInt()).coerceAtMost(inputWidth)
         val scaledHeight = max(1, (bitmap.height * scale).roundToInt()).coerceAtMost(inputHeight)
@@ -201,16 +298,15 @@ class AsconBubbleDetector @Inject constructor(
                     if (results.size() == 0) {
                         lastError = "Ascon çıktısı boş (sonuç sayısı 0)"
                         Log.w(TAG, lastError ?: "bilinmeyen hata")
-                        return emptyList()
+                        return null
                     }
                     val flat = flattenValue(results[0].value)
                     if (flat == null) {
                         lastError = "Ascon çıktısı FloatArray'e çevrilemedi"
                         Log.w(TAG, lastError ?: "bilinmeyen hata")
-                        return emptyList()
+                        return null
                     }
-                    // Eşik öncesi ham adaylar (tanı): tüm satırlarda obj*maxCls dağılımı.
-                    val rawRegions = AsconYoloXDecoder.decode(
+                    return AsconYoloXDecoder.decode(
                         output = flat,
                         sourceWidth = bitmap.width,
                         sourceHeight = bitmap.height,
@@ -219,46 +315,6 @@ class AsconBubbleDetector @Inject constructor(
                         padTop = 0,
                         scoreThreshold = DETECTION_SCORE_FLOOR,
                     )
-                    val reconciled = BubbleTextReconciler.reconcile(rawRegions, includeTextFree)
-                    sliceCount++
-                    rawTotal += rawRegions.size
-                    abovePrimaryTotal += rawRegions.count {
-                        it.score >= com.example.panelceviri.domain.analysis.DetectionPolicy.PRIMARY_CONFIDENCE
-                    }
-                    reconciledTotal += reconciled.size
-                    rawRegions.maxOfOrNull { it.score }?.let { sliceMax ->
-                        if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
-                    }
-                    if (Log.isLoggable(TAG, Log.DEBUG)) {
-                        val perClass = rawRegions.groupingBy { it.kind }.eachCount()
-                        val maxScore = rawRegions.maxOfOrNull { it.score } ?: 0f
-                        Log.d(
-                            TAG,
-                            String.format(
-                                "dilim %dx%d scale=%.3f ham=%d %s maxScore=%.3f reconcile=%d textFree=%b",
-                                bitmap.width,
-                                bitmap.height,
-                                scale,
-                                rawRegions.size,
-                                perClass,
-                                maxScore,
-                                reconciled.size,
-                                includeTextFree,
-                            ),
-                        )
-                    }
-                    return reconciled.map { region ->
-                        RawDetection(
-                            box = region.box,
-                            type = when (region.kind) {
-                                com.example.panelceviri.domain.analysis.DetectionRegionKind.TEXT_FREE ->
-                                    BubbleType.FREE_TEXT
-                                else -> BubbleType.BUBBLE
-                            },
-                            detectionSource = com.example.panelceviri.domain.analysis.DetectionSource.ONNX,
-                            score = region.score,
-                        )
-                    }
                 }
             } finally {
                 runCatching { tensor.close() }
@@ -266,8 +322,44 @@ class AsconBubbleDetector @Inject constructor(
         } finally {
             letterboxed.recycle()
         }
-        @Suppress("UNREACHABLE_CODE")
-        return emptyList()
+    }
+
+    /** Karo kopyası (sahibi çağırandır). */
+    private fun copyTileRegion(
+        source: Bitmap,
+        originX: Int,
+        originY: Int,
+        width: Int,
+        height: Int,
+    ): Bitmap? {
+        if (width < 1 || height < 1) return null
+        val copy = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(copy)
+        canvas.drawBitmap(
+            source,
+            android.graphics.Rect(originX, originY, originX + width, originY + height),
+            android.graphics.Rect(0, 0, width, height),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        return copy
+    }
+
+    /** Karolar arası sınıf-başına global NMS (bindirme bölgelerindeki kopyalar elenir). */
+    private fun nmsGlobal(
+        regions: List<com.example.panelceviri.domain.analysis.DetectionRegion>,
+    ): List<com.example.panelceviri.domain.analysis.DetectionRegion> {
+        val kept = mutableListOf<com.example.panelceviri.domain.analysis.DetectionRegion>()
+        for (kind in com.example.panelceviri.domain.analysis.DetectionRegionKind.entries) {
+            val selected = mutableListOf<com.example.panelceviri.domain.analysis.DetectionRegion>()
+            for (candidate in regions.filter { it.kind == kind }.sortedByDescending { it.score }) {
+                val overlaps = selected.any {
+                    it.box.iouWith(candidate.box) >= AsconYoloXDecoder.DEFAULT_IOU_THRESHOLD
+                }
+                if (!overlaps) selected += candidate
+            }
+            kept += selected
+        }
+        return kept.sortedByDescending { it.score }
     }
 
     private suspend fun ensureSession(): OrtSession? {

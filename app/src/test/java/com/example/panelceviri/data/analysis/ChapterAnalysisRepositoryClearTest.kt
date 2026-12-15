@@ -57,7 +57,10 @@ class ChapterAnalysisRepositoryClearTest {
             bubbleDao = db.detectedBubbleDao(),
             stitchDao = db.stitchedBubbleDao(),
             pageReviewDao = db.pageReviewDao(),
-            onnxDetector = OnnxBubbleDetector(context),
+            onnxDetector = OnnxBubbleDetector(
+                context,
+                com.example.panelceviri.data.model.ModelStore(context),
+            ),
             asconDetector = com.example.panelceviri.ml.detection.ascon.AsconBubbleDetector(
                 context,
                 com.example.panelceviri.data.model.ModelStore(context),

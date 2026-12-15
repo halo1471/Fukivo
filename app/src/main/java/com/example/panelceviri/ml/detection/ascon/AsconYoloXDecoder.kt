@@ -26,6 +26,29 @@ object AsconYoloXDecoder {
     const val DEFAULT_IOU_THRESHOLD = 0.45f
     const val MIN_BOX_PX = 6
 
+    /** Kare karo boyutu (sayfa px): 1500px dilimin 448'e ezilmesi yerine. */
+    const val TILE_SIZE_PX = 896
+
+    /** Karo adımı: %25 bindirme ile kenar baloncukları iki karoda da tam görünür. */
+    const val TILE_STEP_PX = 672
+
+    /**
+     * Bir boyutta karo başlangıçları: ilk karo 0'da, adım TILE_STEP_PX;
+     * son karo boyuta kenetlenir (kapsama tam). Boyut <= karo ise [0].
+     */
+    fun tileOrigins(length: Int, tileSize: Int = TILE_SIZE_PX, step: Int = TILE_STEP_PX): List<Int> {
+        if (length <= 0) return emptyList()
+        if (length <= tileSize) return listOf(0)
+        val origins = mutableListOf<Int>()
+        var origin = 0
+        while (true) {
+            origins += origin
+            if (origin + tileSize >= length) break
+            origin = minOf(origin + step, length - tileSize)
+        }
+        return origins
+    }
+
     fun decode(
         output: FloatArray,
         sourceWidth: Int,

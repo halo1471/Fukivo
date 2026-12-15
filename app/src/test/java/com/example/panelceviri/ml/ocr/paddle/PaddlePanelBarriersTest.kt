@@ -104,4 +104,33 @@ class PaddlePanelBarriersTest {
         assertEquals(255f, stats!!.lum, 1f)
         assertTrue(stats.variance < 1f)
     }
+
+    @Test
+    fun `koyu kontur iki satira ayirir misaligned de yakalar`() {
+        val w = 40
+        val h = 60
+        val pixels = canvas(w, h, white)
+        // İki satır arasındaki boşluk bandında yatay koyu kontur çizgisi.
+        for (x in 4..36) pixels[30 * w + x] = black
+        val upper = BubbleBox.of(4, 10, 36, 22)
+        val lower = BubbleBox.of(4, 38, 36, 50)
+
+        assertTrue(PaddlePanelBarriers.hasDarkContourBetween(pixels, w, h, upper, lower))
+
+        // Kontursuz boşlukta bariyer yok.
+        val clean = canvas(w, h, white)
+        assertFalse(PaddlePanelBarriers.hasDarkContourBetween(clean, w, h, upper, lower))
+    }
+
+    @Test
+    fun `belirgin hiza kaymasi bariyer sayilir merkezli satirlar sayilmaz`() {
+        // Ana diyalog (merkezli) vs sol-alt iç konuşma: sol+merkez birlikte kayık.
+        val main = BubbleBox.of(100, 100, 320, 122)
+        val whisper = BubbleBox.of(20, 160, 190, 182)
+        assertTrue(PaddlePanelBarriers.isMisaligned(main, whisper))
+        // Merkezli satırlar: sol kenar değişir ama merkez aynı kalır.
+        val lineA = BubbleBox.of(120, 100, 300, 122)
+        val lineB = BubbleBox.of(150, 140, 270, 162)
+        assertFalse(PaddlePanelBarriers.isMisaligned(lineA, lineB))
+    }
 }

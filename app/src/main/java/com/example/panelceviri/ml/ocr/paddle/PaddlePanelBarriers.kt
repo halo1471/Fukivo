@@ -91,6 +91,61 @@ object PaddlePanelBarriers {
     fun isBarrierBetween(barriers: List<Int>, upper: BubbleBox, lower: BubbleBox): Boolean =
         barriers.any { barrierY -> barrierY > upper.bottom && barrierY < lower.top }
 
+    /**
+     * İki satır arasındaki dikey koridorda koyu baloncuk konturu/panel çizgisi
+     * var mı? Yatayda örneklenen ışınların >=%60'ı boşluk bandında koyu
+     * piksele (lum<=80) rastlarsa bariyerdir. Foto 1 davası: ana diyalog ile
+     * alt-iç konuşma satırını ayıran siyah baloncuk konturu tam-genişlik
+     * çizgisi değildir; ışın taraması eğri konturu da yakalar.
+     */
+    fun hasDarkContourBetween(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        upper: BubbleBox,
+        lower: BubbleBox,
+    ): Boolean {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return false
+        val gapTop = upper.bottom + 1
+        val gapBottom = lower.top - 1
+        if (gapBottom < gapTop || gapBottom - gapTop > MAX_CONTOUR_GAP_PX) return false
+        val x0 = minOf(upper.left, lower.left).coerceIn(0, width - 1)
+        val x1 = maxOf(upper.right, lower.right).coerceIn(0, width - 1)
+        if (x1 <= x0) return false
+        val rays = 13
+        var blocked = 0
+        for (r in 0 until rays) {
+            val x = x0 + (x1 - x0) * r / (rays - 1)
+            var rayBlocked = false
+            for (y in gapTop..gapBottom) {
+                if (luminanceOf(pixels[y * width + x]) <= CONTOUR_DARK_LUM) {
+                    rayBlocked = true
+                    break
+                }
+            }
+            if (rayBlocked) blocked++
+        }
+        return blocked.toFloat() / rays >= CONTOUR_BLOCKED_RATIO
+    }
+
+    /**
+     * Belirgin hiza kayması: sol kenar kayması VE merkez kayması birlikte
+     * büyükse satırlar farklı hizalı metin gruplarındandır (örn. merkezli
+     * ana diyalog vs sol-alt iç konuşma). Merkezli diyalog satırlarında sol
+     * kenar değişse de merkez aynı kalır; o yüzden iki koşul birlikte aranır.
+     */
+    fun isMisaligned(upper: BubbleBox, lower: BubbleBox): Boolean {
+        val minWidth = minOf(upper.width, lower.width).coerceAtLeast(1)
+        val maxWidth = maxOf(upper.width, lower.width).coerceAtLeast(1)
+        val leftShift = abs(upper.left - lower.left).toFloat()
+        val centerShift = abs(upper.centerX - lower.centerX)
+        return leftShift > 0.45f * minWidth && centerShift > 0.35f * maxWidth
+    }
+
+    const val CONTOUR_DARK_LUM = 80f
+    const val CONTOUR_BLOCKED_RATIO = 0.60f
+    const val MAX_CONTOUR_GAP_PX = 80
+
     /** Kutu çevresindeki 3 px halkadan zemin parlaklığı/varyansı/doygunluğu. */
     fun ringBackground(
         pixels: IntArray,

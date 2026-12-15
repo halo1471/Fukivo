@@ -12,4 +12,10 @@ data class DetectionRegion(
     val box: BubbleBox,
     val kind: DetectionRegionKind,
     val score: Float,
+    /**
+     * Sıkı `text_bubble` kutusu bir `bubble` içinde doğrulandı (kapalı baloncuk
+     * bilgisi korunur; temizlik/OCR sıkı kutuyla yapılır, dış siyah çerçeveye
+     * taşılmaz).
+     */
+    val enclosedByBubble: Boolean = false,
 )
