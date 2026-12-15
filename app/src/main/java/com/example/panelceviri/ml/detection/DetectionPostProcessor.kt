@@ -34,47 +34,15 @@ object DetectionPostProcessor {
     }
 
     /**
-     * Dev panel-boyu çerçeve: sayfa alanının %45'inden büyük kutu birden
-     * fazla konuşma baloncuğunu yutabilecek panel büyüklüğündedir.
-     * Bu büyüklükteki kutu nested elemede diğerlerini yutamaz (tersi yönde
-     * küçük kutular tarafından da bastırılmaz; ayrı aday olarak kalır ve
-     * küçük baloncuklar korunur).
-     */
-    val GIANT_FRAME_AREA_FRACTION = 0.45f
-
-    /** Kutu sayfa alanının bu oranından büyük mü? (saf hesap; birim test edilebilir) */
-    fun isGiantFrame(box: com.example.panelceviri.domain.analysis.BubbleBox, pageWidth: Int, pageHeight: Int): Boolean {
-        if (pageWidth <= 0 || pageHeight <= 0) return false
-        val pageArea = pageWidth.toLong() * pageHeight.toLong()
-        if (pageArea <= 0L) return false
-        return box.area.toFloat() / pageArea.toFloat() > GIANT_FRAME_AREA_FRACTION
-    }
-
-    /**
      * İç içe kutu eleme: IoA ≥ 0.70 ise küçük kutu elenir. Metinler tire
      * birleştirmeli kompakt normalizasyonla karşılaştırılır; metin boşken
      * geometrik kapsama yeterli sayılır (algılama aşaması).
-     *
-     * Dev çerçeve koruması: sayfa alanının %45'inden büyük bir kutu, içindeki
-     * normal boyutlu baloncukları yutmaz; tersine kendisi de küçük kutular
-     * tarafından bastırılmaz. Sayfa boyutu bilinmiyorsa (0) koruma uygulanmaz.
      */
-    fun eliminateNested(
-        boxes: List<DetectedBubble>,
-        pageWidth: Int = 0,
-        pageHeight: Int = 0,
-    ): List<DetectedBubble> {
+    fun eliminateNested(boxes: List<DetectedBubble>): List<DetectedBubble> {
         val kept = mutableListOf<DetectedBubble>()
         for (candidate in sortedByPriority(boxes)) {
             val nested = kept.any { keeper ->
                 if (keeper.pageIndex != candidate.pageIndex) return@any false
-                // Dev çerçeve ne yutar ne yutulur (iki yönde de muaf).
-                if (pageWidth > 0 && pageHeight > 0 &&
-                    (isGiantFrame(keeper.box, pageWidth, pageHeight) ||
-                        isGiantFrame(candidate.box, pageWidth, pageHeight))
-                ) {
-                    return@any false
-                }
                 val ioa = keeper.box.intersectionOverSmallerArea(candidate.box)
                 if (ioa < NESTED_CONTAINED_IOA) return@any false
                 val textsMatch = BubbleNormalizer.isNestedTextMatch(keeper.ocrText, candidate.ocrText)
@@ -86,12 +54,8 @@ object DetectionPostProcessor {
         return kept
     }
 
-    fun postProcess(
-        boxes: List<DetectedBubble>,
-        pageWidth: Int = 0,
-        pageHeight: Int = 0,
-    ): List<DetectedBubble> =
-        assignReadingOrder(eliminateNested(applyNms(boxes), pageWidth, pageHeight))
+    fun postProcess(boxes: List<DetectedBubble>): List<DetectedBubble> =
+        assignReadingOrder(eliminateNested(applyNms(boxes)))
 
     /**
      * Okuma sırası: satır toleransı içinde üst→alt, satır içinde sol→sağ.

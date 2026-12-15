@@ -231,15 +231,11 @@ object ContourVerification {
         val inside = center.x in rect.x.toDouble()..(rect.x + rect.width).toDouble() &&
             center.y in rect.y.toDouble()..(rect.y + rect.height).toDouble()
         val boundingArea = rect.width.toDouble() * rect.height.toDouble()
-        // Geniş pencerede dev baloncuk konturu kenara yapışabilir; o durumda
-        // kesik sayılmaz (pencere zaten bağlamdır). Yalnız küçük bağlam
-        // penceresinde (<= kırpımın %80'i) kenar reddi uygulanır.
+        // Kontur kırpma kenarına yapışık olmamalı (kesik kontur = kapalı değil).
         val touchesCropEdge = rect.x <= 1 || rect.y <= 1 ||
             rect.x + rect.width >= cropBox.width - 1 ||
             rect.y + rect.height >= cropBox.height - 1
-        val wideWindow = rect.width.toDouble() >= 0.8 * cropBox.width ||
-            rect.height.toDouble() >= 0.8 * cropBox.height
-        if (touchesCropEdge && !wideWindow) return false
+        if (touchesCropEdge) return false
         // Metin kutusu (kırpım koordinatına çevrilir) konturun sınırlayıcı
         // dikdörtgeni tarafından yeterince kapsanmalı: baloncuk metni içine alır.
         val localLeft = (box.left - cropBox.left).toDouble()

@@ -47,25 +47,19 @@ class TranslatePageUseCase @Inject constructor(
     private val cache: TranslationCacheStore,
     private val resolver: TranslatorResolver,
     private val renderer: TranslationRenderer,
-    private val fingerprintProvider: com.example.panelceviri.domain.analysis.DetectionFingerprintProvider =
-        com.example.panelceviri.domain.analysis.DetectionFingerprintProvider.None,
-    private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore? = null,
 ) {
 
     /**
      * Önbellek anahtarı: sayfa + hedef dil + motor kimliği yanında aktif
      * profil ayarları (temperature/topP/maxTokens), sistem istemi hash'i,
      * çeviri modu, SFX ayarı ve seri sözlüğü hash'ini içerir; bunlardan
-     * biri değişirse eski çeviri dönmez, taze çeviri çalışır. Aşama 13'te
-     * algılama modu/model parmak izi de anahtara girer: aynı sayfa farklı
-     * dedektörle tarandıysa eski çeviri geri dönmez.
+     * biri değişirse eski çeviri dönmez, taze çeviri çalışır.
      */
     internal fun cacheKeyFor(
         pageHash: String,
         settings: TranslationSettings,
         glossary: Map<String, String>,
         resolved: ResolvedTranslator,
-        detectionFingerprint: String = "",
     ): String {
         val profile = resolved.profile
         val glossaryRaw = glossary.entries
@@ -83,7 +77,6 @@ class TranslatePageUseCase @Inject constructor(
             settings.replaceSfx.toString(),
             settings.sourceLanguage,
             sha256Hex(glossaryRaw),
-            detectionFingerprint,
         ).joinToString("|")
         return RoomTranslationCacheStore.cacheKey(
             pageHash = pageHash,
@@ -119,10 +112,6 @@ class TranslatePageUseCase @Inject constructor(
         }
 
         val resolved = runCatching { resolver.resolve() }.getOrNull()
-        val detectionFingerprint = runCatching { fingerprintProvider.current() }.getOrDefault("")
-        // text_free kesin kapısı (Tur 1): kapalıysa bölge kanıtsız FREE_TEXT
-        // kutular çeviri motoruna hiç girmez.
-        val includeTextFree = detectionSettingsStore?.includeTextFreeNow() ?: true
         val stitchPartIds = chapterStitches
             .flatMap { stitch -> stitch.parts.map { it.bubbleId } }
             .toSet()
@@ -132,9 +121,7 @@ class TranslatePageUseCase @Inject constructor(
                 !bubble.isTranslationManual &&
                 bubble.translateOverride.isNullOrBlank() &&
                 (force || bubble.translatedText.isNullOrBlank()) &&
-                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX) &&
-                (includeTextFree || bubble.effectiveType != BubbleType.FREE_TEXT ||
-                    bubble.hasBubbleRegion)
+                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX)
         }
         val stitchTargets = pageStitches.filter { stitch ->
             !stitch.isTranslationManual &&
@@ -147,7 +134,7 @@ class TranslatePageUseCase @Inject constructor(
         var translatedStitches = 0
         var needsTranslator = false
         val cacheKey = resolved?.let {
-            cacheKeyFor(page.pageHash, settings, glossary, it, detectionFingerprint)
+            cacheKeyFor(page.pageHash, settings, glossary, it)
         }
 
         val pendingBubbles = mutableListOf<DetectedBubble>()
@@ -203,10 +190,7 @@ class TranslatePageUseCase @Inject constructor(
                     if (all.isNotEmpty()) {
                         cache.put(
                             cacheKey = cacheKey
-                                ?: cacheKeyFor(
-                                    page.pageHash, settings, glossary, resolved,
-                                    detectionFingerprint,
-                                ),
+                                ?: cacheKeyFor(page.pageHash, settings, glossary, resolved),
                             pageHash = page.pageHash,
                             targetLang = settings.targetLanguage,
                             modelKey = resolved.modelKey,
@@ -394,22 +378,13 @@ class TranslatePageUseCase @Inject constructor(
         val bubbles = source.bubbles(pagePath)
         for (bubble in bubbles) {
             if (bubble.id in coveredBubbleIds) continue
-            if (!RenderEligibility.isEligible(
-                    bubble,
-                    settings.translateSfx,
-                    settings.replaceSfx,
-                    detectionSettingsStore?.includeTextFreeNow() ?: true,
-                )
-            ) {
+            if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
                 continue
             }
             if (!RenderEligibility.hasDisplayText(bubble) && bubble.translatedText.isNullOrBlank()) {
                 continue
             }
-            val siblings = bubbles
-                .filter { it.id != bubble.id }
-                .map { it.box }
-            if (renderer.renderBubble(bubble, settings, siblingBoxes = siblings) != null) produced += 1
+            if (renderer.renderBubble(bubble, settings) != null) produced += 1
         }
         val stitches = allStitches.filter { stitch ->
             stitch.parts.any { it.pagePath == pagePath }

@@ -102,6 +102,9 @@ fun TranslationRenderOverlay(
                     if (item.lines.isEmpty() || item.fontSizeSp <= 0f) continue
                     val inner = transform.pageToScreen(item.clipRect)
                     val textSizePx = item.fontSizeSp * scale
+                    val lineStep = textSizePx * 1.2f * item.lineSpacing.coerceAtLeast(0.5f)
+                    val blockHeight = lineStep * item.lines.size
+                    val startY = inner.center.y - blockHeight / 2f + textSizePx * 0.8f
                     drawContext.canvas.nativeCanvas.apply {
                         val typeface = resolveTextTypeface(primaryTypeface, item.lines.joinToString(" "))
                         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -121,20 +124,6 @@ fun TranslationRenderOverlay(
                                 strokeJoin = Paint.Join.ROUND
                             }
                         }
-                        // Ölçümle aynı metrik: satır adımı ve ilk taban gerçek
-                        // fontMetrics'ten gelir; son satır descent'i de blok
-                        // yüksekliğine dahildir (son hece kırpılması önlemi).
-                        val metrics = fillPaint.fontMetrics
-                        val lineHeightPx =
-                            (metrics.descent - metrics.ascent).coerceAtLeast(textSizePx)
-                        val lineStep =
-                            lineHeightPx * item.lineSpacing.coerceAtLeast(0.5f)
-                        val blockHeight = if (item.lines.size <= 1) {
-                            lineHeightPx
-                        } else {
-                            (item.lines.size - 1) * lineStep + lineHeightPx
-                        }
-                        val startY = inner.center.y - blockHeight / 2f - metrics.ascent
                         val centerX = inner.center.x
                         var y = startY
                         for (line in item.lines) {

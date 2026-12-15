@@ -135,45 +135,16 @@ class BlockMergerTest {
 
     @Test
     fun `ayni ML Kit blogundan satirlar bariyer yoksa tek kutuda birlesir`() {
-        // Merkezleri kaymış olsa bile aynı blok kimliği, dy tek satır yüksekliğinin
-        // 2.2 katını aşmadıkça birleştirir (Aşama 13: aynı blok sınırsız değildir).
+        // Merkezleri kaymış, dy büyük olsalar bile aynı blok kimliği birleştirir.
         val blocks = BlockMerger.merge(
             listOf(
                 TextLineBox("BUT", BubbleBox(100, 100, 160, 120), blockIndex = 3),
-                TextLineBox("WHERE IS", BubbleBox(300, 140, 520, 162), blockIndex = 3),
-                TextLineBox("SHE...?", BubbleBox(180, 180, 360, 202), blockIndex = 3),
+                TextLineBox("WHERE IS", BubbleBox(300, 170, 520, 192), blockIndex = 3),
+                TextLineBox("SHE...?", BubbleBox(180, 240, 360, 262), blockIndex = 3),
             ),
         )
         assertEquals(1, blocks.size)
         assertEquals(3, blocks[0].lines.size)
-    }
-
-    @Test
-    fun `ayni blokta cok buyuk dikey bosluk birlesmez`() {
-        val blocks = BlockMerger.merge(
-            listOf(
-                TextLineBox("UST", BubbleBox(100, 100, 160, 120), blockIndex = 4),
-                TextLineBox("ALT", BubbleBox(100, 400, 160, 420), blockIndex = 4),
-            ),
-        )
-        assertEquals(2, blocks.size)
-    }
-
-    @Test
-    fun `ayni blokta zeminler uyumsuzsa birlesmez`() {
-        val blocks = BlockMerger.merge(
-            listOf(
-                TextLineBox(
-                    "beyaz baloncuk", BubbleBox(100, 100, 400, 120),
-                    bgLum = 240f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 5,
-                ),
-                TextLineBox(
-                    "neon tabela", BubbleBox(100, 140, 400, 160),
-                    bgLum = 40f, bgVariance = 90f, bgSaturation = 0.8f, blockIndex = 5,
-                ),
-            ),
-        )
-        assertEquals(2, blocks.size)
     }
 
     @Test
@@ -197,81 +168,5 @@ class BlockMergerTest {
     fun `yedek aktifken kurtarma calismaz`() {
         assertFalse(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = true))
         assertTrue(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = false))
-    }
-
-    // ---- Tur 1 senaryoları (Baş Mimar şartı 1) ----
-
-    @Test
-    fun `tur1 ayni beyaz baloncuk satirlari kontur kirli istatistige ragmen birlesir`() {
-        // Üst satırın halkası siyah kontura değmiş (lum dusuk, varyans yuksek);
-        // aynı MLKit bloğunda oldukları için zincir kopmaz.
-        val contaminated = TextLineBox(
-            "I'M", BubbleBox(210, 100, 290, 124),
-            bgLum = 120f, bgVariance = 90f, bgSaturation = 0f, blockIndex = 0,
-        )
-        val middle = TextLineBox(
-            "GOOD AT READING", BubbleBox(100, 150, 400, 178),
-            bgLum = 248f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 0,
-        )
-        val bottom = TextLineBox(
-            "PEOPLE", BubbleBox(175, 204, 325, 232),
-            bgLum = 110f, bgVariance = 85f, bgSaturation = 0f, blockIndex = 0,
-        )
-        assertTrue(BlockMerger.hasIncompatibleBackgrounds(contaminated, middle))
-        val blocks = BlockMerger.merge(listOf(contaminated, middle, bottom))
-        assertEquals(1, blocks.size)
-        assertEquals(3, blocks[0].lines.size)
-    }
-
-    @Test
-    fun `tur1 genis aralıklı ayni blok duz acik zeminde 2_8 toleransla birlesir`() {
-        // dy = 64, minH = 24 -> 2.2x=52.8 yetmez; 2.8x=67.2 birleştirir.
-        fun flat(text: String, top: Int) = TextLineBox(
-            text, BubbleBox(100, top, 400, top + 24),
-            bgLum = 250f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 0,
-        )
-        val blocks = BlockMerger.merge(
-            listOf(flat("I'M", 100), flat("GOOD AT READING", 188), flat("PEOPLE", 276)),
-        )
-        assertEquals(1, blocks.size)
-        assertEquals(3, blocks[0].lines.size)
-
-        // dy = 80 > 67.2: yine de ayrı bloklar (sınır korunur).
-        val far = BlockMerger.merge(
-            listOf(flat("I'M", 100), flat("GOOD AT READING", 204)),
-        )
-        assertEquals(2, far.size)
-    }
-
-    @Test
-    fun `tur1 mor CHATTER ve neon tabela baloncukla birlesmez`() {
-        val bubbleTop = TextLineBox(
-            "OH, YOU'RE HER", BubbleBox(120, 200, 380, 224),
-            bgLum = 250f, bgVariance = 4f, bgSaturation = 0f, blockIndex = 2,
-        )
-        val bubbleNext = TextLineBox(
-            "NEW SISTER-IN-LAW!", BubbleBox(110, 250, 390, 274),
-            bgLum = 252f, bgVariance = 4f, bgSaturation = 0f, blockIndex = 2,
-        )
-        // Mor SFX: farklı blok; halkası koyu+renkli (uyumsuz taraf).
-        val chatter = TextLineBox(
-            "CHATTER", BubbleBox(140, 150, 360, 174),
-            bgLum = 105f, bgVariance = 70f, bgSaturation = 0.55f, blockIndex = 1,
-        )
-        // Neon tabela: farklı blok, lum 170 altında ve doygunluğu yüksek.
-        val neon = TextLineBox(
-            "Music POP", BubbleBox(130, 300, 370, 322),
-            bgLum = 150f, bgVariance = 80f, bgSaturation = 0.6f, blockIndex = 3,
-        )
-        // Baloncuk konturu Y=190'da (rays bariyeri temsili barrierY) ve
-        // alt kontur Y=287'de: bariyerler gevşetilmez, karışma olmaz.
-        val blocks = BlockMerger.merge(
-            lines = listOf(chatter, bubbleTop, bubbleNext, neon),
-            barrierY = listOf(190, 287),
-        )
-        assertEquals(3, blocks.size)
-        assertEquals("CHATTER", blocks[0].text)
-        assertEquals(2, blocks[1].lines.size)
-        assertEquals("Music POP", blocks[2].text)
     }
 }

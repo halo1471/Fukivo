@@ -28,35 +28,6 @@ object DetectionPolicy {
     fun shouldRunMlKitRescue(fallbackActive: Boolean): Boolean = !fallbackActive
 
     /**
-     * Foto 3 koruması: saç/kıyafet dokusu gibi yerlerdeki uydurma küçük
-     * kutular. Baloncuk bölgesi kanıtı yoksa, kutu küçükse ve OCR metni
-     * zayıfsa kutu elenir. Beyaz baloncuk içindeki kısa diyaloglar
-     * ("OH.", "NO!", "?") bölge kanıtı (hasBubbleRegion) sayesinde
-     * kesinlikle korunur; metin de makul harf içeriyorsa yine korunur.
-     */
-    fun isTinyImplausibleBox(
-        box: com.example.panelceviri.domain.analysis.BubbleBox,
-        hasBubbleRegion: Boolean,
-        ocrText: String?,
-    ): Boolean {
-        if (hasBubbleRegion) return false
-        if (box.width >= TINY_BOX_MAX_WIDTH_PX || box.height >= TINY_BOX_MAX_HEIGHT_PX) return false
-        val text = ocrText?.trim().orEmpty()
-        if (text.isBlank()) return true
-        val letters = text.count { it.isLetter() }
-        // Tur 1 kalan: en az 2 harf içeren kısa meşru satırlar ("MY CARD.", "OH.")
-        // bu kapıyla elenmez; tek glif gürültüsü ("rn", "??") ve harf oranı
-        // bozuk metinler elenir. İki harfli token'larda sesli zorunluluğu
-        // ("rn" gibi sessiz glif çiftlerini korurken "OH"/"NO"yu korur).
-        val hasVowel = text.any { it in "aeiouAEIOU" }
-        if (letters >= 2 && letterRatio(text) >= 0.5f && (letters > 2 || hasVowel)) return false
-        return letters < 3 || letterRatio(text) < 0.5f
-    }
-
-    const val TINY_BOX_MAX_WIDTH_PX = 48
-    const val TINY_BOX_MAX_HEIGHT_PX = 24
-
-    /**
      * Kurtarma kutusu mevcut kutularla zaten kapsanıyorsa gereksizdir:
      * kapsama ≥ %55 veya IoA ≥ 0.40 ise kurtarma yok.
      */

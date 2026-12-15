@@ -194,8 +194,6 @@ data class PageAnalysisResult(
     val durationMs: Long,
     val bubbles: List<DetectedBubble>,
     val sliceCount: Int = 1,
-    /** Çalışma anı tanı özeti (ADB'siz cihazda hata/sayı görünürlüğü için; kalıcı değil). */
-    val diagnosticSummary: String = "",
 )
 
 /** Kararlı benzersiz baloncuk kimliği: sayfa yolu + yaklaşık kutu konumu. */

@@ -63,52 +63,6 @@ object TypesetLayoutEngine {
     const val AUTO_MAX_SP = 25f
     const val MIN_SP = 8f
 
-    /**
-     * Otomatik punktoda sert üst tavan: sayfa genişliğinin bu oranı (1080px'te
-     * ~48px). Uzun ölçeklenmiş `maxLineHeightPx` dev pankart yazısı üretmesin.
-     */
-    const val HARD_CEILING_FRACTION = 0.045f
-
-    /**
-     * Otomatik punktoda yumuşak alt taban: sayfa genişliğinin bu oranı (1080px'te
-     * ~28px). Metin bu tabanın altına inmeden önce satır kırılır; yalnız sığmazsa
-     * [MIN_SP] × sayfa ölçeği tabanına inilir.
-     */
-    const val SOFT_FLOOR_FRACTION = 0.026f
-
-    /**
-     * Otomatik punto üst sınırı (sayfa-px).
-     *
-     * `min(ayar üst sınırı × ölçek, sayfa genişliği × [HARD_CEILING_FRACTION])`
-     * sert tavanı ile orijinal satır yüksekliği tavanından küçük olanı kullanır;
-     * sonuç sayfa genişliği × [SOFT_FLOOR_FRACTION] yumuşak tabanının altına
-     * inmez (satır kırma tercih edilir). Sert tavan tabanın altındaysa tavan
-     * kazanır; sonuç yine ayar üst sınırını aşamaz.
-     */
-    fun autoMaxSp(
-        pageWidthPx: Int,
-        pageScale: Float,
-        overlayMinSp: Float,
-        overlayMaxSp: Float,
-        maxLineHeightPx: Int,
-    ): Float {
-        val scale = pageScale.coerceAtLeast(0.1f)
-        val width = if (pageWidthPx > 0) pageWidthPx else (360f * scale).toInt()
-        val scaledMin = overlayMinSp * scale
-        val scaledMax = overlayMaxSp * scale
-        val hardCeiling = width * HARD_CEILING_FRACTION
-        val softFloor = width * SOFT_FLOOR_FRACTION
-        val ceiling = min(scaledMax, hardCeiling).coerceAtLeast(1f)
-        val lineCap = if (maxLineHeightPx <= 0) {
-            ceiling
-        } else {
-            max(15f * scale, maxLineHeightPx * 1.35f)
-        }
-        val desired = min(lineCap, ceiling)
-        val floor = min(softFloor, ceiling)
-        return desired.coerceIn(floor, ceiling).coerceAtLeast(scaledMin.coerceAtMost(ceiling))
-    }
-
     /** Sayfa genişliğinden punto ölçeği: (pageWidthPx / 360), 1f..3.5f arasına kenetli. */
     fun pageScaleFor(pageWidthPx: Int): Float =
         if (pageWidthPx <= 0) 1f else (pageWidthPx / 360f).coerceIn(1f, 3.5f)
@@ -325,15 +279,7 @@ object TypesetLayoutEngine {
         }
         var spacing = LINE_SPACING_BASE
         while (true) {
-            // Mürekkep yüksekliği: ilk satır tabanından son satır altına kadar.
-            // Çizim (overlay) aynı geometriyi kullanır; aksi hâlde son satır
-            // descent payı iç kutu dışına taşıyordu (son hece kırpılması).
-            val lineHeight = measurer.lineHeightPx(size)
-            val totalHeight = if (lines.isEmpty()) {
-                0f
-            } else {
-                (lines.size - 1) * lineHeight * spacing + lineHeight
-            }
+            val totalHeight = lines.size * measurer.lineHeightPx(size) * spacing
             if (totalHeight <= textRect.height + 0.5f) {
                 return FitAttempt(lines, spacing, true, allowWordBreak)
             }

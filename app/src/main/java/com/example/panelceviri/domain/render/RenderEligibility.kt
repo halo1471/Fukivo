@@ -19,20 +19,9 @@ object RenderEligibility {
         bubble: DetectedBubble,
         translateSfx: Boolean,
         replaceSfx: Boolean,
-        includeTextFree: Boolean = true,
     ): Boolean {
         if (bubble.isIgnored) return false
         if (bubble.effectiveType == BubbleType.SFX && !(translateSfx && replaceSfx)) {
-            return false
-        }
-        // text_free kesin kapısı (Tur 1): kapalı baloncuk kanıtı olmayan
-        // serbest yazılar (şişe etiketi, kafe menüsü, duvar tabelası, eğik
-        // kartvizit) anahtar kapalıyken çeviri/temizleme hattına giremez.
-        // Bölge kanıtlı (hasBubbleRegion) kutular her durumda korunur.
-        if (!includeTextFree &&
-            bubble.effectiveType == BubbleType.FREE_TEXT &&
-            !bubble.hasBubbleRegion
-        ) {
             return false
         }
         return true

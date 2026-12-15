@@ -19,10 +19,7 @@ object BubbleContourMask {
     ): Bitmap {
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        // Kontur disi alan BEYAZ olur: ML Kit siyah dolguyu degil beyaz
-        // zemini "bos" sayar; siyah dolgu bazi cihazlarda InputImage hatasi
-        // uretiyordu. Beyaz dolgu kenar maskesiyle de uyumludur.
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(Color.BLACK)
         val clip = Path()
         if (contourPoints.isNullOrEmpty()) {
             clip.addOval(

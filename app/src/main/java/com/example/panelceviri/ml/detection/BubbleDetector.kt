@@ -20,8 +20,6 @@ data class RawDetection(
     val bgVariance: Float? = null,
     val bgSaturation: Float? = null,
     val fgSaturation: Float? = null,
-    /** PaddleOCR gruplamasından mı geldi? (Mod 4/5 sınıflandırma kararı için). */
-    val paddleGrouped: Boolean = false,
 )
 
 /** Aktif dedektörün kullanıcıya gösterilen bilgileri. */

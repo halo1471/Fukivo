@@ -18,7 +18,6 @@ class RenderEligibilityTest {
         ocrText: String? = "orijinal",
         translatedText: String? = null,
         translateOverride: String? = null,
-        hasBubbleRegion: Boolean = false,
     ) = DetectedBubble(
         id = "b1",
         chapterId = 1L,
@@ -32,7 +31,6 @@ class RenderEligibilityTest {
         translatedText = translatedText,
         translateOverride = translateOverride,
         isIgnored = isIgnored,
-        hasBubbleRegion = hasBubbleRegion,
     )
 
     @Test
@@ -68,36 +66,5 @@ class RenderEligibilityTest {
         )
         assertEquals("ceviri", RenderEligibility.displayText(bubble(translatedText = "ceviri")))
         assertEquals("orijinal", RenderEligibility.displayText(bubble()))
-    }
-
-    // ---- Tur 1 text_free kesin kapısı ----
-
-    @Test
-    fun `kapaliyken bolgesiz free text elenir`() {
-        val free = bubble(type = BubbleType.FREE_TEXT, hasBubbleRegion = false)
-        assertFalse(RenderEligibility.isEligible(free, translateSfx = true, replaceSfx = true, includeTextFree = false))
-        assertTrue(RenderEligibility.isEligible(free, translateSfx = true, replaceSfx = true, includeTextFree = true))
-    }
-
-    @Test
-    fun `kapaliyken bolge kanitli free text korunur`() {
-        val free = bubble(type = BubbleType.FREE_TEXT, hasBubbleRegion = true)
-        assertTrue(RenderEligibility.isEligible(free, translateSfx = true, replaceSfx = true, includeTextFree = false))
-    }
-
-    @Test
-    fun `kapaliyken bubble korunur manuel tip onceliklidir`() {
-        val speech = bubble(type = BubbleType.BUBBLE, hasBubbleRegion = false)
-        assertTrue(RenderEligibility.isEligible(speech, translateSfx = true, replaceSfx = true, includeTextFree = false))
-        val manualSpeech = bubble(type = BubbleType.FREE_TEXT, manualType = BubbleType.BUBBLE, hasBubbleRegion = false)
-        assertTrue(RenderEligibility.isEligible(manualSpeech, translateSfx = true, replaceSfx = true, includeTextFree = false))
-    }
-
-    @Test
-    fun `sfx kapisi aynen kalir`() {
-        val sfx = bubble(type = BubbleType.SFX, hasBubbleRegion = false)
-        assertFalse(RenderEligibility.isEligible(sfx, translateSfx = false, replaceSfx = true, includeTextFree = true))
-        assertFalse(RenderEligibility.isEligible(sfx, translateSfx = true, replaceSfx = false, includeTextFree = true))
-        assertTrue(RenderEligibility.isEligible(sfx, translateSfx = true, replaceSfx = true, includeTextFree = true))
     }
 }

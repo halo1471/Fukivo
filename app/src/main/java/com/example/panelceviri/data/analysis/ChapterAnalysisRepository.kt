@@ -24,9 +24,6 @@ import com.example.panelceviri.domain.analysis.BoundaryStitchScorer
 import com.example.panelceviri.domain.analysis.BubbleId
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
-import com.example.panelceviri.domain.analysis.DetectionFingerprintProvider
-import com.example.panelceviri.domain.analysis.DetectionModeResolver
-import com.example.panelceviri.domain.analysis.DetectionPipelineMode
 import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.PageAnalysisResult
@@ -45,10 +42,6 @@ import com.example.panelceviri.ml.detection.PageSlicePlanner
 import com.example.panelceviri.ml.detection.PageSliceProcessor
 import com.example.panelceviri.ml.detection.RawDetection
 import com.example.panelceviri.ml.detection.SfxClassifier
-import com.example.panelceviri.ml.detection.SimpleLineGrouper
-import com.example.panelceviri.ml.detection.TextLineBox
-import com.example.panelceviri.ml.ocr.OcrEngine
-import com.example.panelceviri.ml.ocr.paddle.PaddleOcrEngine
 import com.example.panelceviri.ml.detection.SfxEnclosureWindow
 import com.example.panelceviri.ml.detection.SfxEvidence
 import com.example.panelceviri.ml.ocr.MlKitOcrEngine
@@ -118,9 +111,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val stitchDao: StitchedBubbleDao,
     private val pageReviewDao: PageReviewDao,
     private val onnxDetector: OnnxBubbleDetector,
-    private val asconDetector: com.example.panelceviri.ml.detection.ascon.AsconBubbleDetector,
     private val ocrEngine: MlKitOcrEngine,
-    private val paddleOcr: PaddleOcrEngine,
     private val sliceProcessor: PageSliceProcessor,
     private val regionExpander: BubbleRegionExpander,
     private val detectionSettings: DetectionSettingsStore,
@@ -129,14 +120,9 @@ class ChapterAnalysisRepository @Inject constructor(
     private val renderPatchDao: RenderPatchDao,
     private val renderPatchCache: RenderPatchCacheManager,
     private val translationCacheStore: com.example.panelceviri.data.translation.TranslationCacheStore,
-    private val fingerprintProvider: DetectionFingerprintProvider = DetectionFingerprintProvider.None,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
-
-    /** Son analizde kullanılan etkin mod; değişirse ONNX oturumları bırakılır (13.2). */
-    @Volatile
-    private var lastEffectiveMode: DetectionPipelineMode? = null
 
     // ------------------------------------------------------------------ gözlem
 
@@ -375,63 +361,18 @@ class ChapterAnalysisRepository @Inject constructor(
         val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
         val sourceLang = resolveSourceLang()
 
-        // Aşama 13.2: 5 modlu gerçek hat. Eksik modelde DetectionModeResolver
-        // çalışabilir moda düşürür (uygulama engellenmez); düşüş loglanır.
-        val requestedMode = detectionSettings.pipelineModeNow()
-        val includeTextFree = detectionSettings.includeTextFreeNow()
-        val asconReady = runCatching { asconDetector.isAvailable() }.getOrDefault(false)
-        val paddleReady = runCatching { paddleOcr.isAvailable() }.getOrDefault(false)
-        val legacyAssetReady = runCatching { onnxDetector.isLegacyModelAvailable() }.getOrDefault(false)
-        val effectiveMode = DetectionModeResolver.resolve(
-            requestedMode,
-            asconReady,
-            paddleReady,
-            legacyAssetReady,
-        )
-        if (effectiveMode != requestedMode) {
-            Log.w(
-                TAG,
-                "Algılama modu düştü: istenen=$requestedMode etkin=$effectiveMode " +
-                    "(Ascon=$asconReady, Paddle=$paddleReady, eskiONNX=$legacyAssetReady)",
-            )
-        }
-        // Mod değişince açık ONNX oturumları bırakılır (izolasyon; 13.2).
-        if (lastEffectiveMode != null && lastEffectiveMode != effectiveMode) {
-            runCatching { paddleOcr.release() }
-            runCatching { asconDetector.releaseSessions() }
-        }
-        lastEffectiveMode = effectiveMode
-        if (effectiveMode.requiresBubbleModel) {
-            runCatching { asconDetector.resetDiagnostics() }
-        }
-        if (effectiveMode == DetectionPipelineMode.ONNX_MLKIT) {
-            runCatching { onnxDetector.resetDiagnostics() }
-        }
-        val useLegacyOnnx = effectiveMode == DetectionPipelineMode.ONNX_MLKIT
-        val useAscon = effectiveMode.requiresBubbleModel
-        val usePaddleGrouped = effectiveMode == DetectionPipelineMode.PADDLE_GROUPED
-        val usePaddleBubble = effectiveMode == DetectionPipelineMode.BUBBLE_PLUS_PADDLE
-        val fallbackActive = effectiveMode == DetectionPipelineMode.MLKIT_FALLBACK
-        val detectorName = when (effectiveMode) {
-            DetectionPipelineMode.MLKIT_FALLBACK -> "ML Kit (yedek)"
-            DetectionPipelineMode.ONNX_MLKIT -> OnnxBubbleDetector.DETECTOR_NAME
-            DetectionPipelineMode.ASCON_MLKIT -> OnnxBubbleDetector.DETECTOR_NAME + " (Ascon)"
-            DetectionPipelineMode.PADDLE_GROUPED -> "PaddleOCR (gruplu)"
-            DetectionPipelineMode.BUBBLE_PLUS_PADDLE ->
-                OnnxBubbleDetector.DETECTOR_NAME + " (Ascon + Paddle)"
-        }
+        val forceFallback = detectionSettings.useFallbackDetectorNow()
+        val onnxAvailable = onnxDetector.isModelAvailable()
+        val useOnnx = !forceFallback && onnxAvailable
+        val fallbackActive = !useOnnx
+        val detectorName = if (useOnnx) OnnxBubbleDetector.DETECTOR_NAME else "ML Kit (yedek)"
 
         val fallbackDetector = if (fallbackActive) {
             MlKitBlockDetector(sourceLang, DetectionSource.FALLBACK)
         } else {
             null
         }
-        // Paddle modlarında ML Kit rescue kapalıdır (izolasyon: yalnız aktif
-        // modun sınıfları çalışır; rescue kopyaları FREE_TEXT tersliği yapıyordu).
-        val rescueDetector = if (
-            !fallbackActive && !effectiveMode.requiresPaddle &&
-            DetectionPolicy.shouldRunMlKitRescue(fallbackActive)
-        ) {
+        val rescueDetector = if (DetectionPolicy.shouldRunMlKitRescue(fallbackActive)) {
             MlKitBlockDetector(
                 sourceLang,
                 DetectionSource.MLKIT_RESCUE,
@@ -440,53 +381,16 @@ class ChapterAnalysisRepository @Inject constructor(
         } else {
             null
         }
-        val primaryDetector: BubbleDetector? = when {
-            useAscon -> asconDetector
-            useLegacyOnnx -> onnxDetector
-            usePaddleGrouped -> null // Paddle hatları paddleOcr üzerinden çalışır
-            else -> fallbackDetector
-        }
+        val primaryDetector: BubbleDetector = if (useOnnx) onnxDetector else fallbackDetector!!
 
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
-        var slicesLoaded = 0
-        var primaryReturnedCountTotal = 0
         try {
             val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
-            slicesLoaded = slices.size
             try {
                 for (slice in slices) {
                     currentCoroutineContext().ensureActive()
-                    // Mod 5 (hibrit): Ascon önce koşar, oturumu kapanır; Paddle ana
-                    // gruplar + Ascon tamamlayıcıları birleşir (Baş Mimar şartı 1).
-                    val primaryReturned: List<RawDetection> = if (
-                        usePaddleGrouped || usePaddleBubble ||
-                        effectiveMode == DetectionPipelineMode.ASCON_MLKIT
-                    ) {
-                        emptyList()
-                    } else {
-                        try {
-                            primaryDetector!!.detect(slice.bitmap)
-                        } catch (throwable: Throwable) {
-                            if (throwable is kotlinx.coroutines.CancellationException) throw throwable
-                            Log.w(TAG, "Birincil dedektör hata verdi; boş liste", throwable)
-                            emptyList()
-                        }
-                    }
-                    primaryReturnedCountTotal += primaryReturned.size
-                    val primaryRaws = when {
-                        usePaddleGrouped -> paddleGroupedRaws(slice.bitmap)
-                        usePaddleBubble -> hybridPaddleAsconRaws(slice.bitmap, includeTextFree)
-                        effectiveMode == DetectionPipelineMode.ASCON_MLKIT ->
-                            asconDetector.detect(slice.bitmap, includeTextFree)
-                                .filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
-                        effectiveMode == DetectionPipelineMode.ONNX_MLKIT ->
-                            // text_free kapısı (Tur 1): Mod 1'in FREE_TEXT sınıfı
-                            // anahtar kapalıyken hiç girmez.
-                            primaryReturned.filter {
-                                includeTextFree || it.type != BubbleType.FREE_TEXT
-                            }
-                        else -> primaryReturned
-                    }
+                    val primaryRaws = primaryDetector.detect(slice.bitmap)
+                        .filter { !useOnnx || it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
                     }
@@ -530,11 +434,9 @@ class ChapterAnalysisRepository @Inject constructor(
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
         val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
-        val afterPostProcess = DetectionPostProcessor.postProcess(withoutLeaks, pageWidth, pageHeight)
-        val primaryCandidates = collected.size
-        val afterNms = afterPostProcess.size
+        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks)
 
-        val withoutManualOverlaps = afterPostProcess.filter { candidate ->
+        val withoutManualOverlaps = postProcessed.filter { candidate ->
             manualPreserved.none { manual ->
                 manual.box.intersectionOverSmallerArea(candidate.box) >= MANUAL_OVERLAP_IOA
             }
@@ -556,14 +458,13 @@ class ChapterAnalysisRepository @Inject constructor(
 
         val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
         val ocrResults = mutableListOf<DetectedBubble>()
-        val diagnostics = CandidateDiagnostics()
         val deadline = startedAt + PAGE_OCR_BUDGET_MS
         for (candidate in withoutManualOverlaps) {
             currentCoroutineContext().ensureActive()
             val hint = hintByBox[candidate.box] ?: hintByBox.entries
                 .firstOrNull { (box, _) -> box.iouWith(candidate.box) >= 0.5f }?.value
             // Tek kutudaki beklenmedik OCR hatası bölümü durdurmaz; kutu atlanır.
-            val finished = try {
+            val finished = runCandidateSafely("sayfa $pageIndex, kutu ${candidate.box}") {
                 recognizeCandidate(
                     candidate = candidate,
                     hint = hint,
@@ -573,50 +474,16 @@ class ChapterAnalysisRepository @Inject constructor(
                     sourceLang = sourceLang,
                     allBoxes = withoutManualOverlaps.map { it.box },
                     withinBudget = System.currentTimeMillis() < deadline,
-                    usePaddleOcr = effectiveMode.requiresPaddle,
-                    includeTextFree = includeTextFree,
-                    diagnostics = diagnostics,
                 )
-            } catch (throwable: Throwable) {
-                if (throwable is kotlinx.coroutines.CancellationException) throw throwable
-                diagnostics.hataAtlanan++
-                if (diagnostics.firstError == null) {
-                    diagnostics.firstError = describeThrowable(throwable)
-                }
-                diagnostics.recordExample(
-                    candidate,
-                    "istisna",
-                    candidate.ocrText?.length ?: 0,
-                    candidate.hasBubbleRegion,
-                )
-                Log.w(TAG, "Baloncuk OCR'ı atlandı (sayfa $pageIndex, kutu ${candidate.box})", throwable)
-                null
             }
-            if (finished == null) {
-                continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
-            }
+            if (finished == null) continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
             ocrResults += finished
-        }
-
-        // Tanısal özet (Sorun 2 kanıt toplama): kutu sayıları + OCR boş oranı.
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            val perSource = (ocrResults + manualPreserved)
-                .groupingBy { it.detectionSource }.eachCount()
-            Log.d(
-                TAG,
-                "sayfa $pageIndex mod=$effectiveMode dilim=${slicesLoaded} " +
-                    "aday=${withoutManualOverlaps.size} ocrBos=${diagnostics.ocrBos} $perSource " +
-                    "süre=${System.currentTimeMillis() - startedAt}ms",
-            )
         }
 
         val combined = DetectionPostProcessor.assignReadingOrder(ocrResults + manualPreserved)
         val entities = combined.map { DetectedBubbleEntity.fromDomain(it) }
         bubbleDao.deleteAutoByPage(pagePath)
         if (entities.isNotEmpty()) bubbleDao.insertAll(entities)
-        if (chapterId != null) {
-            runCatching { fingerprintProvider.recordChapter(chapterId) }
-        }
 
         PageAnalysisResult(
             chapterId = chapterId,
@@ -625,195 +492,10 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
-            diagnosticSummary = when {
-                useAscon -> asconDetector.diagnosticSummary() +
-                    chainDiagnosticSuffix(
-                        collected.size,
-                        afterNms,
-                        withoutManualOverlaps.size,
-                        ocrResults.size,
-                        diagnostics,
-                    )
-                useLegacyOnnx -> onnxDetector.diagnosticSummary() +
-                    " rescueAktif=${if (rescueDetector != null) "evet" else "hayır"} " +
-                    "dönen=$primaryReturnedCountTotal " +
-                    chainDiagnosticSuffix(
-                        collected.size,
-                        afterNms,
-                        withoutManualOverlaps.size,
-                        ocrResults.size,
-                        diagnostics,
-                    )
-                else -> ""
-            },
         )
-    }
-
-    /**
-     * Ortak aday zinciri tanı eki (Tur 1 kalan-3): Mod 1 ve Mod 3 debug
-     * çıktısında aynı formatta görünür. Yalnız sayaçlar; metin içeriği yok.
-     */
-    private fun chainDiagnosticSuffix(
-        primaryCandidates: Int,
-        afterNms: Int,
-        manuelSonrasi: Int,
-        ocrSonrasi: Int,
-        diagnostics: CandidateDiagnostics,
-    ): String = formatChainDiagnosticSuffix(
-        primaryCandidates,
-        afterNms,
-        manuelSonrasi,
-        ocrSonrasi,
-        diagnostics,
-    )
-
-    /**
-     * PADDLE_GROUPED: dilim bitmap'inde Det satırları + Rec (batch-8), satırlar
-     * [SimpleLineGrouper] ile bloklara gruplanır. Kutular dilim koordinatlarındadır;
-     * sayfa dönüşümü mevcut akışla yapılır. Model yoksa boş liste döner.
-     *
-     * İzolasyon (Mod 4): panel çizgisi bariyeri ve halka zemin istatistikleri
-     * yalnız `ml/ocr/paddle` paketindeki yardımcıdan gelir; ayrı baloncuklardaki
-     * satırlar siyah panel çizgisi/zemin uyumsuzluğunda asla karışmaz.
-     */
-    private suspend fun paddleGroupedRaws(
-        bitmap: Bitmap,
-        confirmedByAscon: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
-    ): List<RawDetection> {
-        val lines = paddleOcr.detectLines(bitmap)
-        if (lines.isEmpty()) return emptyList()
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        val barriers = com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
-            .scan(pixels, bitmap.width, bitmap.height)
-        val textLines = lines.map { line ->
-            TextLineBox(
-                text = line.text,
-                box = line.box,
-                bgLum = line.bgLum,
-                bgVariance = line.bgVariance,
-                bgSaturation = line.bgSaturation,
-                fgSaturation = line.fgSaturation,
-            )
-        }
-        // Karışma koruması: panel çizgisi VEYA siyah baloncuk konturu VEYA
-        // belirgin hiza kayması varsa satırlar asla birleşmez (Foto 1 davası:
-        // ana diyalog ile sol-alt iç konuşma satırları ayrı bloklar kalır).
-        val blocks = SimpleLineGrouper.group(textLines) { upper, lower ->
-            com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
-                .isBarrierBetween(barriers, upper.box, lower.box) ||
-                com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
-                    .hasDarkContourBetween(pixels, bitmap.width, bitmap.height, upper.box, lower.box) ||
-                com.example.panelceviri.ml.ocr.paddle.PaddlePanelBarriers
-                    .isMisaligned(upper.box, lower.box)
-        }
-        val lineByBox = lines.associateBy { it.box }
-        return blocks.mapNotNull { block ->
-            if (block.box.width < 8 || block.box.height < 8) return@mapNotNull null
-            val detScores = block.lines.mapNotNull { lineByBox[it.box]?.detScore }
-            val confirmed = block.box.area > 0 && confirmedByAscon.any { asconBox ->
-                block.box.intersectionAreaWith(asconBox).toFloat() >=
-                    0.5f * block.box.area.toFloat()
-            }
-            RawDetection(
-                box = block.box,
-                type = BubbleType.BUBBLE,
-                detectionSource = DetectionSource.ONNX,
-                score = detScores.maxOrNull() ?: 0.90f,
-                bubbleRegionPresent = confirmed,
-                textHint = block.text,
-                maxLineAngleDeg = block.maxAngleDeg,
-                maxLineHeightPx = block.maxLineHeightPx,
-                paddleGrouped = true,
-            )
-        }
-    }
-
-    /**
-     * Mod 5 hibrit (Paddle ana + Ascon tamamlayıcı, Baş Mimar şartı 1):
-     * Önce Ascon koşar ve kutuları hafif listede saklanır; Ascon oturumu
-     * HEMEN kapatılır; sonra Paddle ana grupları üretir. Ascon'un
-     * bubble/text_bubble kutuları Paddle gruplarını BUBBLE doğrulamada ve
-     * Paddle'ın kaçırdığı (<%35 kapsanan) baloncuklarda tamamlayıcı okumada
-     * kullanılır. İki dedektör oturumu RAM'de asla aynı anda bulunmaz.
-     */
-    private suspend fun hybridPaddleAsconRaws(
-        sliceBitmap: Bitmap,
-        includeTextFree: Boolean,
-    ): List<RawDetection> {
-        val asconAll = asconDetector.detect(sliceBitmap, includeTextFree)
-            .filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
-        asconDetector.releaseSessions()
-        val paddleRaws = paddleGroupedRaws(
-            sliceBitmap,
-            confirmedByAscon = asconAll.map { it.box },
-        )
-        val complement = asconAll.filter { ascon ->
-            val covered = paddleRaws.maxOfOrNull { paddle ->
-                paddle.box.intersectionAreaWith(ascon.box).toFloat() /
-                    ascon.box.area.toFloat().coerceAtLeast(1f)
-            } ?: 0f
-            covered < 0.35f
-        }.map { raw -> withPaddleBubbleText(raw, sliceBitmap) }
-        return paddleRaws + complement
-    }
-
-    /**
-     * BUBBLE_PLUS_PADDLE: Ascon baloncuğunun dilim içindeki kırpıntısını Paddle
-     * ile okur (baloncuk içi tek satırlar + `\n` birleşimi). Metin boşsa hint
-     * bırakılmaz; kırpım OCR'ı ML Kit/Paddle yedeğiyle yeniden denenir.
-     */
-    private suspend fun withPaddleBubbleText(raw: RawDetection, sliceBitmap: Bitmap): RawDetection {
-        val box = raw.box.clampTo(sliceBitmap.width, sliceBitmap.height)
-        if (box.width < 3 || box.height < 3) return raw
-        val crop = copyRegion(sliceBitmap, box) ?: return raw
-        return try {
-            val text = paddleOcr.recognizeBubbleText(crop)
-            if (text.isBlank()) raw else raw.copy(textHint = text)
-        } finally {
-            recycleOwned(crop)
-        }
-    }
-
-    /** Sahibi yeni bitmap olan bölge kopyası; kaynak (dilim) asla recycle edilmez. */
-    private fun copyRegion(source: Bitmap, box: com.example.panelceviri.domain.analysis.BubbleBox): Bitmap? {
-        val clamped = box.clampTo(source.width, source.height)
-        if (clamped.width < 1 || clamped.height < 1) return null
-        val copy = Bitmap.createBitmap(clamped.width, clamped.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(copy)
-        canvas.drawBitmap(
-            source,
-            Rect(clamped.left, clamped.top, clamped.right, clamped.bottom),
-            Rect(0, 0, clamped.width, clamped.height),
-            Paint(Paint.FILTER_BITMAP_FLAG),
-        )
-        return copy
     }
 
     /** Tek adayın OCR'ı (gerekirse 2. geçiş) + SFX sınıflandırması. Kurtarma elenirse null. */
-    /**
-     * Sayfa tanı sayaçları (Tur 1 kalan-3): aday zincirinin hangi halkada
-     * öldüğünü gösterir. Yalnız çalışma anı; kalıcı değildir.
-     */
-    class CandidateDiagnostics {
-        var ocrBos = 0
-        var hataAtlanan = 0
-        var firstError: String? = null
-        var tinyElenen = 0
-        var textFreeElenen = 0
-        var rescueElenen = 0
-        var mod1FreeElenen = 0
-        var ornek: String? = null
-
-        fun recordExample(candidate: DetectedBubble, reason: String, ocrLen: Int, region: Boolean) {
-            if (ornek != null) return
-            val box = candidate.box
-            ornek = "(box=[${box.left},${box.top},${box.right},${box.bottom}] " +
-                "wxh=${box.width}x${box.height} src=${candidate.detectionSource} " +
-                "type=${candidate.effectiveType} region=$region ocrLen=$ocrLen elenmeSebebi=$reason)"
-        }
-    }
-
     private suspend fun recognizeCandidate(
         candidate: DetectedBubble,
         hint: RawDetection?,
@@ -823,9 +505,6 @@ class ChapterAnalysisRepository @Inject constructor(
         sourceLang: SourceLang,
         allBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
         withinBudget: Boolean,
-        usePaddleOcr: Boolean = false,
-        includeTextFree: Boolean = false,
-        diagnostics: CandidateDiagnostics? = null,
     ): DetectedBubble? {
         val rawText: String
         val confidence: Float?
@@ -836,72 +515,18 @@ class ChapterAnalysisRepository @Inject constructor(
 
         // FALLBACK ipucu şüpheliyse (örn. "BE 60 SURE", "I5") hızlı yolu atla:
         // kırpma OCR'ı + 2. geçiş varyantları rakam gürültüsüne karşı aday seçer.
-        // Tur 1 kalan: FALLBACK/MLKIT_RESCUE hint'leri dilim OCR'ından gelir;
-        // körüne kullanılmazlar — şüphede kırpım OCR'ı + 2. geçiş koşar.
-        val fallbackLikeSource = candidate.detectionSource == DetectionSource.FALLBACK ||
-            candidate.detectionSource == DetectionSource.MLKIT_RESCUE
-        val hintSuspicious = fallbackLikeSource &&
+        val hintSuspicious = candidate.detectionSource == DetectionSource.FALLBACK &&
             hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
-        // Paddle hatlarında (13.2) hint zaten Rec çıktısıdır; ONNX kaynaklı
-        // dolu hint de hızlı yoldan geçer (Ascon hint'i her zaman null'dur).
-        var paddleEnclosed: Boolean? = null
-        // FREE_TEXT -> BUBBLE güvenli yükseltme (Tur 1 kalan): geniş pencerede
-        // kontur + iç zemin (lum>=165, varyans<55, sat<0.25) birlikte aranır;
-        // koşul sağlanmazsa aday FREE_TEXT kalır ve text_free kapısından elenir.
-        var freeTextPromoted: Boolean? = null
-        if (hint?.textHint != null && !hintSuspicious &&
-            (candidate.detectionSource != DetectionSource.ONNX || hint.textHint.isNotBlank())
-        ) {
+        if (hint?.textHint != null && !hintSuspicious && candidate.detectionSource != DetectionSource.ONNX) {
             rawText = hint.textHint
             confidence = null
             regionPoints = null
-            if (hint.paddleGrouped && !regionPresent) {
-                // Sınıflandırma tersliği düzeltmesi: Paddle grubunun gerçekten
-                // kapalı baloncukta olup olmadığı geniş pencerede doğrulanır;
-                // doğrulanmazsa FREE_TEXT/SFX yolu uygulanır (aşağıda).
-                val enclosed = verifyBubbleEnclosure(
-                    candidate.box,
-                    pagePath,
-                    pageWidth,
-                    pageHeight,
-                )
-                paddleEnclosed = enclosed
-                if (enclosed) regionPresent = true
-            } else if (hint.paddleGrouped) {
-                paddleEnclosed = true
-            }
-            if (candidate.effectiveType == BubbleType.FREE_TEXT && !regionPresent && fallbackLikeSource) {
-                val enclosed = verifyBubbleEnclosure(
-                    candidate.box,
-                    pagePath,
-                    pageWidth,
-                    pageHeight,
-                ) && hasFlatLightInterior(candidate.box, pagePath)
-                freeTextPromoted = enclosed
-                if (enclosed) regionPresent = true
-            }
         } else {
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
                 candidate.box, allBoxes, pageWidth, pageHeight,
             )
-            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(
-                padded.width.coerceAtLeast(32),
-                padded.height.coerceAtLeast(32),
-                Bitmap.Config.ARGB_8888,
-            )
+            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             try {
-                // Foto 1-2 koruması: kırpım kenarına bitişik koyu panel çizgisi/
-                // baloncuk konturu kenardan bağlı bileşen olarak beyazla maskelenir;
-                // kenar çizgisi OCR'da harf ("s/o") diye okunmaz, iç glifler korunur.
-                runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop) }
-                    .onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
-                        if (diagnostics?.firstError == null) {
-                            diagnostics?.firstError = describeThrowable(throwable)
-                        }
-                        Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
-                    }
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
                 val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
                 val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
@@ -913,16 +538,7 @@ class ChapterAnalysisRepository @Inject constructor(
 
                 var regionPagePoints: List<Pair<Int, Int>>? = null
                 if (candidate.effectiveType == BubbleType.BUBBLE) {
-                    val region = runCatching { regionExpander.expand(crop, localBox) }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                            diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
-                            if (diagnostics?.firstError == null) {
-                                diagnostics?.firstError = describeThrowable(throwable)
-                            }
-                            Log.w(TAG, "Bölge genişletme atlandı (OCR engellenmez)", throwable)
-                        }
-                        .getOrNull()
+                    val region = regionExpander.expand(crop, localBox)
                     if (region != null) {
                         regionPresent = true
                         regionPagePoints = region.points.map { (x, y) ->
@@ -931,77 +547,37 @@ class ChapterAnalysisRepository @Inject constructor(
                         }
                     }
                 }
-                // Tur 1 kalan: FREE_TEXT adayının içi düz açık baloncuk zemini
-                // ise bölge kanıtı sayılır (yükseltme kararı sonda uygulanır).
-                if (!regionPresent && candidate.effectiveType == BubbleType.FREE_TEXT &&
-                    fallbackLikeSource && hasFlatLightInterior(candidate.box, pagePath)
-                ) {
-                    regionPresent = true
-                    freeTextPromoted = true
-                }
                 regionPoints = regionPagePoints
 
                 val ocrBitmap = if (regionPagePoints != null) {
                     val localPoints = regionPagePoints.map { (x, y) ->
                         ((x - padded.left) * scaleX).toInt() to ((y - padded.top) * scaleY).toInt()
                     }
-                    runCatching { BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints) }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                            diagnostics?.hataAtlanan = (diagnostics?.hataAtlanan ?: 0) + 1
-                            if (diagnostics?.firstError == null) {
-                                diagnostics?.firstError = describeThrowable(throwable)
-                            }
-                            Log.w(TAG, "Kontur maskesi atlandı (kırpım OCR engellenmez)", throwable)
-                        }
-                        .getOrDefault(crop)
+                    BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints)
                 } else {
                     crop
                 }
                 try {
-                    val textEngine: OcrEngine = if (usePaddleOcr) paddleOcr else ocrEngine
-                    // Kök neden koruması: kırpım/maske zincirinde recycle edilmiş
-                    // bitmap ML Kit'e gidemez. ocrBitmap crop'un kendisi ise
-                    // (maskesiz yol) sahiplik crop'ta kalır; kopya ise sahibi biziz
-                    // ve finally'de bırakılır. Recycle edilmişse temiz kopya alınır.
-                    val safeOcrBitmap = if (ocrBitmap.isRecycled) {
-                        copyBitmapSafe(ocrBitmap)
-                    } else {
-                        ocrBitmap
-                    }
-                    var result = textEngine.recognize(safeOcrBitmap, sourceLang)
+                    var result = ocrEngine.recognize(ocrBitmap, sourceLang)
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
-                        result = secondPass(safeOcrBitmap, sourceLang, result, textEngine)
+                        result = secondPass(ocrBitmap, sourceLang, result)
                     }
                     rawText = result.text
                     confidence = result.confidence
                     maxAngle = maxOf(maxAngle, result.maxLineAngleDeg)
                     maxLineHeight = maxOf(maxLineHeight, result.maxLineHeightPx)
                 } finally {
-                    if (ocrBitmap !== crop) recycleOwned(ocrBitmap)
+                    if (ocrBitmap !== crop) ocrBitmap.recycle()
                 }
             } finally {
-                recycleOwned(crop)
+                crop.recycle()
             }
         }
 
         val cleaned = OcrTextCleaner.clean(rawText)
-        if (cleaned.isBlank()) diagnostics?.ocrBos = (diagnostics?.ocrBos ?: 0) + 1
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
             !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
         ) {
-            diagnostics?.rescueElenen = (diagnostics?.rescueElenen ?: 0) + 1
-            diagnostics?.recordExample(candidate, "rescueMetinZayif", cleaned.length, regionPresent)
-            return null
-        }
-
-        // Foto 3 koruması: bölge kanıtsız, küçük ve metni zayıf kutular
-        // (saç/kıyafet dokusu uydurmaları) elenir. Beyaz baloncuk içindeki
-        // kısa diyaloglar bölge kanıtıyla korunur (bkz. isTinyImplausibleBox).
-        if (DetectionPolicy.isTinyImplausibleBox(candidate.box, regionPresent, cleaned)) {
-            diagnostics?.tinyElenen = (diagnostics?.tinyElenen ?: 0) + 1
-            diagnostics?.recordExample(candidate, "tiny", cleaned.length, regionPresent)
-            Log.d(TAG, "Küçük uydurma kutu elendi: box=${candidate.box} text='$cleaned'")
             return null
         }
 
@@ -1011,7 +587,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // küçük kırpımda görünmediği için SFX tetikleri tek başına karar veriyordu.
         val sfxCandidate = !regionPresent &&
             SfxClassifier.wouldBeSfx(cleaned, maxAngle, maxLineHeight, pageWidth)
-        val enclosedByBubble = paddleEnclosed ?: if (sfxCandidate) {
+        val enclosedByBubble = if (sfxCandidate) {
             val enclosed = verifyBubbleEnclosure(candidate.box, pagePath, pageWidth, pageHeight)
             Log.d(
                 SFX_TAG,
@@ -1033,47 +609,11 @@ class ChapterAnalysisRepository @Inject constructor(
             enclosedByBubble = enclosedByBubble,
         )
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
-        // Paddle grubu sınıflandırması: kapalı baloncuk doğrulandıysa BUBBLE,
-        // doğrulanmadıysa SFX tetiği yoksa FREE_TEXT. text_free kapalıyken
-        // FREE_TEXT paddle grupları (duvar/tabela yazıları) elenir.
-        val paddleResolvedType: BubbleType? = paddleEnclosed?.let { enclosed ->
-            when {
-                enclosed -> BubbleType.BUBBLE
-                finalType == BubbleType.SFX -> BubbleType.SFX
-                else -> BubbleType.FREE_TEXT
-            }
-        }
-        if (paddleResolvedType == BubbleType.FREE_TEXT && !includeTextFree) {
-            diagnostics?.textFreeElenen = (diagnostics?.textFreeElenen ?: 0) + 1
-            diagnostics?.recordExample(candidate, "paddleFreeText", cleaned.length, regionPresent)
-            Log.d(TAG, "Paddle FREE_TEXT elendi (text_free kapalı): box=${candidate.box} text='$cleaned'")
-            return null
-        }
-        // FREE_TEXT -> BUBBLE güvenli yükseltme (Tur 1 kalan): kontur + düz
-        // açık iç zemin birlikte kanıtlanırsa tip BUBBLE olur; aksi hâlde
-        // aday FREE_TEXT kalır ve text_free kapısından elenir (siyah kartvizit,
-        // tahta menü, neon tabela ASLA yükseltilmez).
-        val resolvedFreeTextType: BubbleType? = if (
-            freeTextPromoted == true && candidate.effectiveType == BubbleType.FREE_TEXT
-        ) {
-            BubbleType.BUBBLE
-        } else {
-            null
-        }
-        if (resolvedFreeTextType == null && freeTextPromoted == false &&
-            candidate.effectiveType == BubbleType.FREE_TEXT && !includeTextFree && fallbackLikeSource
-        ) {
-            diagnostics?.textFreeElenen = (diagnostics?.textFreeElenen ?: 0) + 1
-            diagnostics?.recordExample(candidate, "yukseltmeYok", cleaned.length, regionPresent)
-            Log.d(TAG, "FREE_TEXT elendi (text_free kapalı, yükseltme yok): box=${candidate.box} text='$cleaned'")
-            return null
-        }
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
 
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
-            type = resolvedFreeTextType ?: paddleResolvedType
-                ?: if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
+            type = if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
             manualType = candidate.manualType,
             ocrText = cleaned.ifBlank { null },
             ocrRawText = rawText.ifBlank { null },
@@ -1109,31 +649,6 @@ class ChapterAnalysisRepository @Inject constructor(
     }
 
     /**
-     * Kutu içinin düz açık baloncuk zemini olup olmadığını söyler:
-     * baskın lum >= 165, varyans < 55, doygunluk < 0.25. Siyah kartvizit,
-     * koyu menü ve renkli neon bu kapıdan geçemez (Tur 1 şartı 2).
-     */
-    private suspend fun hasFlatLightInterior(
-        box: com.example.panelceviri.domain.analysis.BubbleBox,
-        pagePath: String,
-    ): Boolean {
-        val crop = sliceProcessor.crop(pagePath, box) ?: return false
-        return try {
-            val pixels = IntArray(crop.width * crop.height)
-            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
-            val stats = MlKitBlockDetector.dominantInside(
-                pixels,
-                crop.width,
-                crop.height,
-                com.example.panelceviri.domain.analysis.BubbleBox.of(0, 0, crop.width, crop.height),
-            ) ?: return false
-            stats.lum >= 165f && stats.variance < 55f && stats.saturation < 0.25f
-        } finally {
-            recycleOwned(crop)
-        }
-    }
-
-    /**
      * Geniş pencerede kapalı baloncuk zemini doğrular (SFX öncesi görüntü kanıtı).
      * Orijinal sayfa yalnız okunur; geçici bitmap `finally` ile bırakılır.
      */
@@ -1161,7 +676,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 contextFraction = BubbleRegionExpander.USE_FULL_BITMAP,
             ) != null
         } finally {
-            recycleOwned(crop)
+            crop.recycle()
         }
     }
 
@@ -1170,7 +685,6 @@ class ChapterAnalysisRepository @Inject constructor(
         source: Bitmap,
         sourceLang: SourceLang,
         first: OcrResult,
-        engine: OcrEngine = ocrEngine,
     ): OcrResult {
         val candidates = mutableListOf(first)
         val pad = (minOf(source.width, source.height) * 0.18f).toInt().coerceAtLeast(8)
@@ -1185,10 +699,10 @@ class ChapterAnalysisRepository @Inject constructor(
                 variants += OcrVariants.invertedMaxChannel(padded)
             }
             for (variant in variants) {
-                candidates += engine.recognize(variant, sourceLang)
+                candidates += ocrEngine.recognize(variant, sourceLang)
             }
         } finally {
-            variants.forEach { recycleOwned(it) }
+            variants.forEach { runCatching { it.recycle() } }
         }
         return OcrSecondPassSelector.chooseBest(candidates) ?: first
     }
@@ -1516,74 +1030,5 @@ class ChapterAnalysisRepository @Inject constructor(
                 Log.w(TAG, "Baloncuk OCR'ı atlandı ($description)", throwable)
                 null
             }
-
-        /**
-         * İstisnayı tanı satırına çevirir: sınıf + mesaj + ilk çerçeve ve ilk
-         * uygulama çerçevesi (com.example.panelceviri). Mesaj boşsa çerçeveler
-         * gösterilir; asla "bilinmeyen hata" yazılmaz ve metin içeriği sızmaz.
-         */
-        internal fun describeThrowable(throwable: Throwable): String {
-            val message = throwable.message?.trim().orEmpty()
-            val frames = throwable.stackTrace
-            val first = frames.firstOrNull()
-            val appFrame = frames.firstOrNull { it.className.startsWith("com.example.panelceviri") }
-            val location = listOfNotNull(
-                first?.let { "${it.fileName}:${it.lineNumber}" },
-                appFrame?.let { "${it.fileName}:${it.lineNumber}" },
-            ).distinct().joinToString(" <- ")
-                .ifEmpty { "?" }
-            val base = throwable.javaClass.simpleName
-            return if (message.isNotEmpty()) {
-                "$base: $message @$location"
-            } else {
-                "$base @$location"
-            }
-        }
-
-        /**
-     * Bitmap sahipliği kuralı (Tur 1 kalan-5): fonksiyonlar parametre olarak
-     * aldıkları (sahip olmadıkları) bitmap'i ASLA recycle etmez. Bu yardımcı
-     * yalnız sahip olunan geçici bitmap'leri güvenli bırakır: zaten recycle
-     * edilmişse (isRecycled) tekrar çağrılmaz, null güvenlidir.
-     */
-    internal fun recycleOwned(bitmap: Bitmap?) {
-        if (bitmap == null || bitmap.isRecycled) return
-        runCatching { bitmap.recycle() }
-    }
-
-    /**
-     * Recycle edilmiş bitmap için güvenli kopya üretir. Kaynak zaten
-     * recycle edilmişse içerik kurtarılamaz; boş beyaz bitmap döner
-     * (OCR boş sonuç verir, aday zinciri kırılmaz).
-     */
-    internal fun copyBitmapSafe(source: Bitmap): Bitmap {
-        if (source.isRecycled) {
-            return Bitmap.createBitmap(
-                source.width.coerceAtLeast(32),
-                source.height.coerceAtLeast(32),
-                Bitmap.Config.ARGB_8888,
-            )
-        }
-        return Bitmap.createBitmap(source)
-    }
-
-    /** Zincir özeti biçimlendirici (saf; birim test edilebilir). */
-        internal fun formatChainDiagnosticSuffix(
-            primaryCandidates: Int,
-            afterNms: Int,
-            manuelSonrasi: Int,
-            ocrSonrasi: Int,
-            diagnostics: CandidateDiagnostics,
-        ): String {
-            val firstError = diagnostics.firstError
-            val errorPart = if (firstError != null) " ilkHata=$firstError" else ""
-            val ornekPart = diagnostics.ornek?.let { " ornek=$it" } ?: ""
-            return " adayZinciri[birincil=$primaryCandidates nmsSonrasi=$afterNms " +
-                "manuelSonrasi=$manuelSonrasi ocrSonrasi=$ocrSonrasi " +
-                "hataAtlanan=${diagnostics.hataAtlanan} ocrBos=${diagnostics.ocrBos} " +
-                "tinyElenen=${diagnostics.tinyElenen} textFreeElenen=${diagnostics.textFreeElenen} " +
-                "rescueElenen=${diagnostics.rescueElenen} mod1FreeElenen=${diagnostics.mod1FreeElenen}" +
-                errorPart + ornekPart + "]"
-        }
     }
 }
