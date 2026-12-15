@@ -325,7 +325,15 @@ object TypesetLayoutEngine {
         }
         var spacing = LINE_SPACING_BASE
         while (true) {
-            val totalHeight = lines.size * measurer.lineHeightPx(size) * spacing
+            // Mürekkep yüksekliği: ilk satır tabanından son satır altına kadar.
+            // Çizim (overlay) aynı geometriyi kullanır; aksi hâlde son satır
+            // descent payı iç kutu dışına taşıyordu (son hece kırpılması).
+            val lineHeight = measurer.lineHeightPx(size)
+            val totalHeight = if (lines.isEmpty()) {
+                0f
+            } else {
+                (lines.size - 1) * lineHeight * spacing + lineHeight
+            }
             if (totalHeight <= textRect.height + 0.5f) {
                 return FitAttempt(lines, spacing, true, allowWordBreak)
             }

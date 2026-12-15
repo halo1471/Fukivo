@@ -49,6 +49,7 @@ class TranslatePageUseCase @Inject constructor(
     private val renderer: TranslationRenderer,
     private val fingerprintProvider: com.example.panelceviri.domain.analysis.DetectionFingerprintProvider =
         com.example.panelceviri.domain.analysis.DetectionFingerprintProvider.None,
+    private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore? = null,
 ) {
 
     /**
@@ -119,6 +120,9 @@ class TranslatePageUseCase @Inject constructor(
 
         val resolved = runCatching { resolver.resolve() }.getOrNull()
         val detectionFingerprint = runCatching { fingerprintProvider.current() }.getOrDefault("")
+        // text_free kesin kapısı (Tur 1): kapalıysa bölge kanıtsız FREE_TEXT
+        // kutular çeviri motoruna hiç girmez.
+        val includeTextFree = detectionSettingsStore?.includeTextFreeNow() ?: true
         val stitchPartIds = chapterStitches
             .flatMap { stitch -> stitch.parts.map { it.bubbleId } }
             .toSet()
@@ -128,7 +132,9 @@ class TranslatePageUseCase @Inject constructor(
                 !bubble.isTranslationManual &&
                 bubble.translateOverride.isNullOrBlank() &&
                 (force || bubble.translatedText.isNullOrBlank()) &&
-                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX)
+                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX) &&
+                (includeTextFree || bubble.effectiveType != BubbleType.FREE_TEXT ||
+                    bubble.hasBubbleRegion)
         }
         val stitchTargets = pageStitches.filter { stitch ->
             !stitch.isTranslationManual &&
@@ -388,7 +394,13 @@ class TranslatePageUseCase @Inject constructor(
         val bubbles = source.bubbles(pagePath)
         for (bubble in bubbles) {
             if (bubble.id in coveredBubbleIds) continue
-            if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
+            if (!RenderEligibility.isEligible(
+                    bubble,
+                    settings.translateSfx,
+                    settings.replaceSfx,
+                    detectionSettingsStore?.includeTextFreeNow() ?: true,
+                )
+            ) {
                 continue
             }
             if (!RenderEligibility.hasDisplayText(bubble) && bubble.translatedText.isNullOrBlank()) {

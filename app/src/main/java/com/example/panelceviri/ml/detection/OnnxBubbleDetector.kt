@@ -102,12 +102,55 @@ class OnnxBubbleDetector @Inject constructor(
         if (!isModelAvailable()) return emptyList()
         return mutex.withLock {
             withContext(Dispatchers.Default) {
-                runCatching { detectInternal(bitmap) }.getOrDefault(emptyList())
+                runCatching { detectInternal(bitmap) }
+                    .onFailure { throwable ->
+                        if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                        lastError =
+                            "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
+                        android.util.Log.w(TAG, "ONNX çıkarımı başarısız", throwable)
+                    }
+                    .getOrDefault(emptyList())
             }
         }
     }
 
     private val mutex = Mutex()
+
+    // Son sayfa taramasının tanı sayaçları (Okuyucu debug bloğunda gösterilir;
+    // Mod 1'in sessizce düştüğünü ADB'siz ortamda ayırt eder).
+    @Volatile
+    private var loadedSource: String? = null
+
+    @Volatile
+    private var sliceCount = 0
+
+    @Volatile
+    private var rawCandidates = 0
+
+    @Volatile
+    private var maxScoreOverall = 0f
+
+    @Volatile
+    private var lastError: String? = null
+
+    /** Yeni sayfa taraması öncesi sayaçları sıfırlar. */
+    fun resetDiagnostics() {
+        synchronized(this) {
+            loadedSource = null
+            sliceCount = 0
+            rawCandidates = 0
+            maxScoreOverall = 0f
+            lastError = null
+        }
+    }
+
+    /** Yüklenen kaynak + dilim/aday/maxScore özeti ya da hata metni (UI'da aynen). */
+    fun diagnosticSummary(): String {
+        val counts = "kaynak=${loadedSource ?: "yok"} dilim=$sliceCount " +
+            "aday=$rawCandidates maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)}"
+        val error = lastError
+        return if (error != null) "Hata: $error ($counts)" else "ONNX tanı: $counts"
+    }
 
     private suspend fun withContext2(block: suspend () -> DetectorInfo): DetectorInfo =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
@@ -119,6 +162,11 @@ class OnnxBubbleDetector @Inject constructor(
         val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
         val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
         val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
+        // RT-DETR-v2 (ogkalu) çift girdi ister: images + orig_target_sizes [W,H]
+        // ve resmi ön-işleme 640x640 STRETCH'tir (letterbox değil). Yalnız bu
+        // imzaya sahip session'da devreye girer; tek girdili eski YOLO yolu
+        // merkez letterbox ile aynen korunur (Baş Mimar şartı 4).
+        val absoluteBoxes = ORIG_TARGET_SIZES_INPUT in activeSession.inputInfo
 
         val scale = min(inputWidth.toFloat() / bitmap.width, inputHeight.toFloat() / bitmap.height)
         val scaledWidth = max(1, (bitmap.width * scale).roundToInt())
@@ -130,9 +178,18 @@ class OnnxBubbleDetector @Inject constructor(
         try {
             val canvas = Canvas(letterboxed)
             canvas.drawColor(Color.rgb(114, 114, 114))
-            val scaled = Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+            val scaled = if (absoluteBoxes) {
+                Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
+            } else {
+                Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+            }
             try {
-                canvas.drawBitmap(scaled, padX.toFloat(), padY.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawBitmap(
+                    scaled,
+                    if (absoluteBoxes) 0f else padX.toFloat(),
+                    if (absoluteBoxes) 0f else padY.toFloat(),
+                    Paint(Paint.FILTER_BITMAP_FLAG),
+                )
             } finally {
                 scaled.recycle()
             }
@@ -150,10 +207,7 @@ class OnnxBubbleDetector @Inject constructor(
                 FloatBuffer.wrap(input),
                 longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong()),
             )
-            // RT-DETR-v2 (ogkalu) çift girdi ister: images + orig_target_sizes [W,H].
-            // Yalnız session bu girdiyi istiyorsa eklenir; tek girdili eski
-            // YOLO yolu bozulmaz (Baş Mimar şartı 4).
-            val absoluteBoxes = ORIG_TARGET_SIZES_INPUT in activeSession.inputInfo
+            // Çift girdi besleme: orig_target_sizes yalnız RT-DETR imzasında.
             var sizesTensor: OnnxTensor? = null
             val feed = mutableMapOf<String, OnnxTensor>(inputName to tensor)
             if (absoluteBoxes) {
@@ -186,7 +240,7 @@ class OnnxBubbleDetector @Inject constructor(
                             outputs += NamedTensor(name, outputShape, flat)
                         }
                     }
-                    return parseOutputs(
+                    val parsed = parseOutputs(
                         outputs = outputs,
                         labels = labels,
                         inputWidth = inputWidth,
@@ -198,6 +252,12 @@ class OnnxBubbleDetector @Inject constructor(
                         bitmapHeight = bitmap.height,
                         absoluteBoxes = absoluteBoxes,
                     )
+                    sliceCount++
+                    rawCandidates += parsed.size
+                    parsed.maxOfOrNull { it.score }?.let { sliceMax ->
+                        if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
+                    }
+                    return parsed
                 }
             } finally {
                 runCatching { tensor.close() }
@@ -408,16 +468,28 @@ class OnnxBubbleDetector @Inject constructor(
                 val env = OrtEnvironment.getEnvironment()
                 environment = env
                 // Asset öncelikli; yoksa indirilen filesDir/models/onnx dosyası.
-                val bytes = if (isLegacyAssetAvailable()) {
+                val fromAsset = isLegacyAssetAvailable()
+                val bytes = if (fromAsset) {
                     context.assets.open(MODEL_ASSET).use { it.readBytes() }
                 } else {
                     legacyModelFile().readBytes()
+                }
+                loadedSource = if (fromAsset) {
+                    "asset:$MODEL_ASSET"
+                } else {
+                    legacyModelFile().absolutePath
                 }
                 // Pil optimizasyonu (#56): ONNX iş parçacığı sayısını sınırla.
                 val options = OrtSession.SessionOptions()
                 options.setIntraOpNumThreads(INTRA_OP_THREADS)
                 options.setInterOpNumThreads(INTER_OP_THREADS)
                 options.use { env.createSession(bytes, it) }.also { session = it }
+            }.onFailure { throwable ->
+                if (throwable !is kotlinx.coroutines.CancellationException) {
+                    lastError =
+                        "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
+                    android.util.Log.w(TAG, "ONNX oturumu kurulamadı", throwable)
+                }
             }.getOrNull()
             created
         }
@@ -427,6 +499,7 @@ class OnnxBubbleDetector @Inject constructor(
         (inputInfo.values.firstOrNull() as? TensorInfo)?.shape?.map { it.toInt() } ?: emptyList()
 
     companion object {
+        private const val TAG = "OnnxBubble"
         const val DETECTOR_NAME = "ONNX"
         const val MODEL_ASSET = "bubble_detector.onnx"
         const val ORIG_TARGET_SIZES_INPUT = "orig_target_sizes"

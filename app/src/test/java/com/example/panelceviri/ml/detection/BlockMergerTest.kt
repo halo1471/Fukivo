@@ -198,4 +198,60 @@ class BlockMergerTest {
         assertFalse(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = true))
         assertTrue(DetectionPolicy.shouldRunMlKitRescue(fallbackActive = false))
     }
+
+    // ---- Tur 1 senaryoları (Baş Mimar şartı 1) ----
+
+    @Test
+    fun `tur1 ayni beyaz baloncuk satirlari kontur kirli istatistige ragmen birlesir`() {
+        // Üst satırın halkası siyah kontura değmiş (lum dusuk, varyans yuksek);
+        // aynı MLKit bloğunda oldukları için zincir kopmaz.
+        val contaminated = TextLineBox(
+            "I'M", BubbleBox(210, 100, 290, 124),
+            bgLum = 120f, bgVariance = 90f, bgSaturation = 0f, blockIndex = 0,
+        )
+        val middle = TextLineBox(
+            "GOOD AT READING", BubbleBox(100, 150, 400, 178),
+            bgLum = 248f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 0,
+        )
+        val bottom = TextLineBox(
+            "PEOPLE", BubbleBox(175, 204, 325, 232),
+            bgLum = 110f, bgVariance = 85f, bgSaturation = 0f, blockIndex = 0,
+        )
+        assertTrue(BlockMerger.hasIncompatibleBackgrounds(contaminated, middle))
+        val blocks = BlockMerger.merge(listOf(contaminated, middle, bottom))
+        assertEquals(1, blocks.size)
+        assertEquals(3, blocks[0].lines.size)
+    }
+
+    @Test
+    fun `tur1 mor CHATTER ve neon tabela baloncukla birlesmez`() {
+        val bubbleTop = TextLineBox(
+            "OH, YOU'RE HER", BubbleBox(120, 200, 380, 224),
+            bgLum = 250f, bgVariance = 4f, bgSaturation = 0f, blockIndex = 2,
+        )
+        val bubbleNext = TextLineBox(
+            "NEW SISTER-IN-LAW!", BubbleBox(110, 250, 390, 274),
+            bgLum = 252f, bgVariance = 4f, bgSaturation = 0f, blockIndex = 2,
+        )
+        // Mor SFX: farklı blok; halkası koyu+renkli (uyumsuz taraf).
+        val chatter = TextLineBox(
+            "CHATTER", BubbleBox(140, 150, 360, 174),
+            bgLum = 105f, bgVariance = 70f, bgSaturation = 0.55f, blockIndex = 1,
+        )
+        // Neon tabela: farklı blok, lum 170 altında ve doygunluğu yüksek.
+        val neon = TextLineBox(
+            "Music POP", BubbleBox(130, 300, 370, 322),
+            bgLum = 150f, bgVariance = 80f, bgSaturation = 0.6f, blockIndex = 3,
+        )
+        // Baloncuk konturu Y=190'da (rays bariyeri temsili barrierY) ve
+        // alt kontur Y=287'de: bariyerler gevşetilmez, karışma olmaz.
+        val blocks = BlockMerger.merge(
+            lines = listOf(chatter, bubbleTop, bubbleNext, neon),
+            barrierY = listOf(190, 287),
+        )
+        assertEquals(3, blocks.size)
+        assertEquals("CHATTER", blocks[0].text)
+        assertEquals(2, blocks[1].lines.size)
+        assertEquals("Music POP", blocks[2].text)
+    }
 }

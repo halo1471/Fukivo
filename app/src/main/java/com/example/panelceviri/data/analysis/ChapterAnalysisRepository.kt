@@ -404,6 +404,9 @@ class ChapterAnalysisRepository @Inject constructor(
         if (effectiveMode.requiresBubbleModel) {
             runCatching { asconDetector.resetDiagnostics() }
         }
+        if (effectiveMode == DetectionPipelineMode.ONNX_MLKIT) {
+            runCatching { onnxDetector.resetDiagnostics() }
+        }
         val useLegacyOnnx = effectiveMode == DetectionPipelineMode.ONNX_MLKIT
         val useAscon = effectiveMode.requiresBubbleModel
         val usePaddleGrouped = effectiveMode == DetectionPipelineMode.PADDLE_GROUPED
@@ -460,6 +463,11 @@ class ChapterAnalysisRepository @Inject constructor(
                         effectiveMode == DetectionPipelineMode.ASCON_MLKIT ->
                             asconDetector.detect(slice.bitmap, includeTextFree)
                                 .filter { it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
+                        effectiveMode == DetectionPipelineMode.ONNX_MLKIT ->
+                            // text_free kapısı (Tur 1): Mod 1'in FREE_TEXT sınıfı
+                            // anahtar kapalıyken hiç girmez.
+                            primaryDetector!!.detect(slice.bitmap)
+                                .filter { includeTextFree || it.type != BubbleType.FREE_TEXT }
                         else -> primaryDetector!!.detect(slice.bitmap)
                     }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
@@ -584,10 +592,10 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
-            diagnosticSummary = if (useAscon) {
-                asconDetector.diagnosticSummary()
-            } else {
-                ""
+            diagnosticSummary = when {
+                useAscon -> asconDetector.diagnosticSummary()
+                useLegacyOnnx -> onnxDetector.diagnosticSummary()
+                else -> ""
             },
         )
     }

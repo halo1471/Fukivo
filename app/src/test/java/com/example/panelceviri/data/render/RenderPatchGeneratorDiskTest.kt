@@ -94,6 +94,7 @@ class RenderPatchGeneratorDiskTest {
             detectionSource = DetectionSource.FALLBACK,
             ocrText = "Hello",
             translatedText = "Merhaba",
+            hasBubbleRegion = true,
         )
         val settings = TranslationSettings()
         val hash = RenderPatchCacheManager.inputHash(
@@ -145,6 +146,9 @@ class RenderPatchGeneratorDiskTest {
             typesetter = FakeTypesetter(),
             cacheManager = cacheManager,
             patchDao = db.renderPatchDao(),
+            detectionSettingsStore = com.example.panelceviri.data.analysis.DetectionSettingsStore(
+                androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            ),
         )
 
         val generated = generator.generate(bubble, settings)
@@ -160,5 +164,101 @@ class RenderPatchGeneratorDiskTest {
         val stale = generator.generate(bubble, settings.copy(overlayMaxFontSize = 18f))
         assertNull(stale)
         assertEquals(1, inpainter.calls)
+    }
+
+    private class FakeStitchInpainter : Inpainter {
+        override suspend fun inpaint(
+            pagePath: String,
+            bubble: DetectedBubble,
+            forcedMethod: CleanMethod,
+            siblingBoxes: List<BubbleBox>,
+        ): com.example.panelceviri.ml.render.InpaintResult {
+            val w = bubble.box.width.coerceAtLeast(1)
+            val h = bubble.box.height.coerceAtLeast(1)
+            val patch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.WHITE)
+            }
+            val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.WHITE)
+            }
+            return com.example.panelceviri.ml.render.InpaintResult(
+                patchBitmap = patch,
+                maskBitmap = mask,
+                method = CleanMethod.SOLID,
+                cropRect = bubble.box,
+                targetRect = bubble.box,
+                shape = com.example.panelceviri.domain.render.BubbleShapeKind.RECTANGLE,
+                carvedCorner = false,
+            )
+        }
+    }
+
+    @Test
+    fun `dikiş ikinci geçiş ortak puntuyu olceksiz kullanir`() = runBlocking {
+        // Tur 1 regresyonu: common (sayfa-px) ikinci kez pageScale ile
+        // çarpılıyordu -> dev taşan punto. fixedFontSizePx doğrudan geçilmeli.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db.folderDao().insert(FolderEntity(id = 1L, parentId = null, name = "S", createdAt = 0L))
+        db.chapterDao().insert(
+            ChapterEntity(id = 1L, folderId = 1L, title = "B1", pageCount = 1, status = "ANALYZED", createdAt = 0L),
+        )
+
+        val dir = Files.createTempDirectory("stitch-font-test").toFile()
+        val pageFile = File(dir, "page.png")
+        val page = Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888) // scale = 2,22
+        page.eraseColor(Color.WHITE)
+        try {
+            FileOutputStream(pageFile).use { out ->
+                assertTrue(page.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            page.recycle()
+        }
+
+        val generator = RenderPatchGenerator(
+            inpainter = FakeStitchInpainter(),
+            typesetter = FakeTypesetter(),
+            cacheManager = RenderPatchCacheManager(File(dir, "cache")),
+            patchDao = db.renderPatchDao(),
+            detectionSettingsStore = com.example.panelceviri.data.analysis.DetectionSettingsStore(context),
+        )
+        val settings = TranslationSettings()
+        fun part(id: String, box: BubbleBox) = DetectedBubble(
+            id = id,
+            chapterId = 1L,
+            pagePath = pageFile.absolutePath,
+            pageIndex = 1,
+            box = box,
+            type = BubbleType.BUBBLE,
+            detectionSource = DetectionSource.FALLBACK,
+        )
+        val parts = listOf(
+            part("s1", BubbleBox(10, 10, 210, 90)),
+            part("s2", BubbleBox(10, 120, 410, 200)),
+        )
+        val texts = listOf("Kısa metin", "Daha uzun bir metin burada")
+
+        // 1. geçiş doğal puntoları (ayrı grup anahtarıyla disk çakışması yok).
+        val firstSizes = parts.mapIndexedNotNull { index, p ->
+            generator.generateForStitchPart(p, settings, texts[index], "probe")
+                ?.also { it.patchBitmap.recycle(); it.maskBitmap.recycle() }
+                ?.typeset?.fontSizeSp?.takeIf { it > 0f }
+        }
+        assertEquals(2, firstSizes.size)
+        val expectedCommon = firstSizes.min()
+
+        val generated = generator.generateForStitchParts(parts, texts, settings, "g1")
+        try {
+            assertEquals(2, generated.size)
+            generated.forEach { patch ->
+                // Çift ölçek olsaydı common * 2,22 olurdu; doğrudan common eşit olmalı.
+                assertEquals(expectedCommon, patch.typeset!!.fontSizeSp, 0.01f)
+            }
+        } finally {
+            generated.forEach { it.patchBitmap.recycle(); it.maskBitmap.recycle() }
+        }
     }
 }

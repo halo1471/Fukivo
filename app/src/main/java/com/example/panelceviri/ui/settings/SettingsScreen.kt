@@ -15,10 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +92,7 @@ fun SettingsScreen(
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
     var showReaderSettings by remember { mutableStateOf(false) }
+    var modelManagementExpanded by rememberSaveable { mutableStateOf(false) }
     var pendingModelDelete by remember {
         mutableStateOf<com.example.panelceviri.domain.detection.DetectionModelKind?>(null)
     }
@@ -280,59 +287,95 @@ fun SettingsScreen(
                 }
                 is ModelDownloadState.Done, ModelDownloadState.Idle -> Unit
             }
-            Button(
-                onClick = viewModel::downloadMissingModels,
-                enabled = modelDownloadState !is ModelDownloadState.Running && !models.allReady,
-            ) {
-                Text("Eksik tüm modelleri indir (yalnız Wi-Fi)")
-            }
-            models.models.forEach { model ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            // Katlanabilir model yönetimi (Tur 1): varsayılan kapalı.
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(model.title, style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { modelManagementExpanded = !modelManagementExpanded },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = (if (model.installed) "Kurulu" else "Kurulu değil") + " · " +
-                                Formatter.formatFileSize(context, model.bytes) + " · " +
-                                model.license + " · " + model.fileName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (model.installed) {
-                                MaterialTheme.colorScheme.primary
+                            text = "Model Yönetimi (${models.models.count { it.installed }}/${models.models.size} kurulu)",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = if (modelManagementExpanded) {
+                                Icons.Filled.KeyboardArrowUp
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Icons.Filled.KeyboardArrowDown
                             },
+                            contentDescription = if (modelManagementExpanded) "Daralt" else "Genişlet",
                         )
                     }
-                    if (model.installed) {
-                        OutlinedButton(onClick = { pendingModelDelete = model.kind }) {
-                            Text("Sil")
-                        }
-                    } else {
-                        Button(
-                            onClick = { viewModel.downloadModel(model.kind) },
-                            enabled = modelDownloadState !is ModelDownloadState.Running,
+                    if (modelManagementExpanded) {
+                    Button(
+                        onClick = viewModel::downloadMissingModels,
+                        enabled = modelDownloadState !is ModelDownloadState.Running && !models.allReady,
+                    ) {
+                        Text("Eksik tüm modelleri indir (yalnız Wi-Fi)")
+                    }
+                    models.models.forEach { model ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("İndir")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(model.title, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = (if (model.installed) "Kurulu" else "Kurulu değil") + " · " +
+                                        Formatter.formatFileSize(context, model.bytes) + " · " +
+                                        model.license + " · " + model.fileName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (model.installed) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            if (model.installed) {
+                                OutlinedButton(onClick = { pendingModelDelete = model.kind }) {
+                                    Text("Sil")
+                                }
+                            } else {
+                                Button(
+                                    onClick = { viewModel.downloadModel(model.kind) },
+                                    enabled = modelDownloadState !is ModelDownloadState.Running,
+                                ) {
+                                    Text("İndir")
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    pendingModelImport = model.kind
+                                    modelImportLauncher.launch(arrayOf("*/*"))
+                                },
+                            ) {
+                                Text("Dosyadan seç")
+                            }
                         }
                     }
-                    TextButton(
-                        onClick = {
-                            pendingModelImport = model.kind
-                            modelImportLauncher.launch(arrayOf("*/*"))
-                        },
-                    ) {
-                        Text("Dosyadan seç")
+                    Text(
+                        text = "Dosyadan seç: resmî .onnx (boyut + SHA-256 doğrulanır) veya " +
+                            "inference.yml / .txt sözlük (18.708 giriş, 18.710 sınıf).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                        Text(
+                            text = "Toplu indirme eski ONNX dedektörünü (67 MB) içermez; " +
+                                "onu satırından tek tek indirebilirsiniz.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-            Text(
-                text = "Dosyadan seç: resmî .onnx (boyut + SHA-256 doğrulanır) veya " +
-                    "inference.yml / .txt sözlük (18.708 giriş, 18.710 sınıf).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

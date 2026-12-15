@@ -49,6 +49,7 @@ class RenderPatchGenerator @Inject constructor(
     private val typesetter: Typesetter,
     private val cacheManager: RenderPatchCacheManager,
     private val patchDao: RenderPatchDao,
+    private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
     private val fingerprintProvider: DetectionFingerprintProvider = DetectionFingerprintProvider.None,
 ) {
 
@@ -74,8 +75,19 @@ class RenderPatchGenerator @Inject constructor(
         stitchGroupId: String?,
         typesetWidthOverride: Int? = null,
         siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
+        fixedFontSizePx: Float? = null,
     ): GeneratedPatch? {
-        if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
+        // text_free kesin kapısı (Tur 1): kapalı anahtarda FREE_TEXT +
+        // bölge kanıtsız kutu temizleme hattına girmez.
+        val includeTextFree = runCatching { detectionSettingsStore.includeTextFreeNow() }
+            .getOrDefault(true)
+        if (!RenderEligibility.isEligible(
+                bubble,
+                settings.translateSfx,
+                settings.replaceSfx,
+                includeTextFree,
+            )
+        ) {
             return null
         }
         val text = textOverride ?: RenderEligibility.displayText(bubble)
@@ -104,7 +116,7 @@ class RenderPatchGenerator @Inject constructor(
                     text = text,
                     box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
                     shape = inpainted.shape,
-                    manualFontSizeSp = bubble.manualFontSizeSp?.times(pageScale),
+                    manualFontSizeSp = fixedFontSizePx ?: bubble.manualFontSizeSp?.times(pageScale),
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize * pageScale,
                     maxFontSizeSp = autoMaxSp(settings, bubble, pageWidth, pageScale),
@@ -422,6 +434,7 @@ class RenderPatchGenerator @Inject constructor(
         groupId: String,
         typesetWidthOverride: Int? = null,
         siblingBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox> = emptyList(),
+        fixedFontSizePx: Float? = null,
     ): GeneratedPatch? = generateInternal(
         bubble = bubble,
         settings = settings,
@@ -430,6 +443,7 @@ class RenderPatchGenerator @Inject constructor(
         stitchGroupId = groupId,
         typesetWidthOverride = typesetWidthOverride,
         siblingBoxes = siblingBoxes,
+        fixedFontSizePx = fixedFontSizePx,
     )
 
     /**
@@ -467,10 +481,16 @@ class RenderPatchGenerator @Inject constructor(
 
         return usable.mapNotNull { (part, text) ->
             runCatching {
+                // common zaten sayfa-px'tir; manualFontSizeSp olarak tekrar
+                // vermek pageScale ile İKİNCİ kez çarpıp dev puntaya yol açıyordu.
+                // fixedFontSizePx doğrudan geçer (çarpma yok).
                 generateForStitchPart(
-                    part.copy(manualFontSizeSp = common),
-                    settings, text, groupId,
+                    part,
+                    settings,
+                    text,
+                    groupId,
                     typesetWidthOverride = commonWidth,
+                    fixedFontSizePx = common,
                 )
             }.getOrNull()
         }

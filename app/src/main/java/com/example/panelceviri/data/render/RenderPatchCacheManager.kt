@@ -91,7 +91,7 @@ class RenderPatchCacheManager(
         const val DIR_NAME = "render_patches"
         const val DEFAULT_MAX_BYTES: Long = 200L * 1024 * 1024
         /** Hash girdisi sürüm damgası: clean=v24 | layout=v10 | fallbackClean=v9. */
-        const val VERSION_STAMP = "clean=v24|layout=v10|fallbackClean=v9"
+        const val VERSION_STAMP = "clean=v24|layout=v11|fallbackClean=v9"
 
         fun inputHash(
             pagePath: String,

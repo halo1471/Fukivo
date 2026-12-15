@@ -276,7 +276,10 @@ class SettingsViewModel @Inject constructor(
             _models.value = ModelsUiState(
                 models = statuses,
                 installedBytes = runCatching { modelStore.installedBytes() }.getOrDefault(0L),
-                totalBytes = totalDownloadBytes,
+                // Payda tüm kayıtlı modellerin toplamıdır (legacy dahil 103,84 MB);
+                // toplu indirme kapsamı ayrıca legacy hariçtir.
+                totalBytes = com.example.panelceviri.domain.detection.DetectionModelRegistry.all
+                    .sumOf { it.sizeBytes },
                 missingCount = com.example.panelceviri.domain.detection.ModelInstallPlan
                     .missingKinds(installed).size,
                 allReady = com.example.panelceviri.domain.detection.ModelInstallPlan
