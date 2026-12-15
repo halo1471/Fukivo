@@ -58,6 +58,10 @@ class ChapterAnalysisRepositoryClearTest {
             stitchDao = db.stitchedBubbleDao(),
             pageReviewDao = db.pageReviewDao(),
             onnxDetector = OnnxBubbleDetector(context),
+            asconDetector = com.example.panelceviri.ml.detection.ascon.AsconBubbleDetector(
+                context,
+                com.example.panelceviri.data.model.ModelStore(context),
+            ),
             ocrEngine = MlKitOcrEngine(),
             paddleOcr = com.example.panelceviri.ml.ocr.paddle.PaddleOcrEngine(
                 com.example.panelceviri.data.model.ModelStore(context),

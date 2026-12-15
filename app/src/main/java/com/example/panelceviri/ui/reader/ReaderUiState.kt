@@ -62,7 +62,7 @@ data class ReaderUiState(
     val translationProfiles: List<EngineProfileSummary> = emptyList(),
     val translationGlossary: Map<String, String> = emptyMap(),
     /** Aşama 13.1: okuyucu içinden algılama modu seçimi (Ayarlar ile aynı store). */
-    val detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+    val detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.ASCON_MLKIT,
     /** Baloncuk dışı/anlatı yazıları (text_free); varsayılan kapalı. */
     val includeTextFree: Boolean = false,
     /** Modeller kurulu mu; çiplerin seçilebilirliği için. */

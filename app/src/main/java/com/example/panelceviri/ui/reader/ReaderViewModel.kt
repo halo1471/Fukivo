@@ -94,6 +94,7 @@ class ReaderViewModel @Inject constructor(
     private val translationGlossaryStore: TranslationGlossaryStore,
     private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
     private val modelStore: com.example.panelceviri.data.model.ModelStore,
+    private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val analysisRepository: ChapterAnalysisRepository? = null,
     private val renderPatchGenerator: RenderPatchGenerator? = null,
     private val translatePageUseCase: TranslatePageUseCase? = null,
@@ -712,14 +713,23 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** Okuyucu sekmesindeki çipler için model durumunu tazeler. */
+    /** Okuyucu sekmesindeki çipler için model durumunu tazeler (5 mod + doğrulama). */
     fun refreshDetectionModelStatus() {
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { modelStore.ensureMigrated() }
             val installed = runCatching { modelStore.installedKinds() }.getOrDefault(emptySet())
+            val recVerified = runCatching { modelStore.isRecVerified() }.getOrDefault(false)
+            val legacyAsset = runCatching { onnxBubbleDetector.isLegacyAssetAvailable() }
+                .getOrDefault(false)
             _state.update { current ->
                 current.copy(
                     detectionModeInstallable = DetectionPipelineMode.entries.associateWith { mode ->
-                        ModelInstallPlan.isSatisfied(mode, installed)
+                        val filesOk = ModelInstallPlan.isSatisfied(mode, installed)
+                        when {
+                            mode.requiresPaddle -> filesOk && recVerified
+                            mode.requiresLegacyOnnxAsset -> legacyAsset
+                            else -> filesOk
+                        }
                     },
                 )
             }

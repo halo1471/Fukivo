@@ -1,0 +1,236 @@
+package com.example.panelceviri.ml.detection.ascon
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtSession
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.util.Log
+import com.example.panelceviri.data.model.ModelStore
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.detection.DetectionModelRegistry
+import com.example.panelceviri.ml.detection.RawDetection
+import com.example.panelceviri.ml.detection.OnnxSessionHolder
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Ascon baloncuk dedektörü (Aşama 13.2 izolasyon; eski OnnxBubbleDetector'dan
+ * çıkarıldı). Yalnız `filesDir/models/ascon/` altındaki indirilmiş/içe
+ * aktarılmış Ascon int8 modeliyle çalışır; model yoksa sessizce boş liste
+ * döner ve çağıran yedeğe düşer ([com.example.panelceviri.domain.analysis.DetectionModeResolver]).
+ *
+ * Model çıktısı `[1,4116,8]` (cx,cy,w,h,objectness,c0,c1,c2); girdi BGR
+ * 0..255 normalizasyonsuz, sağ/alt letterbox. Yerel onnxruntime kanıtı:
+ * düzen ve skor dağılımı doğrulandı (sentetik baloncuklar @0.40 → ~70 aday).
+ *
+ * Tanısal loglar (Sorun 2 kanıt toplama): her dilimde boyut/ölçek, sınıf
+ * bazında ham aday sayısı (eşik öncesi/sonrası), max skor, NMS sonrası sayı.
+ */
+@Singleton
+class AsconBubbleDetector @Inject constructor(
+    @ApplicationContext private val context: android.content.Context,
+    private val modelStore: ModelStore,
+) : com.example.panelceviri.ml.detection.BubbleDetector {
+
+    private val mutex = Mutex()
+    private val sessionHolder = OnnxSessionHolder()
+
+    override val name: String = DETECTOR_NAME
+
+    override suspend fun info(): com.example.panelceviri.ml.detection.DetectorInfo {
+        val shape = sessionHolder.inputShape()
+        return com.example.panelceviri.ml.detection.DetectorInfo(
+            name = name,
+            modelAvailable = isAvailable(),
+            classLabels = listOf("bubble", "text_bubble", "text_free"),
+            inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE,
+            inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE,
+        )
+    }
+
+    /** Eski BubbleDetector arayüzü: text_free varsayılan kapalı. */
+    override suspend fun detect(bitmap: Bitmap): List<RawDetection> =
+        detect(bitmap, includeTextFree = false)
+
+    fun asconModelFile(): java.io.File = modelStore.fileFor(
+        DetectionModelRegistry.ASCON_BUBBLE,
+    )
+
+    fun isAvailable(): Boolean = runCatching {
+        asconModelFile().isFile && asconModelFile().length() > 0L
+    }.getOrDefault(false)
+
+    /**
+     * Ascon sınıf ayrımıyla algılama. `includeTextFree` kapalıyken (varsayılan)
+     * baloncuk dışı/anlatı kutuları elenir ([BubbleTextReconciler]); açıkken
+     * `text_free` kutuları FREE_TEXT olarak döner.
+     */
+    suspend fun detect(bitmap: Bitmap, includeTextFree: Boolean): List<RawDetection> =
+        mutex.withLock {
+            withContext(Dispatchers.Default) {
+                runCatching { modelStore.ensureMigrated() }
+                if (!isAvailable()) return@withContext emptyList()
+                runCatching { detectInternal(bitmap, includeTextFree) }
+                    .onFailure { throwable ->
+                        Log.w(TAG, "Ascon çıkarımı başarısız; yedeğe düşülüyor", throwable)
+                    }
+                    .getOrDefault(emptyList())
+            }
+        }
+
+    /**
+     * Açık ONNX oturumunu kapatır (model silinince/mod değişince bellekten
+     * düşürülür; Aşama 13.1).
+     */
+    suspend fun releaseSessions() {
+        mutex.withLock { sessionHolder.close() }
+    }
+
+    private suspend fun detectInternal(bitmap: Bitmap, includeTextFree: Boolean): List<RawDetection> {
+        val activeSession = ensureSession() ?: return emptyList()
+        val env = sessionHolder.environmentOrNull() ?: return emptyList()
+        val shape = sessionHolder.inputShape()
+        val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
+        val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
+        val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
+
+        val scale = min(inputWidth.toFloat() / bitmap.width, inputHeight.toFloat() / bitmap.height)
+        val scaledWidth = max(1, (bitmap.width * scale).roundToInt()).coerceAtMost(inputWidth)
+        val scaledHeight = max(1, (bitmap.height * scale).roundToInt()).coerceAtMost(inputHeight)
+        val letterboxed = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(letterboxed)
+            canvas.drawColor(Color.rgb(114, 114, 114))
+            val scaled = Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+            try {
+                // Ascon sağ/alt letterbox: görüntü sol üstte.
+                canvas.drawBitmap(scaled, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            } finally {
+                scaled.recycle()
+            }
+            val pixels = IntArray(inputWidth * inputHeight)
+            letterboxed.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
+            val plane = inputWidth * inputHeight
+            val input = FloatArray(3 * plane)
+            for (i in pixels.indices) {
+                val pixel = pixels[i]
+                // Ascon BGR 0..255 normalizasyonsuz bekler (yerel kanıt: /255 modeli öldürür).
+                input[i] = Color.blue(pixel).toFloat()
+                input[plane + i] = Color.green(pixel).toFloat()
+                input[2 * plane + i] = Color.red(pixel).toFloat()
+            }
+            val tensor = OnnxTensor.createTensor(
+                env,
+                java.nio.FloatBuffer.wrap(input),
+                longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong()),
+            )
+            try {
+                activeSession.run(mapOf(inputName to tensor)).use { results ->
+                    if (results.size() == 0) return emptyList()
+                    val flat = flattenValue(results[0].value) ?: return emptyList()
+                    // Eşik öncesi ham adaylar (tanı): tüm satırlarda obj*maxCls dağılımı.
+                    val rawRegions = AsconYoloXDecoder.decode(
+                        output = flat,
+                        sourceWidth = bitmap.width,
+                        sourceHeight = bitmap.height,
+                        scale = scale,
+                        padLeft = 0,
+                        padTop = 0,
+                        scoreThreshold = DETECTION_SCORE_FLOOR,
+                    )
+                    val reconciled = BubbleTextReconciler.reconcile(rawRegions, includeTextFree)
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        val perClass = rawRegions.groupingBy { it.kind }.eachCount()
+                        val maxScore = rawRegions.maxOfOrNull { it.score } ?: 0f
+                        Log.d(
+                            TAG,
+                            String.format(
+                                "dilim %dx%d scale=%.3f ham=%d %s maxScore=%.3f reconcile=%d textFree=%b",
+                                bitmap.width,
+                                bitmap.height,
+                                scale,
+                                rawRegions.size,
+                                perClass,
+                                maxScore,
+                                reconciled.size,
+                                includeTextFree,
+                            ),
+                        )
+                    }
+                    return reconciled.map { region ->
+                        RawDetection(
+                            box = region.box,
+                            type = when (region.kind) {
+                                com.example.panelceviri.domain.analysis.DetectionRegionKind.TEXT_FREE ->
+                                    BubbleType.FREE_TEXT
+                                else -> BubbleType.BUBBLE
+                            },
+                            detectionSource = com.example.panelceviri.domain.analysis.DetectionSource.ONNX,
+                            score = region.score,
+                        )
+                    }
+                }
+            } finally {
+                runCatching { tensor.close() }
+            }
+        } finally {
+            letterboxed.recycle()
+        }
+        @Suppress("UNREACHABLE_CODE")
+        return emptyList()
+    }
+
+    private suspend fun ensureSession(): OrtSession? {
+        val file = asconModelFile()
+        if (!file.isFile) return null
+        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        return sessionHolder.obtain(key) { file.readBytes() }
+    }
+
+    private fun flattenValue(value: Any?): FloatArray? {
+        if (value == null) return null
+        return when (value) {
+            is FloatArray -> value
+            is Array<*> -> {
+                val out = ArrayList<Float>(value.size * 8)
+                fun walk(node: Any?) {
+                    when (node) {
+                        null -> Unit
+                        is FloatArray -> node.forEach { out += it }
+                        is Array<*> -> node.forEach { walk(it) }
+                        is Number -> out += node.toFloat()
+                        else -> Unit
+                    }
+                }
+                value.forEach { walk(it) }
+                out.toFloatArray()
+            }
+            is Number -> floatArrayOf(value.toFloat())
+            else -> null
+        }
+    }
+
+    companion object {
+        private const val TAG = "AsconDetect"
+
+        const val DETECTOR_NAME = "ONNX (Ascon)"
+        const val ASCON_INPUT_SIZE = 448
+
+        /**
+         * Decoder'ın kendi alt eşiği; deposel filtre ayrıca
+         * [com.example.panelceviri.domain.analysis.DetectionPolicy.PRIMARY_CONFIDENCE]
+         * (0.40) ile yapılır. Skorlar yerel kanıtta 0..1 olasılıktır.
+         */
+        const val DETECTION_SCORE_FLOOR = 0.20f
+    }
+}

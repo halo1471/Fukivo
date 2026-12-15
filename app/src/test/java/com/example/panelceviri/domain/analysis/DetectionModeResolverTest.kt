@@ -6,6 +6,7 @@ import org.junit.Test
 /**
  * Aşama 13.2: istenen modun kurulu modele göre düşüşü (saf).
  * Eksik modelde uygulama engellenmez; en yakın çalışabilir hat seçilir.
+ * Eski ONNX modu yalnız APK asset'i varsa kalır (Baş Mimar şartı 4).
  */
 class DetectionModeResolverTest {
 
@@ -22,14 +23,26 @@ class DetectionModeResolverTest {
     }
 
     @Test
-    fun `ascon yoksa ascon arti ml kit ml kite duser`() {
+    fun `eski onnx modu asset varsa kalir yoksa ml kite duser`() {
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
-            DetectionModeResolver.resolve(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, true, false),
+            DetectionPipelineMode.ONNX_MLKIT,
+            DetectionModeResolver.resolve(DetectionPipelineMode.ONNX_MLKIT, false, false, true),
         )
         assertEquals(
             DetectionPipelineMode.MLKIT_FALLBACK,
-            DetectionModeResolver.resolve(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, false, true),
+            DetectionModeResolver.resolve(DetectionPipelineMode.ONNX_MLKIT, true, true, false),
+        )
+    }
+
+    @Test
+    fun `ascon yoksa ascon arti ml kit ml kite duser`() {
+        assertEquals(
+            DetectionPipelineMode.ASCON_MLKIT,
+            DetectionModeResolver.resolve(DetectionPipelineMode.ASCON_MLKIT, true, false),
+        )
+        assertEquals(
+            DetectionPipelineMode.MLKIT_FALLBACK,
+            DetectionModeResolver.resolve(DetectionPipelineMode.ASCON_MLKIT, false, true),
         )
     }
 
@@ -56,7 +69,7 @@ class DetectionModeResolverTest {
             DetectionModeResolver.resolve(DetectionPipelineMode.BUBBLE_PLUS_PADDLE, false, true),
         )
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             DetectionModeResolver.resolve(DetectionPipelineMode.BUBBLE_PLUS_PADDLE, true, false),
         )
         assertEquals(

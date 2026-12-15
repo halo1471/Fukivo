@@ -6,7 +6,7 @@ import com.example.panelceviri.domain.analysis.DetectionPipelineMode
  * Model kurulum planı ve güvenli mod düşüşü (Aşama 13.1, saf Kotlin).
  *
  * Aşama 13.1 hatası: "Modelleri indir" yalnız **aktif modun** istediği modeli
- * indiriyordu; varsayılan mod ([DetectionPipelineMode.BUBBLE_PLUS_MLKIT]) için
+ * indiriyordu; varsayılan mod ([DetectionPipelineMode.ASCON_MLKIT]) için
  * yalnız Ascon iniyor, Paddle modelleri hiç inmiyor ve Paddle modları kalıcı
  * olarak kilitli kalıyordu. Bu nesne eksik listesini tüm kayıt defterinden
  * üretir; silme sonrası düşüş kuralı da burada tek yerde tutulur.
@@ -33,7 +33,7 @@ object ModelInstallPlan {
 
     /**
      * Silme sonrası aktif mod artık karşılanamıyorsa güvenli düşüş:
-     * Ascon duruyorsa [DetectionPipelineMode.BUBBLE_PLUS_MLKIT], o da yoksa
+     * Ascon duruyorsa [DetectionPipelineMode.ASCON_MLKIT], o da yoksa
      * [DetectionPipelineMode.MLKIT_FALLBACK]. Mod hâlâ karşılanıyorsa korunur.
      */
     fun fallbackAfterDelete(
@@ -41,8 +41,8 @@ object ModelInstallPlan {
         installed: Set<DetectionModelKind>,
     ): DetectionPipelineMode {
         if (isSatisfied(current, installed)) return current
-        if (isSatisfied(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, installed)) {
-            return DetectionPipelineMode.BUBBLE_PLUS_MLKIT
+        if (isSatisfied(DetectionPipelineMode.ASCON_MLKIT, installed)) {
+            return DetectionPipelineMode.ASCON_MLKIT
         }
         return DetectionPipelineMode.MLKIT_FALLBACK
     }

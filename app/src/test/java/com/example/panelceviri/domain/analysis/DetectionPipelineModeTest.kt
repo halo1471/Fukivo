@@ -20,7 +20,7 @@ class DetectionPipelineModeTest {
 
     @Test
     fun `varsayilan mod ascon arti ml kit ve yedek zorlamasi kapali`() {
-        assertEquals(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, DetectionSettingsStore.DEFAULT_MODE)
+        assertEquals(DetectionPipelineMode.ASCON_MLKIT, DetectionSettingsStore.DEFAULT_MODE)
         assertFalse(DetectionSettingsStore.DEFAULT_USE_FALLBACK)
     }
 
@@ -31,7 +31,7 @@ class DetectionPipelineModeTest {
             DetectionPipelineMode.fromLegacyFallback(true),
         )
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             DetectionPipelineMode.fromLegacyFallback(false),
         )
     }
@@ -53,8 +53,8 @@ class DetectionPipelineModeTest {
         assertFalse(DetectionPipelineMode.MLKIT_FALLBACK.requiresPaddle)
         assertFalse(DetectionPipelineMode.MLKIT_FALLBACK.requiresBubbleModel)
 
-        assertTrue(DetectionPipelineMode.BUBBLE_PLUS_MLKIT.requiresBubbleModel)
-        assertFalse(DetectionPipelineMode.BUBBLE_PLUS_MLKIT.requiresPaddle)
+        assertTrue(DetectionPipelineMode.ASCON_MLKIT.requiresBubbleModel)
+        assertFalse(DetectionPipelineMode.ASCON_MLKIT.requiresPaddle)
 
         assertTrue(DetectionPipelineMode.PADDLE_GROUPED.requiresPaddle)
         assertFalse(DetectionPipelineMode.PADDLE_GROUPED.requiresBubbleModel)
@@ -73,10 +73,10 @@ class DetectionPipelineModeTest {
     @Test
     fun `parmak izi mod ve model damgasini birlikte tasir`() {
         val fingerprint = DetectionCacheFingerprint.of(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             "d73e0058b7a8",
         )
-        assertEquals("mode=BUBBLE_PLUS_MLKIT|model=d73e0058b7a8", fingerprint)
+        assertEquals("mode=ASCON_MLKIT|model=d73e0058b7a8", fingerprint)
         assertEquals(
             "mode=MLKIT_FALLBACK|model=none",
             DetectionCacheFingerprint.of(DetectionPipelineMode.MLKIT_FALLBACK, "  "),

@@ -210,6 +210,7 @@ class ReaderViewModelDownloadTest {
             translationGlossaryStore = TranslationGlossaryStore(translationDataStore),
             detectionSettingsStore = com.example.panelceviri.data.analysis.DetectionSettingsStore(appContext),
             modelStore = com.example.panelceviri.data.model.ModelStore(appContext),
+            onnxBubbleDetector = com.example.panelceviri.ml.detection.OnnxBubbleDetector(appContext),
         )
 
         viewModel.loadStream(request)

@@ -13,9 +13,7 @@ import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.DetectionSource
-import com.example.panelceviri.domain.detection.DetectionModelRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.File
 import java.nio.FloatBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,14 +26,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Cihaz içi ONNX baloncuk dedektörü.
+ * ESKİ ANA dedektör (Mod 1 "ONNX + ML Kit"): yalnız APK asset'i
+ * `assets/bubble_detector.onnx` ile çalışır (Aşama 13.2'de Ascon kodu
+ * `ml.detection.ascon.AsconBubbleDetector` paketine taşındı; bu sınıfın
+ * birebir eski davranışı korur).
  *
- * Model `assets/bubble_detector.onnx`, sınıflar `assets/bubble_labels.txt`
- * (yoksa varsayılan 0:bubble, 1:text_bubble, 2:text_free). Girdi/çıktı şekli
- * session metadata'sından okunur; YOLO `[1,4+nc,N]` / `[1,N,4+nc]` ve
- * RT-DETR-v2 (boxes/labels/scores) çıktıları desteklenir. Tek session
- * (Hilt singleton) kullanılır, çıkarım `Dispatchers.Default` üzerindedir.
- * Model yoksa sessizce boş liste döner; çağıran ML Kit yedeğine düşer.
+ * Sınıflar `assets/bubble_labels.txt` (yoksa varsayılan 0:bubble,
+ * 1:text_bubble, 2:text_free). Girdi/çıktı şekli session metadata'sından
+ * okunur; YOLO `[1,4+nc,N]` / `[1,N,4+nc]` ve RT-DETR-v2
+ * (boxes/labels/scores) çıktıları desteklenir. Tek session (Hilt singleton)
+ * kullanılır, çıkarım `Dispatchers.Default` üzerindedir. Asset yoksa sessizce
+ * boş liste döner; çağıran resolver ile ML Kit yedeğine düşer.
  */
 @Singleton
 class OnnxBubbleDetector @Inject constructor(
@@ -44,34 +45,19 @@ class OnnxBubbleDetector @Inject constructor(
 
     override val name: String = DETECTOR_NAME
 
-    private val mutex = Mutex()
-
-    private val sessionHolder = OnnxSessionHolder()
-
     @Volatile
     private var session: OrtSession? = null
 
     @Volatile
     private var environment: OrtEnvironment? = null
 
-    /** Ascon modeli `filesDir/models/` altına indirildiyse hazırdır (APK'ya gömülmez). */
-    fun asconModelFile(): File =
-        File(context.filesDir, ASCON_MODEL_DIR + File.separator + DetectionModelRegistry.ASCON_BUBBLE.fileName)
-
-    fun isAsconAvailable(): Boolean = runCatching {
-        asconModelFile().let { it.isFile && it.length() > 0L }
-    }.getOrDefault(false)
-
-    fun isModelAvailable(): Boolean = isAsconAvailable() || runCatching {
-        context.assets.open(MODEL_ASSET).close()
-        true
-    }.getOrDefault(false)
-
     /** Eski (APK asset) ONNX modeli cihazda var mı? Mod 1 kullanılabilirliği. */
     fun isLegacyAssetAvailable(): Boolean = runCatching {
         context.assets.open(MODEL_ASSET).close()
         true
     }.getOrDefault(false)
+
+    fun isModelAvailable(): Boolean = isLegacyAssetAvailable()
 
     fun classLabels(): List<String> {
         val fromFile = runCatching {
@@ -87,19 +73,13 @@ class OnnxBubbleDetector @Inject constructor(
         return parsed.ifEmpty { DEFAULT_CLASS_LABELS }
     }
 
-    override suspend fun info(): DetectorInfo = withContext(Dispatchers.IO) {
+    override suspend fun info(): DetectorInfo = withContext2 {
         val labels = classLabels()
         val available = isModelAvailable()
         if (!available) {
-            return@withContext DetectorInfo(name, false, labels, DEFAULT_INPUT_SIZE, DEFAULT_INPUT_SIZE)
+            return@withContext2 DetectorInfo(name, false, labels, DEFAULT_INPUT_SIZE, DEFAULT_INPUT_SIZE)
         }
-        val shape = runCatching {
-            if (isAsconAvailable()) {
-                ensureAsconSession()?.let { sessionHolder.inputShape() }
-            } else {
-                ensureSession()?.inputShape()
-            }
-        }.getOrNull()
+        val shape = runCatching { ensureSession()?.inputShape() }.getOrNull()
         DetectorInfo(
             name = name,
             modelAvailable = true,
@@ -109,124 +89,19 @@ class OnnxBubbleDetector @Inject constructor(
         )
     }
 
-    override suspend fun detect(bitmap: Bitmap): List<RawDetection> = detect(bitmap, includeTextFree = false)
-
-    /**
-     * Ascon sınıf ayrımıyla algılama. `includeTextFree` kapalıyken (varsayılan)
-     * baloncuk dışı/anlatı kutuları elenir ([BubbleTextReconciler]); açıkken
-     * `text_free` kutuları FREE_TEXT olarak döner.
-     */
-    suspend fun detect(bitmap: Bitmap, includeTextFree: Boolean): List<RawDetection> {
+    override suspend fun detect(bitmap: Bitmap): List<RawDetection> {
         if (!isModelAvailable()) return emptyList()
         return mutex.withLock {
             withContext(Dispatchers.Default) {
-                runCatching {
-                    if (isAsconAvailable()) {
-                        detectAscon(bitmap, includeTextFree)
-                    } else {
-                        detectLegacy(bitmap)
-                    }
-                }.getOrDefault(emptyList())
+                runCatching { detectInternal(bitmap) }.getOrDefault(emptyList())
             }
         }
     }
 
-    /**
-     * Açık ONNX oturumlarını kapatır (Aşama 13.1: model silinince bellekten
-     * düşürülür). Çalışan bir çıkarım varsa bitmesi beklenir.
-     */
-    suspend fun releaseSessions() {
-        mutex.withLock {
-            sessionHolder.close()
-            runCatching { session?.close() }
-            session = null
-            environment = null
-        }
-    }
+    private val mutex = Mutex()
 
-    private suspend fun ensureAsconSession(): OrtSession? {
-        val file = asconModelFile()
-        if (!file.isFile) return null
-        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
-        return sessionHolder.obtain(key) { file.readBytes() }
-    }
-
-    private suspend fun detectAscon(bitmap: Bitmap, includeTextFree: Boolean): List<RawDetection> {
-        val activeSession = ensureAsconSession() ?: return emptyList()
-        val env = sessionHolder.environmentOrNull() ?: return emptyList()
-        val shape = sessionHolder.inputShape()
-        val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
-        val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: ASCON_INPUT_SIZE
-        val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
-
-        val scale = min(inputWidth.toFloat() / bitmap.width, inputHeight.toFloat() / bitmap.height)
-        val scaledWidth = max(1, (bitmap.width * scale).roundToInt()).coerceAtMost(inputWidth)
-        val scaledHeight = max(1, (bitmap.height * scale).roundToInt()).coerceAtMost(inputHeight)
-        val letterboxed = Bitmap.createBitmap(inputWidth, inputHeight, Bitmap.Config.ARGB_8888)
-        try {
-            val canvas = Canvas(letterboxed)
-            canvas.drawColor(Color.rgb(114, 114, 114))
-            val scaled = Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
-            try {
-                // Ascon sağ/alt letterbox: görüntü sol üstte.
-                canvas.drawBitmap(scaled, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-            } finally {
-                scaled.recycle()
-            }
-            val pixels = IntArray(inputWidth * inputHeight)
-            letterboxed.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
-            val plane = inputWidth * inputHeight
-            val input = FloatArray(3 * plane)
-            for (i in pixels.indices) {
-                val pixel = pixels[i]
-                // Ascon BGR 0..255 normalizasyonsuz bekler.
-                input[i] = Color.blue(pixel).toFloat()
-                input[plane + i] = Color.green(pixel).toFloat()
-                input[2 * plane + i] = Color.red(pixel).toFloat()
-            }
-            val tensor = OnnxTensor.createTensor(
-                env,
-                FloatBuffer.wrap(input),
-                longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong()),
-            )
-            try {
-                activeSession.run(mapOf(inputName to tensor)).use { results ->
-                    if (results.size() == 0) return emptyList()
-                    val flat = flattenValue(results[0].value) ?: return emptyList()
-                    val regions = AsconYoloXDecoder.decode(
-                        output = flat,
-                        sourceWidth = bitmap.width,
-                        sourceHeight = bitmap.height,
-                        scale = scale,
-                        padLeft = 0,
-                        padTop = 0,
-                    )
-                    val reconciled = BubbleTextReconciler.reconcile(regions, includeTextFree)
-                    return reconciled.map { region ->
-                        RawDetection(
-                            box = region.box,
-                            type = when (region.kind) {
-                                com.example.panelceviri.domain.analysis.DetectionRegionKind.TEXT_FREE ->
-                                    BubbleType.FREE_TEXT
-                                else -> BubbleType.BUBBLE
-                            },
-                            detectionSource = DetectionSource.ONNX,
-                            score = region.score,
-                        )
-                    }
-                }
-            } finally {
-                runCatching { tensor.close() }
-            }
-        } finally {
-            letterboxed.recycle()
-        }
-        @Suppress("UNREACHABLE_CODE")
-        return emptyList()
-    }
-
-    private fun detectLegacy(bitmap: Bitmap): List<RawDetection> =
-        detectInternal(bitmap)
+    private suspend fun withContext2(block: suspend () -> DetectorInfo): DetectorInfo =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
 
     private fun detectInternal(bitmap: Bitmap): List<RawDetection> {
         val activeSession = ensureSession() ?: return emptyList()
@@ -495,8 +370,6 @@ class OnnxBubbleDetector @Inject constructor(
         const val MODEL_ASSET = "bubble_detector.onnx"
         const val LABELS_ASSET = "bubble_labels.txt"
         const val DEFAULT_INPUT_SIZE = 640
-        const val ASCON_INPUT_SIZE = 448
-        const val ASCON_MODEL_DIR = "models"
         const val MIN_BOX_PX = 8
         const val INTRA_OP_THREADS = 2
         const val INTER_OP_THREADS = 1

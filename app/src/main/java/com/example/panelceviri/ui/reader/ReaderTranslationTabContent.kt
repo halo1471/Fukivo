@@ -56,7 +56,7 @@ fun ReaderTranslationTabContent(
     onRenderLayerModeChange: (com.example.panelceviri.domain.render.RenderLayerMode) -> Unit = {},
     onLiveAutoTranslateChange: (Boolean) -> Unit = {},
     /** Aşama 13.1: algılama modu seçimi (Ayarlar ile aynı store). */
-    detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+    detectionPipelineMode: DetectionPipelineMode = DetectionPipelineMode.ASCON_MLKIT,
     detectionModeInstallable: Map<DetectionPipelineMode, Boolean> = emptyMap(),
     includeTextFree: Boolean = false,
     onDetectionPipelineModeChange: (DetectionPipelineMode) -> Unit = {},
@@ -132,10 +132,11 @@ fun ReaderTranslationTabContent(
             }
         }
         Text(
-            text = if (detectionPipelineMode.requiresPaddle) {
-                "Paddle det/rec kullanılır; modeller eksikse yedeğe düşülür. Eksik indirme: Ayarlar > Çeviri > Algılama."
-            } else {
-                "Modeller Ayarlar > Çeviri > Algılama bölümünden indirilir."
+            text = when {
+                detectionPipelineMode.requiresPaddle -> "Paddle det/rec kullanılır; modeller eksikse yedeğe düşülür. Eksik indirme: Ayarlar > Çeviri > Algılama."
+                detectionPipelineMode.requiresLegacyOnnxAsset && (detectionModeInstallable[detectionPipelineMode] != true) ->
+                    "APK içinde eski ONNX modeli yok; ML Kit yedeği çalışır."
+                else -> "Modeller Ayarlar > Çeviri > Algılama bölümünden indirilir."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -40,7 +40,7 @@ data class DetectionSettings(
  * [DetectionPipelineMode] ayarına göç eder:
  * - Anahtar yoksa güvenli varsayılan [DetectionSettingsStore.DEFAULT_MODE].
  * - Eski `true` -> [DetectionPipelineMode.MLKIT_FALLBACK].
- * - Eski `false` -> [DetectionPipelineMode.BUBBLE_PLUS_MLKIT] (Ascon modeli
+ * - Eski `false` -> [DetectionPipelineMode.ASCON_MLKIT] (Ascon modeli
  *   yoksa çalışma anında ML Kit yedeğine düşülür; uygulama engellenmez).
  *
  * Yeni anahtar yazıldıktan sonra eski anahtar yalnızca geriye dönük yedek
@@ -109,7 +109,7 @@ class DetectionSettingsStore @Inject constructor(
          * Varsayılan mod: Ascon baloncuk modeli + ML Kit OCR. Ascon indirilmediyse
          * çalışma anında ML Kit yedeğine düşülür (uygulama engellenmez).
          */
-        val DEFAULT_MODE: DetectionPipelineMode = DetectionPipelineMode.BUBBLE_PLUS_MLKIT
+        val DEFAULT_MODE: DetectionPipelineMode = DetectionPipelineMode.ASCON_MLKIT
 
         /** Saf çözümleme: DataStore testlerinde ve göçte doğrudan kullanılır. */
         fun resolve(preferences: Preferences): DetectionSettings {

@@ -24,7 +24,7 @@ class DetectionSettingsStoreTest {
     @Test
     fun `anahtar yoksa varsayilan mod ve text_free kapali`() {
         val resolved = DetectionSettingsStore.resolve(mutablePreferencesOf())
-        assertEquals(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, resolved.pipelineMode)
+        assertEquals(DetectionPipelineMode.ASCON_MLKIT, resolved.pipelineMode)
         assertEquals(DetectionSettingsStore.DEFAULT_MODE, resolved.pipelineMode)
         assertFalse(resolved.includeTextFree)
     }
@@ -38,7 +38,7 @@ class DetectionSettingsStoreTest {
     @Test
     fun `eski false degeri ascon arti ml kit moduna eslenir`() {
         val resolved = DetectionSettingsStore.resolve(mutablePreferencesOf(legacyKey to false))
-        assertEquals(DetectionPipelineMode.BUBBLE_PLUS_MLKIT, resolved.pipelineMode)
+        assertEquals(DetectionPipelineMode.ASCON_MLKIT, resolved.pipelineMode)
     }
 
     @Test
@@ -70,6 +70,24 @@ class DetectionSettingsStoreTest {
         )
         assertFalse(
             DetectionSettingsStore.resolve(mutablePreferencesOf(textFreeKey to false)).includeTextFree,
+        )
+    }
+
+    @Test
+    fun `eski 132 kaydi ascon moduna eslenir`() {
+        // Aşama 13.1/13.2'de depolanan "BUBBLE_PLUS_MLKIT" kaydı Ascon moduna taşınır.
+        val resolved = DetectionSettingsStore.resolve(
+            mutablePreferencesOf(modeKey to DetectionPipelineMode.LEGACY_BUBBLE_PLUS_MLKIT),
+        )
+        assertEquals(DetectionPipelineMode.ASCON_MLKIT, resolved.pipelineMode)
+    }
+
+    @Test
+    fun `bes mod tanimli`() {
+        assertEquals(5, DetectionPipelineMode.entries.size)
+        assertTrue(DetectionPipelineMode.ONNX_MLKIT.requiresLegacyOnnxAsset)
+        assertTrue(
+            DetectionPipelineMode.entries.filter { it.requiresPaddle }.size == 2,
         )
     }
 }

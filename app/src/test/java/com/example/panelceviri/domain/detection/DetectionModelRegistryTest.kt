@@ -49,7 +49,7 @@ class DetectionModelRegistryTest {
         assertTrue(DetectionModelRegistry.requiredFor(DetectionPipelineMode.MLKIT_FALLBACK).isEmpty())
         assertEquals(
             listOf(DetectionModelRegistry.ASCON_BUBBLE),
-            DetectionModelRegistry.requiredFor(DetectionPipelineMode.BUBBLE_PLUS_MLKIT),
+            DetectionModelRegistry.requiredFor(DetectionPipelineMode.ASCON_MLKIT),
         )
         assertEquals(
             listOf(

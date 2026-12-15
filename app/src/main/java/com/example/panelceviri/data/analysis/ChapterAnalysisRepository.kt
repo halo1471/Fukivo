@@ -118,6 +118,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val stitchDao: StitchedBubbleDao,
     private val pageReviewDao: PageReviewDao,
     private val onnxDetector: OnnxBubbleDetector,
+    private val asconDetector: com.example.panelceviri.ml.detection.ascon.AsconBubbleDetector,
     private val ocrEngine: MlKitOcrEngine,
     private val paddleOcr: PaddleOcrEngine,
     private val sliceProcessor: PageSliceProcessor,
@@ -374,35 +375,44 @@ class ChapterAnalysisRepository @Inject constructor(
         val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
         val sourceLang = resolveSourceLang()
 
-        // Aşama 13.2: 4 modlu gerçek hat. Eksik modelde DetectionModeResolver
+        // Aşama 13.2: 5 modlu gerçek hat. Eksik modelde DetectionModeResolver
         // çalışabilir moda düşürür (uygulama engellenmez); düşüş loglanır.
         val requestedMode = detectionSettings.pipelineModeNow()
         val includeTextFree = detectionSettings.includeTextFreeNow()
-        val asconReady = onnxDetector.isAsconAvailable()
+        val asconReady = runCatching { asconDetector.isAvailable() }.getOrDefault(false)
         val paddleReady = runCatching { paddleOcr.isAvailable() }.getOrDefault(false)
-        val effectiveMode = DetectionModeResolver.resolve(requestedMode, asconReady, paddleReady)
+        val legacyAssetReady = runCatching { onnxDetector.isLegacyAssetAvailable() }.getOrDefault(false)
+        val effectiveMode = DetectionModeResolver.resolve(
+            requestedMode,
+            asconReady,
+            paddleReady,
+            legacyAssetReady,
+        )
         if (effectiveMode != requestedMode) {
             Log.w(
                 TAG,
                 "Algılama modu düştü: istenen=$requestedMode etkin=$effectiveMode " +
-                    "(Ascon=$asconReady, Paddle=$paddleReady)",
+                    "(Ascon=$asconReady, Paddle=$paddleReady, eskiONNX=$legacyAssetReady)",
             )
         }
-        // Mod değişince açık ONNX oturumları bırakılır (13.2).
+        // Mod değişince açık ONNX oturumları bırakılır (izolasyon; 13.2).
         if (lastEffectiveMode != null && lastEffectiveMode != effectiveMode) {
             runCatching { paddleOcr.release() }
-            runCatching { onnxDetector.releaseSessions() }
+            runCatching { asconDetector.releaseSessions() }
         }
         lastEffectiveMode = effectiveMode
+        val useLegacyOnnx = effectiveMode == DetectionPipelineMode.ONNX_MLKIT
         val useAscon = effectiveMode.requiresBubbleModel
         val usePaddleGrouped = effectiveMode == DetectionPipelineMode.PADDLE_GROUPED
         val usePaddleBubble = effectiveMode == DetectionPipelineMode.BUBBLE_PLUS_PADDLE
         val fallbackActive = effectiveMode == DetectionPipelineMode.MLKIT_FALLBACK
         val detectorName = when (effectiveMode) {
             DetectionPipelineMode.MLKIT_FALLBACK -> "ML Kit (yedek)"
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT -> "${OnnxBubbleDetector.DETECTOR_NAME} (Ascon)"
+            DetectionPipelineMode.ONNX_MLKIT -> OnnxBubbleDetector.DETECTOR_NAME
+            DetectionPipelineMode.ASCON_MLKIT -> OnnxBubbleDetector.DETECTOR_NAME + " (Ascon)"
             DetectionPipelineMode.PADDLE_GROUPED -> "PaddleOCR (gruplu)"
-            DetectionPipelineMode.BUBBLE_PLUS_PADDLE -> "${OnnxBubbleDetector.DETECTOR_NAME} (Ascon + Paddle)"
+            DetectionPipelineMode.BUBBLE_PLUS_PADDLE ->
+                OnnxBubbleDetector.DETECTOR_NAME + " (Ascon + Paddle)"
         }
 
         val fallbackDetector = if (fallbackActive) {
@@ -420,20 +430,23 @@ class ChapterAnalysisRepository @Inject constructor(
             null
         }
         val primaryDetector: BubbleDetector? = when {
-            useAscon -> onnxDetector
+            useAscon -> asconDetector
+            useLegacyOnnx -> onnxDetector
             usePaddleGrouped -> null // Paddle hatları paddleOcr üzerinden çalışır
             else -> fallbackDetector
         }
 
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
+        var slicesLoaded = 0
         try {
             val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
+            slicesLoaded = slices.size
             try {
                 for (slice in slices) {
                     currentCoroutineContext().ensureActive()
                     val detectedRaws = when {
                         usePaddleGrouped -> paddleGroupedRaws(slice.bitmap)
-                        useAscon -> onnxDetector.detect(slice.bitmap, includeTextFree)
+                        useAscon -> asconDetector.detect(slice.bitmap, includeTextFree)
                         else -> primaryDetector!!.detect(slice.bitmap)
                     }
                     val filteredRaws = if (useAscon) {
@@ -516,6 +529,7 @@ class ChapterAnalysisRepository @Inject constructor(
 
         val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
         val ocrResults = mutableListOf<DetectedBubble>()
+        var ocrEmptyCount = 0
         val deadline = startedAt + PAGE_OCR_BUDGET_MS
         for (candidate in withoutManualOverlaps) {
             currentCoroutineContext().ensureActive()
@@ -535,8 +549,23 @@ class ChapterAnalysisRepository @Inject constructor(
                     usePaddleOcr = effectiveMode.requiresPaddle,
                 )
             }
-            if (finished == null) continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
+            if (finished == null) {
+                ocrEmptyCount++
+                continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
+            }
             ocrResults += finished
+        }
+
+        // Tanısal özet (Sorun 2 kanıt toplama): kutu sayıları + OCR boş oranı.
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            val perSource = (ocrResults + manualPreserved)
+                .groupingBy { it.detectionSource }.eachCount()
+            Log.d(
+                TAG,
+                "sayfa $pageIndex mod=$effectiveMode dilim=${slicesLoaded} " +
+                    "aday=${withoutManualOverlaps.size} ocrBos=$ocrEmptyCount $perSource " +
+                    "süre=${System.currentTimeMillis() - startedAt}ms",
+            )
         }
 
         val combined = DetectionPostProcessor.assignReadingOrder(ocrResults + manualPreserved)

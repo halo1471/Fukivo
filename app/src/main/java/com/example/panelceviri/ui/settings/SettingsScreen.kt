@@ -187,6 +187,8 @@ fun SettingsScreen(
                     pipelineMode.requiresPaddle && modeInstallable[pipelineMode] != true ->
                         "Paddle modelleri hazır değil; eksik model yedeğe düşüyor (aşağıdan indirin)."
                     pipelineMode.requiresPaddle -> "Aktif: ${pipelineMode.displayName} (Paddle det/rec)"
+                    pipelineMode.requiresLegacyOnnxAsset && modeInstallable[pipelineMode] != true ->
+                        "APK içinde eski ONNX modeli yok; ML Kit yedeği çalışır."
                     pipelineMode.requiresBubbleModel && modeInstallable[pipelineMode] != true ->
                         "Ascon modeli indirilmedi (yedek kullanılıyor)."
                     else -> "Aktif: ${pipelineMode.displayName}"

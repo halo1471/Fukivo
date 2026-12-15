@@ -1,4 +1,4 @@
-package com.example.panelceviri.ml.detection
+package com.example.panelceviri.ml.detection.ascon
 
 import com.example.panelceviri.domain.analysis.DetectionRegion
 import com.example.panelceviri.domain.analysis.DetectionRegionKind

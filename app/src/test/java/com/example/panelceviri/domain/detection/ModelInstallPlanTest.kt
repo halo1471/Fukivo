@@ -49,13 +49,13 @@ class ModelInstallPlanTest {
         assertTrue(ModelInstallPlan.isSatisfied(DetectionPipelineMode.MLKIT_FALLBACK, emptySet()))
         assertTrue(
             ModelInstallPlan.isSatisfied(
-                DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+                DetectionPipelineMode.ASCON_MLKIT,
                 setOf(DetectionModelKind.ASCON_BUBBLE),
             ),
         )
         assertFalse(
             ModelInstallPlan.isSatisfied(
-                DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+                DetectionPipelineMode.ASCON_MLKIT,
                 emptySet(),
             ),
         )
@@ -79,7 +79,7 @@ class ModelInstallPlanTest {
     @Test
     fun `ascon silinince ascon arti ml kit moduna duser`() {
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             ModelInstallPlan.fallbackAfterDelete(
                 DetectionPipelineMode.BUBBLE_PLUS_PADDLE,
                 setOf(DetectionModelKind.ASCON_BUBBLE),
@@ -103,12 +103,12 @@ class ModelInstallPlanTest {
         assertEquals(
             DetectionPipelineMode.MLKIT_FALLBACK,
             ModelInstallPlan.fallbackAfterDelete(
-                DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+                DetectionPipelineMode.ASCON_MLKIT,
                 emptySet(),
             ),
         )
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             ModelInstallPlan.fallbackAfterDelete(
                 DetectionPipelineMode.PADDLE_GROUPED,
                 setOf(DetectionModelKind.ASCON_BUBBLE),
@@ -119,9 +119,9 @@ class ModelInstallPlanTest {
     @Test
     fun `ilgisiz silme aktif modu degistirmez`() {
         assertEquals(
-            DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+            DetectionPipelineMode.ASCON_MLKIT,
             ModelInstallPlan.fallbackAfterDelete(
-                DetectionPipelineMode.BUBBLE_PLUS_MLKIT,
+                DetectionPipelineMode.ASCON_MLKIT,
                 setOf(DetectionModelKind.ASCON_BUBBLE),
             ),
         )

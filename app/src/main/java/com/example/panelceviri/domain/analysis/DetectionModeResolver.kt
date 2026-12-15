@@ -7,6 +7,8 @@ package com.example.panelceviri.domain.analysis
  * düşer ve çağıran düşüşü loglar:
  * - Ascon yoksa baloncuk isteyen modlar Paddle'a (varsa) ya da ML Kit'e düşer.
  * - Paddle yoksa Paddle isteyen modlar Ascon'a (varsa) ya da ML Kit'e düşer.
+ * - Eski ONNX asset'i yoksa [ONNX_MLKIT] logla [MLKIT_FALLBACK]'a düşer
+ *   (Baş Mimar şartı 4).
  */
 object DetectionModeResolver {
 
@@ -14,11 +16,18 @@ object DetectionModeResolver {
         requested: DetectionPipelineMode,
         asconInstalled: Boolean,
         paddleInstalled: Boolean,
+        onnxAssetAvailable: Boolean = true,
     ): DetectionPipelineMode = when (requested) {
         DetectionPipelineMode.MLKIT_FALLBACK -> DetectionPipelineMode.MLKIT_FALLBACK
-        DetectionPipelineMode.BUBBLE_PLUS_MLKIT ->
+        DetectionPipelineMode.ONNX_MLKIT ->
+            if (onnxAssetAvailable) {
+                DetectionPipelineMode.ONNX_MLKIT
+            } else {
+                DetectionPipelineMode.MLKIT_FALLBACK
+            }
+        DetectionPipelineMode.ASCON_MLKIT ->
             if (asconInstalled) {
-                DetectionPipelineMode.BUBBLE_PLUS_MLKIT
+                DetectionPipelineMode.ASCON_MLKIT
             } else {
                 DetectionPipelineMode.MLKIT_FALLBACK
             }
@@ -31,7 +40,7 @@ object DetectionModeResolver {
         DetectionPipelineMode.BUBBLE_PLUS_PADDLE -> when {
             asconInstalled && paddleInstalled -> DetectionPipelineMode.BUBBLE_PLUS_PADDLE
             paddleInstalled -> DetectionPipelineMode.PADDLE_GROUPED
-            asconInstalled -> DetectionPipelineMode.BUBBLE_PLUS_MLKIT
+            asconInstalled -> DetectionPipelineMode.ASCON_MLKIT
             else -> DetectionPipelineMode.MLKIT_FALLBACK
         }
     }
