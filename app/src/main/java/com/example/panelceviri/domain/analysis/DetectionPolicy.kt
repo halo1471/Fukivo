@@ -44,6 +44,12 @@ object DetectionPolicy {
         val text = ocrText?.trim().orEmpty()
         if (text.isBlank()) return true
         val letters = text.count { it.isLetter() }
+        // Tur 1 kalan: en az 2 harf içeren kısa meşru satırlar ("MY CARD.", "OH.")
+        // bu kapıyla elenmez; tek glif gürültüsü ("rn", "??") ve harf oranı
+        // bozuk metinler elenir. İki harfli token'larda sesli zorunluluğu
+        // ("rn" gibi sessiz glif çiftlerini korurken "OH"/"NO"yu korur).
+        val hasVowel = text.any { it in "aeiouAEIOU" }
+        if (letters >= 2 && letterRatio(text) >= 0.5f && (letters > 2 || hasVowel)) return false
         return letters < 3 || letterRatio(text) < 0.5f
     }
 

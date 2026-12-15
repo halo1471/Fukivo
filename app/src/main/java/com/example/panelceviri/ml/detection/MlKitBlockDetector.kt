@@ -103,8 +103,14 @@ class MlKitBlockDetector(
                 },
             )
             merged.mapNotNull { block ->
-                if (block.box.width < MIN_WIDTH_PX || block.box.height < MIN_HEIGHT_PX) return@mapNotNull null
-                if (DetectionPolicy.letterRatio(block.text) < MIN_LETTER_RATIO) return@mapNotNull null
+                if (block.box.width < MIN_WIDTH_PX || block.box.height < MIN_HEIGHT_PX) {
+                    android.util.Log.d("MlKitBlock", "satır elendi (boyut): ${block.box} '${block.text}'")
+                    return@mapNotNull null
+                }
+                if (DetectionPolicy.letterRatio(block.text) < MIN_LETTER_RATIO) {
+                    android.util.Log.d("MlKitBlock", "satır elendi (harf-oranı): ${block.box} '${block.text}'")
+                    return@mapNotNull null
+                }
                 RawDetection(
                     box = block.box,
                     type = com.example.panelceviri.domain.analysis.BubbleType.FREE_TEXT,
@@ -253,6 +259,47 @@ class MlKitBlockDetector(
         fun luminanceOf(pixel: Int): Float =
             0.299f * Color.red(pixel) + 0.587f * Color.green(pixel) + 0.114f * Color.blue(pixel)
 
+        /**
+         * Kutu içi baskın zemin özeti (medyan lum/varyans/doygunluk).
+         * FREE_TEXT adaylarının BUBBLE'a güvenli yükseltme kapısında kullanılır:
+         * yalnız düz açık baloncuk zemini (lum>=165, varyans<55, sat<0.25) geçer.
+         */
+        fun dominantInside(
+            pixels: IntArray,
+            width: Int,
+            height: Int,
+            box: BubbleBox,
+        ): BgStats? {
+            if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+            val x0 = box.left.coerceIn(0, width - 1)
+            val x1 = box.right.coerceIn(x0 + 1, width)
+            val y0 = box.top.coerceIn(0, height - 1)
+            val y1 = box.bottom.coerceIn(y0 + 1, height)
+            if (x1 <= x0 || y1 <= y0) return null
+            val lums = mutableListOf<Float>()
+            val sats = mutableListOf<Float>()
+            for (y in y0 until y1 step 2) {
+                for (x in x0 until x1 step 2) {
+                    val pixel = pixels[y * width + x]
+                    lums += luminanceOf(pixel)
+                    val r = Color.red(pixel).toFloat()
+                    val g = Color.green(pixel).toFloat()
+                    val b = Color.blue(pixel).toFloat()
+                    val maxC = maxOf(r, g, b)
+                    sats += if (maxC > 1f) (maxC - minOf(r, g, b)) / maxC else 0f
+                }
+            }
+            if (lums.isEmpty()) return null
+            val medianLum = lums.sorted()[lums.size / 2]
+            val near = lums.filter { kotlin.math.abs(it - medianLum) <= 40f }
+            val meanL = near.sumOf { it.toDouble() } / near.size
+            val variance = kotlin.math.sqrt(
+                near.sumOf { (it - meanL) * (it - meanL) } / near.size,
+            ).toFloat()
+            val medianSat = sats.sorted()[sats.size / 2]
+            return BgStats(medianLum, variance, medianSat)
+        }
+
         data class BgStats(val lum: Float, val variance: Float, val saturation: Float)
 
         /**
@@ -358,7 +405,9 @@ class MlKitBlockDetector(
             val gapBottom = lower.top - 1
             if (gapBottom < gapTop || gapTop < 0 || gapBottom >= height) return false
             val gapHeight = gapBottom - gapTop + 1
-            val inset = maxOf(3, (gapHeight * 0.25f).toInt())
+            // Tur 1 derin inset: satır kenarlarına yakın glif/ascender taçları
+            // sahte bariyer üretmesin diye orta bandın kenarları daha derinden kesilir.
+            val inset = maxOf(2, (gapHeight * 0.35f).toInt())
             val yTop = gapTop + inset
             val yBottom = gapBottom - inset
             if (yBottom < yTop) return false

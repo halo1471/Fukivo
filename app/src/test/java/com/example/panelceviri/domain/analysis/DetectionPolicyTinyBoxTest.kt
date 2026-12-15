@@ -42,4 +42,13 @@ class DetectionPolicyTinyBoxTest {
         assertFalse(DetectionPolicy.isTinyImplausibleBox(box(47, 80), hasBubbleRegion = false, ocrText = "rn"))
         assertFalse(DetectionPolicy.isTinyImplausibleBox(box(200, 23), hasBubbleRegion = false, ocrText = "rn"))
     }
+
+    @Test
+    fun `tur1 bolgesiz kisa mesru satirlar korunur`() {
+        // "MY CARD." (7 harf) ve "OH." (2 harf, harf orani yeterli) elenmez.
+        assertFalse(DetectionPolicy.isTinyImplausibleBox(box(44, 20), hasBubbleRegion = false, ocrText = "MY CARD."))
+        assertFalse(DetectionPolicy.isTinyImplausibleBox(box(30, 18), hasBubbleRegion = false, ocrText = "OH."))
+        assertTrue(DetectionPolicy.isTinyImplausibleBox(box(30, 18), hasBubbleRegion = false, ocrText = "I?"))
+        assertTrue(DetectionPolicy.isTinyImplausibleBox(box(30, 18), hasBubbleRegion = false, ocrText = "O?"))
+    }
 }

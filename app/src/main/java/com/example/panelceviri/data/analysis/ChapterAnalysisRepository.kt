@@ -594,7 +594,8 @@ class ChapterAnalysisRepository @Inject constructor(
             bubbles = combined.sortedBy { it.readingOrder },
             diagnosticSummary = when {
                 useAscon -> asconDetector.diagnosticSummary()
-                useLegacyOnnx -> onnxDetector.diagnosticSummary()
+                useLegacyOnnx -> onnxDetector.diagnosticSummary() +
+                    " rescueAktif=${if (rescueDetector != null) "evet" else "hayır"}"
                 else -> ""
             },
         )
@@ -745,11 +746,19 @@ class ChapterAnalysisRepository @Inject constructor(
 
         // FALLBACK ipucu şüpheliyse (örn. "BE 60 SURE", "I5") hızlı yolu atla:
         // kırpma OCR'ı + 2. geçiş varyantları rakam gürültüsüne karşı aday seçer.
-        val hintSuspicious = candidate.detectionSource == DetectionSource.FALLBACK &&
+        // Tur 1 kalan: FALLBACK/MLKIT_RESCUE hint'leri dilim OCR'ından gelir;
+        // körüne kullanılmazlar — şüphede kırpım OCR'ı + 2. geçiş koşar.
+        val fallbackLikeSource = candidate.detectionSource == DetectionSource.FALLBACK ||
+            candidate.detectionSource == DetectionSource.MLKIT_RESCUE
+        val hintSuspicious = fallbackLikeSource &&
             hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
         // Paddle hatlarında (13.2) hint zaten Rec çıktısıdır; ONNX kaynaklı
         // dolu hint de hızlı yoldan geçer (Ascon hint'i her zaman null'dur).
         var paddleEnclosed: Boolean? = null
+        // FREE_TEXT -> BUBBLE güvenli yükseltme (Tur 1 kalan): geniş pencerede
+        // kontur + iç zemin (lum>=165, varyans<55, sat<0.25) birlikte aranır;
+        // koşul sağlanmazsa aday FREE_TEXT kalır ve text_free kapısından elenir.
+        var freeTextPromoted: Boolean? = null
         if (hint?.textHint != null && !hintSuspicious &&
             (candidate.detectionSource != DetectionSource.ONNX || hint.textHint.isNotBlank())
         ) {
@@ -770,6 +779,16 @@ class ChapterAnalysisRepository @Inject constructor(
                 if (enclosed) regionPresent = true
             } else if (hint.paddleGrouped) {
                 paddleEnclosed = true
+            }
+            if (candidate.effectiveType == BubbleType.FREE_TEXT && !regionPresent && fallbackLikeSource) {
+                val enclosed = verifyBubbleEnclosure(
+                    candidate.box,
+                    pagePath,
+                    pageWidth,
+                    pageHeight,
+                ) && hasFlatLightInterior(candidate.box, pagePath)
+                freeTextPromoted = enclosed
+                if (enclosed) regionPresent = true
             }
         } else {
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
@@ -800,6 +819,14 @@ class ChapterAnalysisRepository @Inject constructor(
                                 (padded.top + if (scaleY > 0f) y / scaleY else y.toFloat()).toInt()
                         }
                     }
+                }
+                // Tur 1 kalan: FREE_TEXT adayının içi düz açık baloncuk zemini
+                // ise bölge kanıtı sayılır (yükseltme kararı sonda uygulanır).
+                if (!regionPresent && candidate.effectiveType == BubbleType.FREE_TEXT &&
+                    fallbackLikeSource && hasFlatLightInterior(candidate.box, pagePath)
+                ) {
+                    regionPresent = true
+                    freeTextPromoted = true
                 }
                 regionPoints = regionPagePoints
 
@@ -886,11 +913,28 @@ class ChapterAnalysisRepository @Inject constructor(
             Log.d(TAG, "Paddle FREE_TEXT elendi (text_free kapalı): box=${candidate.box} text='$cleaned'")
             return null
         }
+        // FREE_TEXT -> BUBBLE güvenli yükseltme (Tur 1 kalan): kontur + düz
+        // açık iç zemin birlikte kanıtlanırsa tip BUBBLE olur; aksi hâlde
+        // aday FREE_TEXT kalır ve text_free kapısından elenir (siyah kartvizit,
+        // tahta menü, neon tabela ASLA yükseltilmez).
+        val resolvedFreeTextType: BubbleType? = if (
+            freeTextPromoted == true && candidate.effectiveType == BubbleType.FREE_TEXT
+        ) {
+            BubbleType.BUBBLE
+        } else {
+            null
+        }
+        if (resolvedFreeTextType == null && freeTextPromoted == false &&
+            candidate.effectiveType == BubbleType.FREE_TEXT && !includeTextFree && fallbackLikeSource
+        ) {
+            Log.d(TAG, "FREE_TEXT elendi (text_free kapalı, yükseltme yok): box=${candidate.box} text='$cleaned'")
+            return null
+        }
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
 
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
-            type = paddleResolvedType
+            type = resolvedFreeTextType ?: paddleResolvedType
                 ?: if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
             manualType = candidate.manualType,
             ocrText = cleaned.ifBlank { null },
@@ -924,6 +968,27 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
             },
         )
+    }
+
+    /**
+     * Kutu içinin düz açık baloncuk zemini olup olmadığını söyler:
+     * baskın lum >= 165, varyans < 55, doygunluk < 0.25. Siyah kartvizit,
+     * koyu menü ve renkli neon bu kapıdan geçemez (Tur 1 şartı 2).
+     */
+    private suspend fun hasFlatLightInterior(
+        box: com.example.panelceviri.domain.analysis.BubbleBox,
+        pagePath: String,
+    ): Boolean {
+        val crop = sliceProcessor.crop(pagePath, box) ?: return false
+        return try {
+            val pixels = IntArray(crop.width * crop.height)
+            crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
+            val stats = MlKitBlockDetector.dominantInside(pixels, crop.width, crop.height, box)
+                ?: return false
+            stats.lum >= 165f && stats.variance < 55f && stats.saturation < 0.25f
+        } finally {
+            crop.recycle()
+        }
     }
 
     /**

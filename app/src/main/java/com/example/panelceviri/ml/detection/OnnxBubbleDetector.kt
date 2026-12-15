@@ -133,6 +133,22 @@ class OnnxBubbleDetector @Inject constructor(
     @Volatile
     private var lastError: String? = null
 
+    /** Son oturum bilgisi (OK veya hata sınıfı+mesajı). */
+    @Volatile
+    private var sessionState: String? = null
+
+    /** İlk girdinin adı+şekli (cihazda tanı satırına yazılır). */
+    @Volatile
+    private var inputInfo: String? = null
+
+    /** Eşik öncesi ham aday sayısı (score>0.05). */
+    @Volatile
+    private var rawAbove005 = 0
+
+    /** Eşik üstü (0.20) aday sayısı. */
+    @Volatile
+    private var aboveThreshold = 0
+
     /** Yeni sayfa taraması öncesi sayaçları sıfırlar. */
     fun resetDiagnostics() {
         synchronized(this) {
@@ -141,14 +157,21 @@ class OnnxBubbleDetector @Inject constructor(
             rawCandidates = 0
             maxScoreOverall = 0f
             lastError = null
+            sessionState = null
+            inputInfo = null
+            rawAbove005 = 0
+            aboveThreshold = 0
         }
     }
 
-    /** Yüklenen kaynak + dilim/aday/maxScore özeti ya da hata metni (UI'da aynen). */
+    /** Tam tanı özeti: kaynak/oturum/girdi/dilim/hamAday/eşikÜstü/maxScore/sonuç. */
     fun diagnosticSummary(): String {
-        val counts = "kaynak=${loadedSource ?: "yok"} dilim=$sliceCount " +
-            "aday=$rawCandidates maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)}"
+        val session = sessionState ?: if (lastError != null) "Hata" else "yok"
         val error = lastError
+        val counts = "kaynak=${loadedSource ?: "yok"} oturum=$session " +
+            "girdi=${inputInfo ?: "yok"} dilim=$sliceCount hamAday(>0.05)=$rawAbove005 " +
+            "eşikÜstü=$aboveThreshold aday=$rawCandidates " +
+            "maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)}"
         return if (error != null) "Hata: $error ($counts)" else "ONNX tanı: $counts"
     }
 
@@ -162,6 +185,11 @@ class OnnxBubbleDetector @Inject constructor(
         val inputWidth = shape.getOrNull(3)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
         val inputHeight = shape.getOrNull(2)?.takeIf { it > 0 } ?: DEFAULT_INPUT_SIZE
         val inputName = activeSession.inputInfo.keys.firstOrNull() ?: return emptyList()
+        if (inputInfo == null) {
+            val shapeText = shape.joinToString(",")
+            inputInfo = "$inputName [$shapeText]"
+        }
+        if (sessionState == null) sessionState = "OK"
         // RT-DETR-v2 (ogkalu) çift girdi ister: images + orig_target_sizes [W,H]
         // ve resmi ön-işleme 640x640 STRETCH'tir (letterbox değil). Yalnız bu
         // imzaya sahip session'da devreye girer; tek girdili eski YOLO yolu
@@ -254,6 +282,7 @@ class OnnxBubbleDetector @Inject constructor(
                     )
                     sliceCount++
                     rawCandidates += parsed.size
+                    aboveThreshold += parsed.size
                     parsed.maxOfOrNull { it.score }?.let { sliceMax ->
                         if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
                     }
@@ -315,6 +344,8 @@ class OnnxBubbleDetector @Inject constructor(
         }
 
         fun addCandidate(cx: Float, cy: Float, w: Float, h: Float, score: Float, classIndex: Int, xywh: Boolean) {
+            // Tanı: eşik öncesi ham aday sayacı (score>0.05).
+            if (score > 0.05f) rawAbove005++
             if (score < DetectionPolicy.RESCUE_CONFIDENCE) return
             val x1: Float
             val y1: Float
@@ -477,7 +508,7 @@ class OnnxBubbleDetector @Inject constructor(
                 loadedSource = if (fromAsset) {
                     "asset:$MODEL_ASSET"
                 } else {
-                    legacyModelFile().absolutePath
+                    "dosya:${legacyModelFile().absolutePath}"
                 }
                 // Pil optimizasyonu (#56): ONNX iş parçacığı sayısını sınırla.
                 val options = OrtSession.SessionOptions()
@@ -488,6 +519,7 @@ class OnnxBubbleDetector @Inject constructor(
                 if (throwable !is kotlinx.coroutines.CancellationException) {
                     lastError =
                         "${throwable.javaClass.simpleName}: ${throwable.message ?: "bilinmeyen hata"}"
+                    sessionState = "Hata:${throwable.javaClass.simpleName}"
                     android.util.Log.w(TAG, "ONNX oturumu kurulamadı", throwable)
                 }
             }.getOrNull()

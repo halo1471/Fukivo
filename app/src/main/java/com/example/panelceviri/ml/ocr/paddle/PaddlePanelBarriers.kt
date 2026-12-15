@@ -226,4 +226,45 @@ object PaddlePanelBarriers {
         val b = (pixel and 0xFF).toFloat()
         return 0.299f * r + 0.587f * g + 0.114f * b
     }
+
+    /**
+     * Kutu içi baskın zemin: piksellerin medyan lum/varyans/doygunluk özeti.
+     * FREE_TEXT -> BUBBLE yükseltme kapısında kullanılır (yalnız düz açık
+     * baloncuk zemini kabul edilir).
+     */
+    fun dominantInside(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        box: BubbleBox,
+    ): BgStats? {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        val x0 = box.left.coerceIn(0, width - 1)
+        val x1 = box.right.coerceIn(x0 + 1, width)
+        val y0 = box.top.coerceIn(0, height - 1)
+        val y1 = box.bottom.coerceIn(y0 + 1, height)
+        if (x1 <= x0 || y1 <= y0) return null
+        val lums = mutableListOf<Float>()
+        val sats = mutableListOf<Float>()
+        for (y in y0 until y1 step 2) {
+            for (x in x0 until x1 step 2) {
+                val pixel = pixels[y * width + x]
+                lums += luminanceOf(pixel)
+                val r = (pixel shr 16 and 0xFF).toFloat()
+                val g = (pixel shr 8 and 0xFF).toFloat()
+                val b = (pixel and 0xFF).toFloat()
+                val maxC = maxOf(r, g, b)
+                sats += if (maxC > 1f) (maxC - minOf(r, g, b)) / maxC else 0f
+            }
+        }
+        if (lums.isEmpty()) return null
+        val medianLum = lums.sorted()[lums.size / 2]
+        val near = lums.filter { abs(it - medianLum) <= 40f }
+        val meanL = near.sumOf { it.toDouble() } / near.size
+        val variance = sqrt(
+            near.sumOf { (it - meanL) * (it - meanL) } / near.size,
+        ).toFloat()
+        val medianSat = sats.sorted()[sats.size / 2]
+        return BgStats(medianLum, variance, medianSat)
+    }
 }

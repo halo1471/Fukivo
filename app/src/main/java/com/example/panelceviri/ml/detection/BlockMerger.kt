@@ -54,6 +54,9 @@ object BlockMerger {
     /** Garantili yol dikey boşluk çarpanı (tek satır yüksekliğine göre). */
     const val GUARANTEED_GAP_FACTOR = 2.2f
 
+    /** Aynı blok + düz açık zeminlerde dikey aralık toleransı (Tur 1 kalan). */
+    const val WIDE_SAME_BLOCK_GAP_FACTOR = 2.8f
+
     /** Yatay örtüşme oranı alt sınırı (min genişliğe göre). */
     const val MIN_OVERLAP_RATIO = 0.38f
 
@@ -114,7 +117,7 @@ object BlockMerger {
             val bothLight = (last.bgLum ?: 0f) >= 170f && (line.bgLum ?: 0f) >= 170f
             val sameBlockIndex = last.blockIndex >= 0 && last.blockIndex == line.blockIndex
             val sameBlockLightRelax = sameBlockIndex &&
-                (last.bgLum ?: 0f) >= 100f && (line.bgLum ?: 0f) >= 100f &&
+                (last.bgLum ?: 0f) >= 80f && (line.bgLum ?: 0f) >= 80f &&
                 (last.bgSaturation ?: 0f) < 0.35f && (line.bgSaturation ?: 0f) < 0.35f
             val compatibleRelaxed = compatible || sameBlockLightRelax || bothLight
             val pairAvgHeight = ((last.box.height + line.box.height) / 2f).coerceAtLeast(1f)
@@ -125,8 +128,15 @@ object BlockMerger {
             // 2.2 katını aşmıyorsa, zeminleri uyumluysa birleşir (Aşama 13:
             // aynı blok artık sınırsız boşluğu ve uyumsuz zemini aşamaz).
             val minPairHeight = min(last.box.height, line.box.height).toFloat().coerceAtLeast(1f)
+            // Tur 1 kalan: aynı blok + iki taraf da düz açık zeminli (lum>=170,
+            // sat<0.25) ise bariyer yokken tolerans 2.8x (geniş aralıklı beyaz
+            // baloncuk satırları tek kutuda birleşir; bariyer CHATTER/neonu ayırır).
+            val bothFlatLight = (last.bgLum ?: 0f) >= 170f && (line.bgLum ?: 0f) >= 170f &&
+                (last.bgSaturation ?: 0f) < 0.25f && (line.bgSaturation ?: 0f) < 0.25f
+            val wideSameBlockGap = sameBlockIndex && bothFlatLight &&
+                dy <= WIDE_SAME_BLOCK_GAP_FACTOR * minPairHeight
             val sameBlock = sameBlockIndex &&
-                compatibleRelaxed && dy <= GUARANTEED_GAP_FACTOR * minPairHeight
+                compatibleRelaxed && (dy <= GUARANTEED_GAP_FACTOR * minPairHeight || wideSameBlockGap)
             // Bloklar arası kısa satır: küçük satırın merkezi geniş satırın
             // aralığındaysa, dy küçükse ve zeminler açık/uyumlu ise birleşir.
             val crossBlockShort = compatibleRelaxed && isCrossBlockShortMerge(last, line, dy)

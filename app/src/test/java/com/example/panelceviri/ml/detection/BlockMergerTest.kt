@@ -224,6 +224,26 @@ class BlockMergerTest {
     }
 
     @Test
+    fun `tur1 genis aralıklı ayni blok duz acik zeminde 2_8 toleransla birlesir`() {
+        // dy = 64, minH = 24 -> 2.2x=52.8 yetmez; 2.8x=67.2 birleştirir.
+        fun flat(text: String, top: Int) = TextLineBox(
+            text, BubbleBox(100, top, 400, top + 24),
+            bgLum = 250f, bgVariance = 5f, bgSaturation = 0f, blockIndex = 0,
+        )
+        val blocks = BlockMerger.merge(
+            listOf(flat("I'M", 100), flat("GOOD AT READING", 188), flat("PEOPLE", 276)),
+        )
+        assertEquals(1, blocks.size)
+        assertEquals(3, blocks[0].lines.size)
+
+        // dy = 80 > 67.2: yine de ayrı bloklar (sınır korunur).
+        val far = BlockMerger.merge(
+            listOf(flat("I'M", 100), flat("GOOD AT READING", 204)),
+        )
+        assertEquals(2, far.size)
+    }
+
+    @Test
     fun `tur1 mor CHATTER ve neon tabela baloncukla birlesmez`() {
         val bubbleTop = TextLineBox(
             "OH, YOU'RE HER", BubbleBox(120, 200, 380, 224),
