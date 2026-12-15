@@ -983,8 +983,12 @@ class ChapterAnalysisRepository @Inject constructor(
         return try {
             val pixels = IntArray(crop.width * crop.height)
             crop.getPixels(pixels, 0, crop.width, 0, 0, crop.width, crop.height)
-            val stats = MlKitBlockDetector.dominantInside(pixels, crop.width, crop.height, box)
-                ?: return false
+            val stats = MlKitBlockDetector.dominantInside(
+                pixels,
+                crop.width,
+                crop.height,
+                com.example.panelceviri.domain.analysis.BubbleBox.of(0, 0, crop.width, crop.height),
+            ) ?: return false
             stats.lum >= 165f && stats.variance < 55f && stats.saturation < 0.25f
         } finally {
             crop.recycle()

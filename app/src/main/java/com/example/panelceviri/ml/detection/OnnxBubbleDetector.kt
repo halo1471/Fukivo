@@ -149,10 +149,21 @@ class OnnxBubbleDetector @Inject constructor(
     @Volatile
     private var aboveThreshold = 0
 
-    /** Yeni sayfa taraması öncesi sayaçları sıfırlar. */
+    /** İşlem öncesi ham max skor (eşik filtresi öncesi gözlem). */
+    @Volatile
+    private var rawMaxScore = 0f
+
+    /** Son çalışmada okunan çıktı tensörü sayısı. */
+    @Volatile
+    private var lastOutputsCount = 0
+
+    /** İlk çıktının tür+şekli (cihaz tanısında gösterilir). */
+    @Volatile
+    private var outputShapeText: String? = null
+
+    /** Yeni sayfa taraması öncesi sayaçları sıfırlar (loadedSource korunur). */
     fun resetDiagnostics() {
         synchronized(this) {
-            loadedSource = null
             sliceCount = 0
             rawCandidates = 0
             maxScoreOverall = 0f
@@ -161,6 +172,9 @@ class OnnxBubbleDetector @Inject constructor(
             inputInfo = null
             rawAbove005 = 0
             aboveThreshold = 0
+            rawMaxScore = 0f
+            lastOutputsCount = 0
+            outputShapeText = null
         }
     }
 
@@ -171,7 +185,9 @@ class OnnxBubbleDetector @Inject constructor(
         val counts = "kaynak=${loadedSource ?: "yok"} oturum=$session " +
             "girdi=${inputInfo ?: "yok"} dilim=$sliceCount hamAday(>0.05)=$rawAbove005 " +
             "eşikÜstü=$aboveThreshold aday=$rawCandidates " +
-            "maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)}"
+            "maxScore=${String.format(java.util.Locale.US, "%.3f", maxScoreOverall)} " +
+            "rawMax=${String.format(java.util.Locale.US, "%.3f", rawMaxScore)} " +
+            "outputs=$lastOutputsCount ilkÇıktı=${outputShapeText ?: "yok"}"
         return if (error != null) "Hata: $error ($counts)" else "ONNX tanı: $counts"
     }
 
@@ -263,8 +279,15 @@ class OnnxBubbleDetector @Inject constructor(
                                 ?.shape?.map { it.toInt() } ?: emptyList()
                         }
                         val name = outputNames.getOrNull(index) ?: "output$index"
-                        val flat = flattenValue(value.value)
-                        if (flat != null && outputShape.isNotEmpty()) {
+                        val flat = if (value is OnnxTensor) {
+                            readTensorValues(value)
+                        } else {
+                            flattenValue(value.value)
+                        }
+                        if (flat == null) {
+                            lastError = "Çıktı okunamadı: $name (${value.javaClass.simpleName})"
+                            android.util.Log.w(TAG, lastError ?: "bilinmeyen hata")
+                        } else if (outputShape.isNotEmpty()) {
                             outputs += NamedTensor(name, outputShape, flat)
                         }
                     }
@@ -283,8 +306,10 @@ class OnnxBubbleDetector @Inject constructor(
                     sliceCount++
                     rawCandidates += parsed.size
                     aboveThreshold += parsed.size
+                    lastOutputsCount = outputs.size
                     parsed.maxOfOrNull { it.score }?.let { sliceMax ->
                         if (sliceMax > maxScoreOverall) maxScoreOverall = sliceMax
+                        if (sliceMax > rawMaxScore) rawMaxScore = sliceMax
                     }
                     return parsed
                 }
@@ -455,6 +480,36 @@ class OnnxBubbleDetector @Inject constructor(
             }
         }
         return candidates
+    }
+
+    /**
+     * Çıktı tensörünü doğrudan tampon üzerinden okur (boxing'siz, ORT 1.20 uyumlu).
+     * Float/Long/Int tamponları sırayla denenir; okunamazsa lastError yazılır.
+     * İlk çıktının şekli/türü tanı için saklanır.
+     */
+    private fun readTensorValues(tensor: OnnxTensor): FloatArray? {
+        val info = tensor.info
+        if (outputShapeText == null) {
+            val shapeText = info?.shape?.joinToString(",") ?: "?"
+            val typeName = info?.type?.name ?: "?"
+            outputShapeText = "$typeName [$shapeText]"
+        }
+        return runCatching {
+            val floatBuffer = tensor.floatBuffer.duplicate()
+            FloatArray(floatBuffer.remaining()).also { floatBuffer.get(it) }
+        }.onFailure {
+            lastError = "FloatBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
+        }.getOrNull() ?: runCatching {
+            val longBuffer = tensor.longBuffer.duplicate()
+            FloatArray(longBuffer.remaining()) { longBuffer.get().toFloat() }
+        }.onFailure {
+            lastError = "LongBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
+        }.getOrNull() ?: runCatching {
+            val intBuffer = tensor.intBuffer.duplicate()
+            FloatArray(intBuffer.remaining()) { intBuffer.get().toFloat() }
+        }.onFailure {
+            lastError = "IntBuffer okunamadı: ${it.javaClass.simpleName}: ${it.message}"
+        }.getOrNull() ?: flattenValue(runCatching { tensor.value }.getOrNull())
     }
 
     private fun flattenValue(value: Any?): FloatArray? {
