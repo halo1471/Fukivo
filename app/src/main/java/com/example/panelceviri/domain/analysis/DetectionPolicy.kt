@@ -34,15 +34,19 @@ object DetectionPolicy {
         val sorted = boxes.sortedWith(compareBy({ it.top }, { it.left }))
         val groups = mutableListOf<BubbleBox>()
         var current = sorted[0]
+        var lastHeight = sorted[0].height
         for (box in sorted.drop(1)) {
             val gap = box.top - current.bottom
-            val threshold = maxOf(32, current.height / 2)
+            // Eşik birleşimin boyuna değil son bloğun boyuna bakar: küçük baskı
+            // satırları büyüdükçe eşiği şişirip baloncuk metnini yutmasın.
+            val threshold = maxOf(20, lastHeight)
             if (gap <= threshold) {
                 current = current.unionWith(box)
             } else {
                 groups += current
                 current = box
             }
+            lastHeight = box.height
         }
         groups += current
         return groups

@@ -77,6 +77,24 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `ipucu gruplama uzak kucuk baski blogunu ayri lob sayar`() {
+        // Kartvizit satırları (küçük bloklar) ile baloncuk metni arasındaki
+        // boşluk, son bloğun boyunu aşar; tek grupta birleşmemelidir.
+        val groups = DetectionPolicy.groupHintBoxes(
+            listOf(
+                BubbleBox(100, 100, 300, 114),
+                BubbleBox(100, 120, 320, 134),
+                BubbleBox(100, 140, 320, 154),
+                BubbleBox(100, 160, 320, 174),
+                BubbleBox(100, 200, 320, 260),
+            ),
+        )
+        assertEquals(2, groups.size)
+        assertEquals(BubbleBox(100, 100, 320, 174), groups[0])
+        assertEquals(BubbleBox(100, 200, 320, 260), groups[1])
+    }
+
+    @Test
     fun `ipucu gruplama yakin satirlari birlestirir uzak lobu ayirir`() {
         val groups = DetectionPolicy.groupHintBoxes(
             listOf(

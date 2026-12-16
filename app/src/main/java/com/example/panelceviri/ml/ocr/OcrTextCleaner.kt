@@ -17,6 +17,11 @@ object OcrTextCleaner {
     /** Aynı token bu kadar ardışık tekrarlarsa koşu tek tokene iner. */
     private const val RUN_COLLAPSE_MIN = 6
 
+    /** Telefon yer tutucusu (XXXX) veya e-posta içeren iletişim baskı satırı. */
+    private val CONTACT_LINE = Regex(
+        "(?i)XXXX|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+    )
+
     /** Gerçek harf+rakam birleşimleri: onarılmaz, şüpheli sayılmaz. */
     private val protectedMixedTokens = setOf("3D", "4K", "A1", "R2D2", "COVID19", "5TH", "1ST")
 
@@ -38,7 +43,20 @@ object OcrTextCleaner {
             }
             deduped += line
         }
-        return deduped.joinToString("\n").trim()
+        // Baskı iletişim satırları (telefon yer tutucu / e-posta) baloncuk
+        // metniyle aynı kırpımda okunduysa elenir; metin kalmazsa dokunulmaz.
+        val contentLines = deduped.filter { it.isNotBlank() }
+        val withoutContact = deduped.filter { line ->
+            line.isBlank() || !CONTACT_LINE.containsMatchIn(line)
+        }
+        val filtered = if (contentLines.size > 1 &&
+            withoutContact.any { it.isNotBlank() }
+        ) {
+            withoutContact
+        } else {
+            deduped
+        }
+        return filtered.joinToString("\n").trim()
     }
 
     private fun cleanLine(line: String): String {

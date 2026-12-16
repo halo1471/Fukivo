@@ -88,6 +88,17 @@ class OcrTextCleanerTest {
     }
 
     @Test
+    fun `iletisim baskisi satirlari baskin baloncuk metninde elenir`() {
+        val raw = "010-XXXX-XXXX\nswoo1022@wshotel.co.kr\nSHE IS THE CEO...!"
+        assertEquals("SHE IS THE CEO...!", OcrTextCleaner.clean(raw))
+        // Tek başına iletişim bilgisi korunur (baloncuk metni kalmazsa eleme yok).
+        assertEquals(
+            "swoo1022@wshotel.co.kr",
+            OcrTextCleaner.clean("swoo1022@wshotel.co.kr"),
+        )
+    }
+
+    @Test
     fun `bos ve null metin bos dondurur`() {
         assertEquals("", OcrTextCleaner.clean(null))
         assertEquals("", OcrTextCleaner.clean("   "))
