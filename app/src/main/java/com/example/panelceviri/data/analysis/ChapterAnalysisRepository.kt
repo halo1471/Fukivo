@@ -629,6 +629,11 @@ class ChapterAnalysisRepository @Inject constructor(
         // kırpma OCR'ı + 2. geçiş varyantları rakam gürültüsüne karşı aday seçer.
         val hintSuspicious = candidate.detectionSource == DetectionSource.FALLBACK &&
             hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
+        // Kırpımdan arka plan istatistiği (ipucu yoksa hayalet filtre için).
+        var cropBgLum: Float? = null
+        var cropBgVariance: Float? = null
+        var cropBgSaturation: Float? = null
+        var cropFgSaturation: Float? = null
         if (hint?.textHint != null && !hintSuspicious && candidate.detectionSource != DetectionSource.ONNX) {
             rawText = hint.textHint
             confidence = null
@@ -652,6 +657,24 @@ class ChapterAnalysisRepository @Inject constructor(
                     ((candidate.box.right - padded.left) * scaleX).toInt(),
                     ((candidate.box.bottom - padded.top) * scaleY).toInt(),
                 ).clampTo(crop.width, crop.height)
+
+                // Zemin istatistiği maskeleme ÖNCESİ kırpımdan: ipucu istatistiği
+                // yoksa tabela/kartvizit gibi zemin yazıları da elenebilsin.
+                runCatching {
+                    val cropPixels = IntArray(crop.width * crop.height)
+                    crop.getPixels(cropPixels, 0, crop.width, 0, 0, crop.width, crop.height)
+                    val stats = MlKitBlockDetector.sampleRingBackground(
+                        cropPixels, crop.width, crop.height, localBox,
+                    )
+                    if (stats != null) {
+                        cropBgLum = stats.lum
+                        cropBgVariance = stats.variance
+                        cropBgSaturation = stats.saturation
+                        cropFgSaturation = MlKitBlockDetector.sampleForegroundSaturation(
+                            cropPixels, crop.width, crop.height, localBox, stats.lum,
+                        )
+                    }
+                }
 
                 // Kenar maskesi izole: hata OCR'ı engellemez. Maske yalnız hedef
                 // dikdörtgeninin DIŞINDA boyanır; kenara değen harf silinmez.
@@ -806,12 +829,12 @@ class ChapterAnalysisRepository @Inject constructor(
             // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
             isIgnored = candidate.isIgnored || DetectionPolicy.shouldIgnoreBackgroundText(
                 hasBubbleRegion = contourVerified,
-                bgVariance = statsHint?.bgVariance,
-                bgSaturation = statsHint?.bgSaturation,
+                bgVariance = statsHint?.bgVariance ?: cropBgVariance,
+                bgSaturation = statsHint?.bgSaturation ?: cropBgSaturation,
                 boxWidth = candidate.box.width,
                 boxHeight = candidate.box.height,
-                bgLum = statsHint?.bgLum,
-                fgSaturation = statsHint?.fgSaturation,
+                bgLum = statsHint?.bgLum ?: cropBgLum,
+                fgSaturation = statsHint?.fgSaturation ?: cropFgSaturation,
                 pageWidthPx = pageWidth,
                 maxLineHeightPx = maxLineHeight,
             ).also { ignored ->

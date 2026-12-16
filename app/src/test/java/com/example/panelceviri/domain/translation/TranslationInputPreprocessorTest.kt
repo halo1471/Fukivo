@@ -83,6 +83,33 @@ class TranslationInputPreprocessorTest {
     }
 
     @Test
+    fun `cumle sonu parcasi ayni cumlenin tekrarini kaldirir`() {
+        val result = TranslationInputPreprocessor.cleanupResponse(
+            "Sadece kendi kendime konusuyordum, ama sen sasirdin. Ama sen sasirdin.",
+            targetLanguage = "tr",
+        )
+        assertEquals("Sadece kendi kendime konusuyordum, ama sen sasirdin.", result)
+    }
+
+    @Test
+    fun `virgullu ayni yan cumle tekrarı kaldirilir kisa tekrar korunur`() {
+        assertEquals(
+            "Yani onun agabeyiyle evlisin.",
+            TranslationInputPreprocessor.cleanupResponse(
+                "Yani onun agabeyiyle evlisin, yani onun agabeyiyle evlisin.",
+                targetLanguage = "tr",
+            ),
+        )
+        assertEquals(
+            "Geliyorum, geliyorum!",
+            TranslationInputPreprocessor.cleanupResponse(
+                "Geliyorum, geliyorum!",
+                targetLanguage = "tr",
+            ),
+        )
+    }
+
+    @Test
     fun `yapay etiket uretilmez`() {
         val result = TranslationInputPreprocessor.preprocess("ONE TWO THREE")
         assertFalse(result.contains("[[PC_B_"))

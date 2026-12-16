@@ -150,19 +150,55 @@ object TranslationInputPreprocessor {
         }
         val tail = text.substring(start).trim()
         if (tail.isNotEmpty()) sentences += tail
-        if (sentences.size < 2) return text
+        if (sentences.size < 2) return dedupeRepeatedClauses(text)
         val kept = mutableListOf<String>()
         for (sentence in sentences) {
             val previous = kept.lastOrNull()
             val wordCount = sentence.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-            if (previous != null && wordCount >= 4 &&
-                sentence.equals(previous, ignoreCase = true)
-            ) {
-                continue
+            if (previous != null && wordCount >= 3) {
+                val normalized = sentence.lowercase().trimEnd('.', '!', '?', '…')
+                val prevNormalized = previous.lowercase().trimEnd('.', '!', '?', '…')
+                // Aynı cümle tekrarı veya önceki cümlenin kuyruk tekrarı (örn.
+                // "…ama sen şaşırdın. Ama sen şaşırdın.") elenir.
+                if (normalized == prevNormalized || prevNormalized.contains(normalized)) {
+                    continue
+                }
             }
             kept += sentence
         }
-        return kept.joinToString(" ")
+        return dedupeRepeatedClauses(kept.joinToString(" "))
+    }
+
+    /**
+     * Virgülle ayrılmış ardışık aynı yan cümleleri tekilleştirir (örn.
+     * "yani onun ağabeyiyle evlisin, yani onun ağabeyiyle evlisin"). Kısa
+     * tekrarlar korunur.
+     */
+    private fun dedupeRepeatedClauses(text: String): String {
+        if (!text.contains(',')) return text
+        val clauses = text.split(", ")
+        if (clauses.size < 2) return text
+        val kept = mutableListOf<String>()
+        fun normalized(value: String): String =
+            value.lowercase().trim().trimEnd('.', '!', '?', '…')
+        for (clause in clauses) {
+            val previous = kept.lastOrNull()
+            val wordCount = clause.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+            if (previous != null && wordCount >= 3 &&
+                normalized(clause) == normalized(previous)
+            ) {
+                // Düşen parçanın cümle sonu işareti korunur.
+                val tail = clause.takeLastWhile { it in ".!?…" }
+                if (tail.isNotEmpty() &&
+                    previous.lastOrNull() !in listOf('.', '!', '?', '…')
+                ) {
+                    kept[kept.lastIndex] = previous + tail
+                }
+                continue
+            }
+            kept += clause
+        }
+        return kept.joinToString(", ")
     }
 
     /** Satırdaki harflerin en az %80'i büyük harf mi? (OCR durum gürültüsüne dayanıklı). */
