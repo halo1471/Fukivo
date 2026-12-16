@@ -752,6 +752,27 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `dikenli baloncukta siki kutudaki metin govdesi maskelenir`() {
+        val w = 80
+        val h = 80
+        val pixels = canvas(w, h)
+        // Dikenli/dolgu cerceve: kalin halka.
+        ring(pixels, w, BubbleBox(8, 8, 72, 72), thickness = 6)
+        // Siki metin kutusu ortada; harf govdeleri kutu kenarina deger.
+        fillRect(pixels, w, BubbleBox(32, 36, 38, 42), black)
+        fillRect(pixels, w, BubbleBox(39, 36, 45, 42), black)
+        fillRect(pixels, w, BubbleBox(46, 36, 52, 42), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(28, 32, 52, 48), onnxBubble = true),
+        )
+
+        assertTrue("siki kutu harfi maskelenmeli", masked(result, w, 35, 39))
+        assertFalse("kalin cerceve korunmali", masked(result, w, 8, 40))
+    }
+
+    @Test
     fun `kenar bandina degen harf govdesi cerceve sayilmaz maskelenir`() {
         // Sıkı kutu: harf kutu üst kenarına değer ama çerçeve (halka) dışarıdadır.
         val w = 60

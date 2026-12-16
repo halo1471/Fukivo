@@ -562,13 +562,18 @@ class ChapterAnalysisRepository @Inject constructor(
                 // Yok sayılan lob (tabela/kartvizit baskısı) gruba girmez; tek
                 // kalan gerçek lob tekil baloncuk olarak çevrilir/yerleştirilir.
                 .filter { !it.isIgnored }
-            if (finished.size < 2) continue
+            val groupId = lobeGroupId(BubbleId.stableId(pagePath, parent.box))
+            if (finished.size < 2) {
+                // Eski taramadan kalan grup kalıntısı parçaları tutsak etmesin.
+                stitchDao.delete(groupId)
+                continue
+            }
             val combinedText = finished.mapNotNull { it.ocrText }.joinToString("\n")
             if (combinedText.isBlank()) continue
             val rawCombined = finished.mapNotNull { it.ocrRawText }.joinToString("\n")
             stitchDao.upsert(
                 StitchedBubbleEntity(
-                    groupId = lobeGroupId(BubbleId.stableId(pagePath, parent.box)),
+                    groupId = groupId,
                     chapterId = chapterId,
                     partsJson = json.encodeToString(
                         finished.map { part ->
@@ -1056,11 +1061,15 @@ class ChapterAnalysisRepository @Inject constructor(
         // cleanupDuplicateStitches(!isManual): manuel dikişler korunur.
         // "lobe-" grupları analizde üretilir; parçası kalmayan yetim lob silinir.
         val bubbleIds = bubbles.map { it.id }.toSet()
+        val ignoredIds = bubbles.filter { it.isIgnored }.map { it.id }.toSet()
         for ((entity, parts) in existingStitches) {
             val isLobe = entity.groupId.startsWith("lobe-")
             if (!entity.isManual && !entity.isApproved && !isLobe) {
                 stitchDao.delete(entity.groupId)
             } else if (isLobe && parts.any { it.bubbleId !in bubbleIds }) {
+                stitchDao.delete(entity.groupId)
+            } else if (isLobe && parts.any { it.bubbleId in ignoredIds }) {
+                // Baskı lobu artık yok sayılıyorsa eski grup kalıntısı da düşer.
                 stitchDao.delete(entity.groupId)
             }
         }
