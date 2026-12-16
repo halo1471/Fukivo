@@ -77,7 +77,7 @@ class TranslationInputPreprocessorTest {
             TranslationInputPreprocessor.cleanupResponse(repeated, targetLanguage = "tr"),
         )
         assertEquals(
-            "Hayir! Hayir!",
+            "Hayir!",
             TranslationInputPreprocessor.cleanupResponse("Hayir! Hayir!", targetLanguage = "tr"),
         )
     }

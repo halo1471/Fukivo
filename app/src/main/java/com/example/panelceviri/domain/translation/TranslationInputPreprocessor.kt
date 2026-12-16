@@ -155,12 +155,14 @@ object TranslationInputPreprocessor {
         for (sentence in sentences) {
             val previous = kept.lastOrNull()
             val wordCount = sentence.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-            if (previous != null && wordCount >= 3) {
+            if (previous != null) {
                 val normalized = sentence.lowercase().trimEnd('.', '!', '?', '…')
                 val prevNormalized = previous.lowercase().trimEnd('.', '!', '?', '…')
                 // Aynı cümle tekrarı veya önceki cümlenin kuyruk tekrarı (örn.
                 // "…ama sen şaşırdın. Ama sen şaşırdın.") elenir.
-                if (normalized == prevNormalized || prevNormalized.contains(normalized)) {
+                if (normalized == prevNormalized ||
+                    (wordCount >= 3 && prevNormalized.contains(normalized))
+                ) {
                     continue
                 }
             }
