@@ -752,24 +752,65 @@ class InpaintPixelCoreTest {
     }
 
     @Test
-    fun `dikenli baloncukta siki kutudaki metin govdesi maskelenir`() {
-        val w = 80
-        val h = 80
+    fun `genis dikenli baloncuk kutusunda halka korunur harfler maskelenir`() {
+        val w = 100
+        val h = 100
         val pixels = canvas(w, h)
-        // Dikenli/dolgu cerceve: kalin halka.
-        ring(pixels, w, BubbleBox(8, 8, 72, 72), thickness = 6)
-        // Siki metin kutusu ortada; harf govdeleri kutu kenarina deger.
-        fillRect(pixels, w, BubbleBox(32, 36, 38, 42), black)
-        fillRect(pixels, w, BubbleBox(39, 36, 45, 42), black)
-        fillRect(pixels, w, BubbleBox(46, 36, 52, 42), black)
+        ring(pixels, w, BubbleBox(10, 10, 90, 90), thickness = 3)
+        fillRect(pixels, w, BubbleBox(38, 42, 44, 48), black)
+        fillRect(pixels, w, BubbleBox(48, 42, 54, 48), black)
+        fillRect(pixels, w, BubbleBox(58, 42, 64, 48), black)
 
         val result = InpaintPixelCore.compute(
             pixels, w, h,
-            InpaintCoreParams(bubbleRect = BubbleBox(28, 32, 52, 48), onnxBubble = true),
+            InpaintCoreParams(bubbleRect = BubbleBox(8, 8, 92, 92), onnxBubble = true),
         )
 
-        assertTrue("siki kutu harfi maskelenmeli", masked(result, w, 35, 39))
-        assertFalse("kalin cerceve korunmali", masked(result, w, 8, 40))
+        assertTrue("harf maskelenmeli", masked(result, w, 41, 45))
+        assertFalse("halka korunmali", masked(result, w, 10, 50))
+    }
+
+    @Test
+    fun `kirpim kenari kesik dikenli baloncukta harf maskelenir`() {
+        // Kırpım konturu keser: kenarlarda diken parçaları, ortada sıkı kutu harfleri.
+        val w = 72
+        val h = 48
+        val pixels = canvas(w, h)
+        fillRect(pixels, w, BubbleBox(0, 0, 6, 20), black)
+        fillRect(pixels, w, BubbleBox(66, 28, 72, 48), black)
+        fillRect(pixels, w, BubbleBox(20, 18, 26, 24), black)
+        fillRect(pixels, w, BubbleBox(28, 18, 34, 24), black)
+        fillRect(pixels, w, BubbleBox(36, 18, 42, 24), black)
+        fillRect(pixels, w, BubbleBox(20, 28, 26, 34), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(16, 14, 48, 38), onnxBubble = true),
+        )
+
+        assertTrue("harf govdesi maskelenmeli", masked(result, w, 23, 21))
+        assertTrue("alt satir maskelenmeli", masked(result, w, 23, 31))
+    }
+
+    @Test
+    fun `dikenli baloncukta siki kutudaki metin govdesi maskelenir`() {
+        // Gercek kirpim: siki kutu + 12px pay, kontur kirpim disinda.
+        val w = 72
+        val h = 48
+        val pixels = canvas(w, h)
+        fillRect(pixels, w, BubbleBox(20, 18, 26, 24), black)
+        fillRect(pixels, w, BubbleBox(28, 18, 34, 24), black)
+        fillRect(pixels, w, BubbleBox(36, 18, 42, 24), black)
+        fillRect(pixels, w, BubbleBox(20, 28, 26, 34), black)
+        fillRect(pixels, w, BubbleBox(28, 28, 34, 34), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(16, 14, 48, 38), onnxBubble = true),
+        )
+
+        assertTrue("siki kutu harfi maskelenmeli", masked(result, w, 23, 21))
+        assertTrue("alt satir harfi maskelenmeli", masked(result, w, 31, 31))
     }
 
     @Test

@@ -76,8 +76,12 @@ object DetectionPostProcessor {
                 val ioa = keeper.box.intersectionOverSmallerArea(candidate.box)
                 if (ioa < NESTED_CONTAINED_IOA) return@any false
                 val textsMatch = BubbleNormalizer.isNestedTextMatch(keeper.ocrText, candidate.ocrText)
-                val eitherBlank = keeper.ocrText.isNullOrBlank() || candidate.ocrText.isNullOrBlank()
-                textsMatch || eitherBlank
+                val keeperBlank = keeper.ocrText.isNullOrBlank()
+                val candidateBlank = candidate.ocrText.isNullOrBlank()
+                // Boş metinli koruyucu, metinli adayı ezmez (kurtarma kutusu
+                // başlık kutusu içinde yaşasın); metinsiz aday yine elenir.
+                if (keeperBlank && !candidateBlank) return@any false
+                textsMatch || candidateBlank
             }
             if (!nested) kept += candidate
         }

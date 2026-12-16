@@ -79,6 +79,27 @@ class DetectionPostProcessorTest {
     }
 
     @Test
+    fun `bos metinli buyuk kutu metinli kurtarma kutusunu ezmez`() {
+        // ONNX başlık kutusu (OCR boş) ile içindeki metinli kurtarma kutusu:
+        // kurtarma, boş koruyucu yüzünden elenmemeli.
+        val giant = bubble(
+            id = "giant",
+            box = BubbleBox(0, 0, 400, 300),
+            score = 0.8f,
+            text = null,
+        )
+        val rescue = bubble(
+            id = "rescue",
+            box = BubbleBox(100, 180, 300, 260),
+            source = DetectionSource.MLKIT_RESCUE,
+            score = 0.25f,
+            text = "I'M HER NEW SISTER-IN-LAW",
+        )
+        val result = DetectionPostProcessor.eliminateNested(listOf(rescue, giant), 800, 1000)
+        assertEquals(listOf("giant", "rescue"), result.map { it.id }.sorted())
+    }
+
+    @Test
     fun `okuma sirasi satir toleransi icinde sol sag ve ust alt`() {
         val lower = bubble("lower", BubbleBox(300, 400, 500, 500))
         val right = bubble("right", BubbleBox(400, 110, 600, 210))
