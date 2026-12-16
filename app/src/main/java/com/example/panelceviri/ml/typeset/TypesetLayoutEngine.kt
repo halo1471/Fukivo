@@ -32,6 +32,11 @@ data class TypesetInput(
     /** Kullanıcının yüklediği özel font dosyası yolu; varsa seçili fonttan önce denenir. */
     val customFontPath: String? = null,
     /**
+     * true ise manuel punto sığmazsa alt sınıra kadar küçültülür (dikiş ortak
+     * puntosu gibi sistem boyutu); false ise manuel boyut aynen korunur.
+     */
+    val allowShrinkBelowManual: Boolean = false,
+    /**
      * Sayfa genişliğine göre punto ölçeği (sayfaPx/360, 1f..3.5f aralığında).
      * MIN_SP alt tabanı bu ölçekle uygulanır; min/max/manual değerleri
      * çağıran tarafta çoktan ölçeklenmiş sayfa-px olarak gelir.
@@ -168,18 +173,45 @@ object TypesetLayoutEngine {
 
         val manual = input.manualFontSizeSp
         if (manual != null) {
-            val (lines, spacing, fits, broke) = tryFit(text, textRect, manual, measurer, allowWordBreak = false)
+            val manualSize: Float = manual
+            val (lines, spacing, fits, broke) = tryFit(text, textRect, manualSize, measurer, allowWordBreak = false)
             if (fits) {
-                return TypesetResult(manual, lines, spacing, inner, inner, false, false)
+                return TypesetResult(manualSize, lines, spacing, inner, inner, false, false)
+            }
+            if (input.allowShrinkBelowManual) {
+                var lo = minSp
+                var hi = manualSize
+                var bestSize = minSp
+                var bestLines: List<String> = emptyList()
+                var bestSpacing = LINE_SPACING_MIN
+                var shrunkFound = false
+                repeat(20) {
+                    val mid = (lo + hi) / 2f
+                    val (sLines, sSpacing, sFits, _) =
+                        tryFit(text, textRect, mid, measurer, allowWordBreak = false)
+                    if (sFits) {
+                        shrunkFound = true
+                        bestSize = mid
+                        bestLines = sLines
+                        bestSpacing = sSpacing
+                        lo = mid
+                    } else {
+                        hi = mid
+                    }
+                    if (hi - lo < 0.05f) return@repeat
+                }
+                if (shrunkFound) {
+                    return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
+                }
             }
             if (!broke) {
                 val (brokenLines, brokenSpacing, brokenFits, _) =
-                    tryFit(text, textRect, manual, measurer, allowWordBreak = true)
+                    tryFit(text, textRect, manualSize, measurer, allowWordBreak = true)
                 return TypesetResult(
-                    manual, brokenLines, brokenSpacing, inner, inner, !brokenFits, true,
+                    manualSize, brokenLines, brokenSpacing, inner, inner, !brokenFits, true,
                 )
             }
-            return TypesetResult(manual, lines, spacing, inner, inner, true, false)
+            return TypesetResult(manualSize, lines, spacing, inner, inner, true, false)
         }
 
         // Binary search: min..max arasında sığan en büyük punto.
@@ -205,6 +237,18 @@ object TypesetLayoutEngine {
         }
         if (found) {
             return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
+        }
+
+        // Son çare öncesi: alt tabanın hemen altında tek kademe küçültme dene
+        // (kelime bölmektense); taban genel olarak korunur.
+        for (factor in listOf(0.75f)) {
+            val reduced = minSp * factor
+            if (reduced < 1f) continue
+            val (rLines, rSpacing, rFits, _) =
+                tryFit(text, textRect, reduced, measurer, allowWordBreak = false)
+            if (rFits) {
+                return TypesetResult(reduced, rLines, rSpacing, inner, inner, false, false)
+            }
         }
 
         // Son çare: alt tabanda karakter bölme (allowWordBreak=true).

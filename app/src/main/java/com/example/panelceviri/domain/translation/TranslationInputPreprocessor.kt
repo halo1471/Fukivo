@@ -130,7 +130,39 @@ object TranslationInputPreprocessor {
                 lead + newCore + trail
             }
         }
-        return cleaned.joinToString(" ").trim()
+        return dedupeRepeatedSentences(cleaned.joinToString(" ").trim())
+    }
+
+    /**
+     * Ardışık aynı uzun cümleyi tekilleştirir (motor yankısı). Kısa cümleler
+     * (haykırış tekrarı) korunur; aynı cümle ardışık değilse dokunulmaz.
+     */
+    private fun dedupeRepeatedSentences(text: String): String {
+        if (text.isEmpty()) return text
+        val sentences = mutableListOf<String>()
+        var start = 0
+        for (index in text.indices) {
+            if (text[index] in ".!?…") {
+                val sentence = text.substring(start, index + 1).trim()
+                if (sentence.isNotEmpty()) sentences += sentence
+                start = index + 1
+            }
+        }
+        val tail = text.substring(start).trim()
+        if (tail.isNotEmpty()) sentences += tail
+        if (sentences.size < 2) return text
+        val kept = mutableListOf<String>()
+        for (sentence in sentences) {
+            val previous = kept.lastOrNull()
+            val wordCount = sentence.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+            if (previous != null && wordCount >= 4 &&
+                sentence.equals(previous, ignoreCase = true)
+            ) {
+                continue
+            }
+            kept += sentence
+        }
+        return kept.joinToString(" ")
     }
 
     /** Satırdaki harflerin en az %80'i büyük harf mi? (OCR durum gürültüsüne dayanıklı). */

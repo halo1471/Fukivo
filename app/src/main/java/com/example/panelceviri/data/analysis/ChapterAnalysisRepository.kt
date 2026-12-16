@@ -729,6 +729,9 @@ class ChapterAnalysisRepository @Inject constructor(
             val hintText = insideHints
                 .sortedWith(compareBy({ it.first.top }, { it.first.left }))
                 .mapNotNull { it.second.textHint }
+                // Dilim kesisiminde aynı blok iki kez gelebilir; metni tekilleştir
+                // (yoksa yedek metin "satır satır aynı" tekrar üretir).
+                .distinctBy { it.trim().lowercase() }
                 .joinToString("\n")
             val hintCleaned = OcrTextCleaner.clean(hintText)
             if (DetectionPolicy.isRescueTextPlausible(hintCleaned, sourceLang)) {
@@ -780,6 +783,14 @@ class ChapterAnalysisRepository @Inject constructor(
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
 
+        // Arka plan filtresi: ipucu varlığı tek başına "bölge kanıtı" değildir;
+        // yalnız gerçek kontur doğrulaması (adayın kendi bölgesi veya genişletme
+        // başarısı) muaf tutar. Tabela/kartvizit metni ipucuyla da elenir.
+        // İstatistikler eşleşen ipucundan, yoksa iç ipuçlarının en doygunundan alınır.
+        val contourVerified = candidate.hasBubbleRegion || regionPoints != null
+        val statsHint = hint ?: insideHints
+            .maxByOrNull { it.second.fgSaturation ?: 0f }?.second
+
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
             type = if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
@@ -794,22 +805,22 @@ class ChapterAnalysisRepository @Inject constructor(
             maxLineHeightPx = maxOf(candidate.maxLineHeightPx, maxLineHeight),
             // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
             isIgnored = candidate.isIgnored || DetectionPolicy.shouldIgnoreBackgroundText(
-                hasBubbleRegion = regionPresent,
-                bgVariance = hint?.bgVariance,
-                bgSaturation = hint?.bgSaturation,
+                hasBubbleRegion = contourVerified,
+                bgVariance = statsHint?.bgVariance,
+                bgSaturation = statsHint?.bgSaturation,
                 boxWidth = candidate.box.width,
                 boxHeight = candidate.box.height,
-                bgLum = hint?.bgLum,
-                fgSaturation = hint?.fgSaturation,
+                bgLum = statsHint?.bgLum,
+                fgSaturation = statsHint?.fgSaturation,
                 pageWidthPx = pageWidth,
                 maxLineHeightPx = maxLineHeight,
             ).also { ignored ->
                 if (ignored && !candidate.isIgnored) {
                     Log.d(
                         SFX_TAG,
-                        "bg-dekor elendi: box=${candidate.box} region=$regionPresent " +
-                            "bgLum=${hint?.bgLum} bgVar=${hint?.bgVariance} " +
-                            "bgSat=${hint?.bgSaturation} fgSat=${hint?.fgSaturation} " +
+                        "bg-dekor elendi: box=${candidate.box} region=$contourVerified " +
+                            "bgLum=${statsHint?.bgLum} bgVar=${statsHint?.bgVariance} " +
+                            "bgSat=${statsHint?.bgSaturation} fgSat=${statsHint?.fgSaturation} " +
                             "lineH=$maxLineHeight pageW=$pageWidth",
                     )
                 }

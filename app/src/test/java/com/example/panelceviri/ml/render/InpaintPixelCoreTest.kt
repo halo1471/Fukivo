@@ -750,4 +750,45 @@ class InpaintPixelCoreTest {
         assertFalse("ayirici cizgi maskeli olmamali", masked(result, w, 30, 30))
         assertFalse("dis cerceve maskeli olmamali", masked(result, w, 4, 4))
     }
+
+    @Test
+    fun `kenar bandina degen harf govdesi cerceve sayilmaz maskelenir`() {
+        // Sıkı kutu: harf kutu üst kenarına değer ama çerçeve (halka) dışarıdadır.
+        val w = 60
+        val h = 60
+        val pixels = canvas(w, h)
+        ring(pixels, w, BubbleBox(2, 2, 58, 58))
+        // 3px ince govde: erozyonda tohumsuz kalir, bant karari belirler.
+        fillRect(pixels, w, BubbleBox(28, 10, 31, 20), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(10, 10, 50, 50), onnxBubble = true),
+        )
+
+        assertTrue("kenara degen harf maskelenmeli", masked(result, w, 29, 15))
+        assertFalse("dis cerceve korunmali", masked(result, w, 2, 30))
+    }
+
+    @Test
+    fun `dogrulanmis konturda maske kutu disina tasmamalidir`() {
+        val w = 70
+        val h = 70
+        val pixels = canvas(w, h)
+        ring(pixels, w, BubbleBox(2, 2, 68, 68))
+        // Kutu (15,30)-(55,50) disinda ama halka icinde kalan govde.
+        fillRect(pixels, w, BubbleBox(30, 12, 38, 20), black)
+        fillRect(pixels, w, BubbleBox(30, 36, 38, 44), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(
+                bubbleRect = BubbleBox(15, 30, 55, 50),
+                contourVerified = true,
+            ),
+        )
+
+        assertFalse("kutu disi govde maskelenmemeli", masked(result, w, 34, 16))
+        assertTrue("kutu ici govde maskelenmeli", masked(result, w, 34, 40))
+    }
 }

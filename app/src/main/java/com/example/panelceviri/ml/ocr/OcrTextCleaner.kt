@@ -14,6 +14,9 @@ package com.example.panelceviri.ml.ocr
  */
 object OcrTextCleaner {
 
+    /** Aynı token bu kadar ardışık tekrarlarsa koşu tek tokene iner. */
+    private const val RUN_COLLAPSE_MIN = 6
+
     /** Gerçek harf+rakam birleşimleri: onarılmaz, şüpheli sayılmaz. */
     private val protectedMixedTokens = setOf("3D", "4K", "A1", "R2D2", "COVID19", "5TH", "1ST")
 
@@ -22,7 +25,20 @@ object OcrTextCleaner {
 
     fun clean(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        return raw.lines().joinToString("\n") { cleanLine(it) }.trim()
+        val cleanedLines = raw.lines().map { cleanLine(it) }
+        // Dilim kesisiminde aynı satır iki dilimde de okunur; ardışık aynı
+        // satır tekilleştirilir (bilinçli ardışık olmayan tekrarlar korunur).
+        val deduped = mutableListOf<String>()
+        for (line in cleanedLines) {
+            val previous = deduped.lastOrNull()
+            if (line.isNotEmpty() && previous != null &&
+                line.equals(previous, ignoreCase = true)
+            ) {
+                continue
+            }
+            deduped += line
+        }
+        return deduped.joinToString("\n").trim()
     }
 
     private fun cleanLine(line: String): String {
@@ -32,7 +48,44 @@ object OcrTextCleaner {
         result = repairMixedDigitHomoglyphs(result)
         result = joinSplitAlphanumeric(result)
         result = Regex("[ \\t]+").replace(result, " ")
-        return result.trim()
+        return collapseTokenRuns(result.trim())
+    }
+
+    /**
+     * Aynı token'ın uzun ardışık koşusunu tek tokene indirir (örn. bozuk
+     * kırpımda "çay, çay, çay..." döngüsü). Kısa kekelemeler korunur.
+     */
+    private fun collapseTokenRuns(text: String): String {
+        if (text.isEmpty()) return text
+        val tokens = text.split(' ').filter { it.isNotEmpty() }
+        if (tokens.size < RUN_COLLAPSE_MIN + 1) return text
+        val out = mutableListOf<String>()
+        var runToken: String? = null
+        var runKey: String? = null
+        var runLength = 0
+        fun flush() {
+            val token = runToken ?: return
+            // Koşu eşikteyse tek token yaz; değilse olduğu gibi yinele.
+            if (runLength >= RUN_COLLAPSE_MIN) out += token else repeat(runLength) { out += token }
+            runToken = null
+            runKey = null
+            runLength = 0
+        }
+        for (token in tokens) {
+            // Noktalama farkı koşuyu bölmesin: karşılaştırma gövde üzerinden.
+            val key = token.trimEnd('.', ',', ';', ':', '!', '?', '"', '\'', ')')
+                .lowercase()
+            if (key == runKey) {
+                runLength += 1
+            } else {
+                flush()
+                runToken = token
+                runKey = key
+                runLength = 1
+            }
+        }
+        flush()
+        return out.joinToString(" ")
     }
 
     /** `/TS`, `|TS`, `/T'S` varyantlarının her birini IT'S yapar. */

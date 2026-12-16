@@ -520,6 +520,9 @@ class ReaderViewModel @Inject constructor(
             }
         }
         val coveredBubbleIds = stitches.flatMap { stitch -> stitch.parts.map { it.bubbleId } }.toSet()
+        // Aynı parçayı içeren ikinci grup (örn. lob + sınır dikişi çakışması)
+        // metni kayık ikinci kez çizmesin: sayfa başına ilk grup kazanır.
+        val claimedPartsByPage = mutableMapOf<String, MutableSet<String>>()
 
         for (position in positions) {
             if (!shouldContinue()) return
@@ -531,6 +534,11 @@ class ReaderViewModel @Inject constructor(
 
             // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
             stitchGroupsByPage[page.path].orEmpty().forEach { stitch ->
+                val pagePartIds = stitch.parts
+                    .filter { it.pagePath == page.path }.map { it.bubbleId }
+                val claimed = claimedPartsByPage.getOrPut(page.path) { mutableSetOf() }
+                if (pagePartIds.any { it in claimed }) return@forEach
+                claimed += pagePartIds
                 val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: return@forEach
                 // Parçalar sayfalar arası olabilir: ait oldukları sayfadan çöz.
                 // Temizleme, kenara uzatılmış parça kutularıyla yapılır.

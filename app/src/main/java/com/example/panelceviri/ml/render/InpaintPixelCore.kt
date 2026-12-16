@@ -931,6 +931,39 @@ object InpaintPixelCore {
             return false
         }
 
+        /** Bileşen sınırlayıcı kutusu: [minX, maxX, minY, maxY]. */
+        fun bboxOf(component: List<Int>): IntArray {
+            var minX = Int.MAX_VALUE
+            var maxX = Int.MIN_VALUE
+            var minY = Int.MAX_VALUE
+            var maxY = Int.MIN_VALUE
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+            return intArrayOf(minX, maxX, minY, maxY)
+        }
+
+        /**
+         * Kenar bandı duvarı: bileşen değdiği kenar boyunca uzunsa çerçevedir.
+         * Sıkı kutuda kenara değen harf gövdesi kısa olduğundan duvar sayılmaz
+         * (aksi halde harf silinmez, arkada hayalet kalır).
+         */
+        fun bandWall(component: List<Int>): Boolean {
+            if (component.isEmpty() || rect.width <= 0 || rect.height <= 0) return false
+            val (minX, maxX, minY, maxY) = bboxOf(component)
+            val spanX = (maxX - minX + 1).toFloat()
+            val spanY = (maxY - minY + 1).toFloat()
+            val touchesHorizontalEdge = minY < rect.top + 2 || maxY >= rect.bottom - 2
+            val touchesVerticalEdge = minX < rect.left + 2 || maxX >= rect.right - 2
+            return (touchesHorizontalEdge && spanX >= rect.width * 0.45f) ||
+                (touchesVerticalEdge && spanY >= rect.height * 0.45f)
+        }
+
         fun outsideRect(component: List<Int>): Boolean = component.none { i ->
             val x = i % width
             val y = i / width
@@ -980,7 +1013,7 @@ object InpaintPixelCore {
             (adjacentToExterior(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-                (frameLike && touchesRectBand(component)) ||
+                (frameLike && bandWall(component)) ||
                 (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
@@ -989,7 +1022,7 @@ object InpaintPixelCore {
             (adjacentToExteriorDilated(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-                (frameLike && touchesRectBand(component)) ||
+                (frameLike && bandWall(component)) ||
                 (protectOutsideRect && outsideRect(component))
 
         val comps = componentsOf(glyph, width, height)

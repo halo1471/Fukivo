@@ -69,6 +69,20 @@ class TranslationInputPreprocessorTest {
     }
 
     @Test
+    fun `ardisik ayni uzun cumle tekillestirilir kisa haykirma korunur`() {
+        val repeated = "Bu isi gercekten cok iyi yapiyorsun ve bunu yillardir yapiyorsun. " +
+            "Bu isi gercekten cok iyi yapiyorsun ve bunu yillardir yapiyorsun."
+        assertEquals(
+            "Bu isi gercekten cok iyi yapiyorsun ve bunu yillardir yapiyorsun.",
+            TranslationInputPreprocessor.cleanupResponse(repeated, targetLanguage = "tr"),
+        )
+        assertEquals(
+            "Hayir! Hayir!",
+            TranslationInputPreprocessor.cleanupResponse("Hayir! Hayir!", targetLanguage = "tr"),
+        )
+    }
+
+    @Test
     fun `yapay etiket uretilmez`() {
         val result = TranslationInputPreprocessor.preprocess("ONE TWO THREE")
         assertFalse(result.contains("[[PC_B_"))

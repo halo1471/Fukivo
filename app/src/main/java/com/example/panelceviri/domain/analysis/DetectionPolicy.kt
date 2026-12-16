@@ -92,6 +92,13 @@ object DetectionPolicy {
     /** Kurtarma metni yeterince harf içeriyor mu? Latin modunda Latin oranı zorunlu. */
     fun isRescueTextPlausible(text: String?, sourceLang: SourceLang): Boolean {
         if (text.isNullOrBlank()) return false
+        // Tek token'ın egemen olduğu çöp metin (örn. "çay çay çay...") elenir.
+        val words = text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        if (words.size >= 8) {
+            val topShare = words.groupingBy { it }.eachCount().values.max()
+                .toFloat() / words.size.toFloat()
+            if (topShare >= 0.45f) return false
+        }
         return if (sourceLang == SourceLang.LATIN) {
             latinLetterRatio(text) >= LATIN_LETTER_RATIO_THRESHOLD
         } else {

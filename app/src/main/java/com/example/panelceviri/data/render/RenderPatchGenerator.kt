@@ -92,6 +92,7 @@ class RenderPatchGenerator @Inject constructor(
                     box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
                     shape = inpainted.shape,
                     manualFontSizeSp = fixedFontSizePx ?: bubble.manualFontSizeSp?.times(pageScale),
+                    allowShrinkBelowManual = fixedFontSizePx != null,
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize * pageScale,
                     maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),

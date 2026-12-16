@@ -135,6 +135,41 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `manuel puntoda tasarsa izin varsa kucultulur tasma kalkar`() {
+        val text = "bir iki uc dort bes alti yedi sekiz dokuz on"
+        val shrunk = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text, BubbleBox(0, 0, 100, 40),
+                manualFontSizeSp = 20f, allowShrinkBelowManual = true,
+            ),
+            measurer,
+        )
+        assertTrue(shrunk.fontSizeSp < 20f)
+        assertFalse(shrunk.isOverflow)
+        assertFalse(shrunk.usedWordBreak)
+
+        // İzin yoksa manuel punto aynen korunur (kullanıcı boyutu).
+        val kept = TypesetLayoutEngine.layout(
+            TypesetInput(text, BubbleBox(0, 0, 100, 40), manualFontSizeSp = 20f),
+            measurer,
+        )
+        assertEquals(20f, kept.fontSizeSp, 0.001f)
+        assertTrue(kept.isOverflow)
+    }
+
+    @Test
+    fun `uzun kelime alt taban altinda kucultulup bolunmeden sigdirilir`() {
+        val word = "TESEKKURLERX" // 12 karakter; 8sp'de kutuya sigmaz
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(word, BubbleBox(0, 0, 60, 60)),
+            measurer,
+        )
+        assertEquals(listOf(word), result.lines)
+        assertFalse(result.usedWordBreak)
+        assertTrue(result.fontSizeSp < TypesetLayoutEngine.MIN_SP)
+    }
+
+    @Test
     fun `turkce glif dogrulayici eksikleri listeler`() {
         val hasGlyph: (Char) -> Boolean = { ch -> ch !in setOf('ğ', 'Ğ', 'ı', 'İ') }
         assertFalse(TurkishGlyphValidator.supports("ağır", hasGlyph))

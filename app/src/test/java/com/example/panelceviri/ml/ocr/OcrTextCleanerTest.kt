@@ -64,6 +64,30 @@ class OcrTextCleanerTest {
     }
 
     @Test
+    fun `ardisik ayni satirlar tekillestirilir dilim kesisimi tekrarini kaldirir`() {
+        assertEquals(
+            "HAHA, YEAH.",
+            OcrTextCleaner.clean("HAHA, YEAH.\nHAHA, YEAH."),
+        )
+        assertEquals(
+            "Neyse...\nBaska satir",
+            OcrTextCleaner.clean("Neyse...\nNeyse...\nBaska satir"),
+        )
+        // Aynı satır tekrarı ardışık değilse korunur (bilinçli tekrar).
+        assertEquals(
+            "Git!\nSimdi.\nGit!",
+            OcrTextCleaner.clean("Git!\nSimdi.\nGit!"),
+        )
+    }
+
+    @Test
+    fun `uzun ayni token kosusu tekil tokene iner`() {
+        assertEquals("cay,", OcrTextCleaner.clean("cay, cay, cay, cay, cay, cay, cay, cay"))
+        // Kısa tekrarlar (kekeleme) korunur.
+        assertEquals("hayir hayir", OcrTextCleaner.clean("hayir hayir"))
+    }
+
+    @Test
     fun `bos ve null metin bos dondurur`() {
         assertEquals("", OcrTextCleaner.clean(null))
         assertEquals("", OcrTextCleaner.clean("   "))

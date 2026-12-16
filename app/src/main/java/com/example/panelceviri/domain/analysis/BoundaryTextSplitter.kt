@@ -1,5 +1,7 @@
 package com.example.panelceviri.domain.analysis
 
+import kotlin.math.abs
+
 /**
  * Sayfa sınırını aşan birleşik (stitched) baloncuk çevirisini parçalara böler.
  *
@@ -45,8 +47,26 @@ object BoundaryTextSplitter {
         }
         boundaries[effective.size] = words.size
 
-        // Monotonluğu ve minimum bir kelime kuralını uygula.
         val minPerPart = if (words.size >= effective.size) 1 else 0
+
+        // Cümle sonuna çapalama: oran sınırı cümle ortasına düşerse en yakın
+        // cümle sonuna kaydır (sonraki parça küçük harfli/artık parçayla başlamasın).
+        val sentenceEnds = words.indices.filter { index ->
+            words[index].lastOrNull() in SENTENCE_ENDERS
+        }
+        for (index in 1 until effective.size) {
+            val ideal = boundaries[index]
+            val low = boundaries[index - 1] + minPerPart
+            val high = words.size - (effective.size - index) * minPerPart
+            if (low > high) continue
+            val window = maxOf(2, words.size / effective.size)
+            val candidate = sentenceEnds
+                .filter { it + 1 in low..high && abs(it + 1 - ideal) <= window }
+                .minByOrNull { abs(it + 1 - ideal) }
+            if (candidate != null) boundaries[index] = candidate + 1
+        }
+
+        // Monotonluğu ve minimum bir kelime kuralını uygula.
         for (index in 1..effective.size) {
             val minimum = boundaries[index - 1] + minPerPart
             if (boundaries[index] < minimum) boundaries[index] = minimum
@@ -69,4 +89,7 @@ object BoundaryTextSplitter {
     }
 
     private val WHITESPACE = Regex("\\s+")
+
+    /** Cümle sonu sayılan kapanış karakterleri (son kelime bunlarla biterse sınır adayı). */
+    private val SENTENCE_ENDERS = setOf('.', '!', '?', '…', '"', '\'', ')', '”', '’')
 }

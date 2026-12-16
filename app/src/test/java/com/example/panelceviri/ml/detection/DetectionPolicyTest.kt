@@ -61,6 +61,22 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `tek token agirlikli cop metin elenir`() {
+        assertFalse(
+            DetectionPolicy.isRescueTextPlausible(
+                "cay cay cay cay cay cay cay cay cay cay",
+                SourceLang.LATIN,
+            ),
+        )
+        assertTrue(
+            DetectionPolicy.isRescueTextPlausible(
+                "bu cok normal bir cumle ve tamamen farkli kelimeler iceriyor",
+                SourceLang.LATIN,
+            ),
+        )
+    }
+
+    @Test
     fun `ipucu gruplama yakin satirlari birlestirir uzak lobu ayirir`() {
         val groups = DetectionPolicy.groupHintBoxes(
             listOf(

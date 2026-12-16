@@ -39,6 +39,16 @@ class BoundaryTextSplitterTest {
     }
 
     @Test
+    fun `cumle sonu siniri kelime oranindan once tercih edilir`() {
+        // Oran sınırı 4'e düşüyor; cümle sonu (5. kelime) en yakın çapa sınırıdır.
+        val text = "Ah sen onun yeni kayinbiraderisisin! Yani onun agabeyiyle evlisin artik"
+        val parts = BoundaryTextSplitter.split(text, listOf(1f, 1.4f))
+
+        assertEquals("Ah sen onun yeni kayinbiraderisisin!", parts[0])
+        assertEquals("Yani onun agabeyiyle evlisin artik", parts[1])
+    }
+
+    @Test
     fun `sifir agirlik toplami esit dagitilir`() {
         val parts = BoundaryTextSplitter.split("a b c d", listOf(0f, 0f))
 

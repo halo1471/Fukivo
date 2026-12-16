@@ -389,7 +389,13 @@ class TranslatePageUseCase @Inject constructor(
         val stitches = allStitches.filter { stitch ->
             stitch.parts.any { it.pagePath == pagePath }
         }
+        // Aynı parçayı taşıyan çakışan ikinci grup metni ikinci kez çizmesin.
+        val claimedPartIds = mutableSetOf<String>()
         for (stitch in stitches) {
+            val pagePartIds = stitch.parts
+                .filter { it.pagePath == pagePath }.map { it.bubbleId }
+            if (pagePartIds.any { it in claimedPartIds }) continue
+            claimedPartIds += pagePartIds
             val combined = stitch.translatedText?.takeIf { it.isNotBlank() } ?: continue
             // Temizleme, kenara uzatılmış parça kutuları ve kenar bayraklarıyla yapılır.
             val parts = stitch.parts.mapIndexedNotNull { index, part ->

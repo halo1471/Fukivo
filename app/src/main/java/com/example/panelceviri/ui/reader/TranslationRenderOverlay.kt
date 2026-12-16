@@ -135,6 +135,15 @@ fun TranslationRenderOverlay(
                         }
                         val startY = inner.center.y - blockHeight / 2f - metrics.ascent
                         val centerX = inner.center.x
+                        // Taşma yama dikdörtgeniyle sınırlanır: metin komşu
+                        // panele/sayfaya taşamaz (küçültme yetmezse kırpılır).
+                        val clip = transform.pageToScreen(item.cropRect)
+                        val canvasState = save()
+                        clipRect(
+                            android.graphics.RectF(
+                                clip.left, clip.top, clip.right, clip.bottom,
+                            ),
+                        )
                         var y = startY
                         for (line in item.lines) {
                             // Stroke önce, dolgu üstüne: koyu zeminde açık metin (#53/#56-P3).
@@ -142,6 +151,7 @@ fun TranslationRenderOverlay(
                             drawText(line, centerX, y, fillPaint)
                             y += lineStep
                         }
+                        restoreToCount(canvasState)
                     }
                 }
             }
