@@ -48,6 +48,12 @@ object BubbleLeakGuard {
                 top = max(top, neighbor.bottom)
             }
         }
+        // Komşu kutu hedefle örtüşüyorsa padding hedef kutunun İÇİNE daralabilir;
+        // kırpım hedefi her zaman tam içermeli (metin kesilmesin).
+        left = min(left, target.left)
+        top = min(top, target.top)
+        right = max(right, target.right)
+        bottom = max(bottom, target.bottom)
         return BubbleBox.of(left, top, right, bottom).clampTo(pageWidth, pageHeight)
     }
 
@@ -86,12 +92,21 @@ object BubbleLeakGuard {
         height: Int,
         darkLumThreshold: Float = EDGE_DARK_LUM_THRESHOLD,
         maxFraction: Float = EDGE_MASK_MAX_FRACTION,
+        protect: BubbleBox? = null,
     ): IntArray {
         if (width <= 0 || height <= 0 || pixels.size < width * height) return pixels
         val visited = BooleanArray(width * height)
         val queue = IntArray(width * height)
         var head = 0
         var tail = 0
+        // Korumalı bölge (hedef baloncuk dikdörtgeni) bariyerdir: kenara değen
+        // harf glifleri de maskelenmez; yalnız bölgenin dışındaki kenar bileşenleri boyanır.
+        fun isProtected(index: Int): Boolean {
+            if (protect == null) return false
+            val x = index % width
+            val y = index / width
+            return x in protect.left until protect.right && y in protect.top until protect.bottom
+        }
         fun isDark(index: Int): Boolean {
             val pixel = pixels[index]
             val lum = 0.299f * ((pixel shr 16 and 0xFF)) +
@@ -100,7 +115,7 @@ object BubbleLeakGuard {
             return lum <= darkLumThreshold
         }
         fun seed(index: Int) {
-            if (!visited[index] && isDark(index)) {
+            if (!visited[index] && !isProtected(index) && isDark(index)) {
                 visited[index] = true
                 queue[tail++] = index
             }
@@ -132,11 +147,11 @@ object BubbleLeakGuard {
     }
 
     /** Bitmap sürümü: sahip olunan geçici kırpımı yerinde maskeler. */
-    fun maskEdgeDarkContours(bitmap: android.graphics.Bitmap): android.graphics.Bitmap {
+    fun maskEdgeDarkContours(bitmap: android.graphics.Bitmap, protect: BubbleBox? = null): android.graphics.Bitmap {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        val masked = maskEdgeConnectedDark(pixels, bitmap.width, bitmap.height)
+        val masked = maskEdgeConnectedDark(pixels, bitmap.width, bitmap.height, protect = protect)
         if (masked !== pixels) {
             bitmap.setPixels(masked, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         }

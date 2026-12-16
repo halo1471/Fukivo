@@ -385,13 +385,21 @@ class ChapterAnalysisRepository @Inject constructor(
         val primaryDetector: BubbleDetector = if (useOnnx) onnxDetector else fallbackDetector!!
 
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
+        // ONNX kutusu içindeki ML Kit blokları: sıkı bölge + OCR yedeği için saklanır.
+        val rescueHints = mutableListOf<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>>()
         try {
             val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
             try {
                 for (slice in slices) {
                     currentCoroutineContext().ensureActive()
                     val primaryRaws = primaryDetector.detect(slice.bitmap)
-                        .filter { !useOnnx || it.score >= DetectionPolicy.PRIMARY_CONFIDENCE }
+                        .filter { raw ->
+                            // Kenarda kesik kutu düşük skorla da kabul edilir; metinsizse
+                            // OCR aşamasında ayrıca elenir (kenar çöpü birikmez).
+                            !useOnnx || raw.score >= DetectionPolicy.PRIMARY_CONFIDENCE ||
+                                (raw.score >= DetectionPolicy.RESCUE_CONFIDENCE &&
+                                    touchesBitmapEdge(raw.box, slice.bitmap.width, slice.bitmap.height))
+                        }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)
                     }
@@ -408,11 +416,14 @@ class ChapterAnalysisRepository @Inject constructor(
                             val rescuePageBox = raw.toPageBox(
                                 slice.plan.originY, slice.sampleSize, pageWidth, pageHeight,
                             )
-                            val existingBoxes = collected.map { it.first.box } + slicePrimaryPageBoxes
-                            if (DetectionPolicy.isRescueRedundantWithExisting(rescuePageBox, existingBoxes)) {
+                            if (!DetectionPolicy.isRescueTextPlausible(raw.textHint, sourceLang)) {
                                 continue
                             }
-                            if (!DetectionPolicy.isRescueTextPlausible(raw.textHint, sourceLang)) {
+                            // ONNX kutusuyla kapsansa bile ipucu saklanır: sıkı metin
+                            // bölgesi ve OCR boşsa yedek metin buradan gelir.
+                            rescueHints += rescuePageBox to raw
+                            val existingBoxes = collected.map { it.first.box } + slicePrimaryPageBoxes
+                            if (DetectionPolicy.isRescueRedundantWithExisting(rescuePageBox, existingBoxes)) {
                                 continue
                             }
                             val bubble = raw.toBubble(
@@ -458,9 +469,72 @@ class ChapterAnalysisRepository @Inject constructor(
         }
 
         val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
+
+        // Sıkı metin bölgesi: ONNX kutusu içindeki ML Kit blokları birleşimi
+        // kutuyu daraltır; iki ayrı grup varsa çok lobludur — her lob ayrı
+        // baloncuk olur, tek çeviri aynı sayfa dikiş grubuyla parçalara bölünür.
+        fun hintsInside(box: com.example.panelceviri.domain.analysis.BubbleBox) =
+            rescueHints.filter { (hintBox, _) ->
+                hintBox.coverageBy(box) >= 0.5f ||
+                    (hintBox.centerX >= box.left && hintBox.centerX < box.right &&
+                        hintBox.centerY >= box.top && hintBox.centerY < box.bottom)
+            }
+
+        fun tightBox(
+            union: com.example.panelceviri.domain.analysis.BubbleBox,
+            parent: com.example.panelceviri.domain.analysis.BubbleBox,
+        ): com.example.panelceviri.domain.analysis.BubbleBox {
+            val padX = maxOf(8, union.width / 12)
+            val padY = maxOf(8, union.height / 12)
+            return com.example.panelceviri.domain.analysis.BubbleBox(
+                left = (union.left - padX).coerceAtLeast(parent.left),
+                top = (union.top - padY).coerceAtLeast(parent.top),
+                right = (union.right + padX).coerceAtMost(parent.right),
+                bottom = (union.bottom + padY).coerceAtMost(parent.bottom),
+            )
+        }
+
+        val expanded = mutableListOf<DetectedBubble>()
+        val hintsByExpandedBox = mutableMapOf<
+            com.example.panelceviri.domain.analysis.BubbleBox,
+            List<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>>,
+        >()
+        val lobeParents = mutableListOf<Pair<DetectedBubble, List<DetectedBubble>>>()
+        for (candidate in withoutManualOverlaps) {
+            if (candidate.detectionSource != DetectionSource.ONNX) {
+                expanded += candidate
+                continue
+            }
+            val hints = hintsInside(candidate.box)
+            if (hints.isEmpty()) {
+                expanded += candidate
+                continue
+            }
+            val unions = DetectionPolicy.groupHintBoxes(hints.map { it.first })
+            val byUnion = unions.map { union ->
+                union to hints.filter { it.first.coverageBy(union) >= 0.9f }
+            }
+            if (byUnion.size >= 2) {
+                val subs = byUnion.map { (union, _) -> candidate.copy(box = tightBox(union, candidate.box)) }
+                subs.forEachIndexed { index, sub -> hintsByExpandedBox[sub.box] = byUnion[index].second }
+                expanded += subs
+                lobeParents += candidate to subs
+            } else {
+                val union = unions.first()
+                // shortcut: ipucu birleşimi kutunun <%25'i ise ML Kit metni kaçırmış olabilir; daraltma.
+                val tight = if (union.area * 4 >= candidate.box.area) {
+                    tightBox(union, candidate.box)
+                } else {
+                    candidate.box
+                }
+                expanded += candidate.copy(box = tight)
+                hintsByExpandedBox[tight] = byUnion[0].second
+            }
+        }
+
         val ocrResults = mutableListOf<DetectedBubble>()
         val deadline = startedAt + PAGE_OCR_BUDGET_MS
-        for (candidate in withoutManualOverlaps) {
+        for (candidate in expanded) {
             currentCoroutineContext().ensureActive()
             val hint = hintByBox[candidate.box] ?: hintByBox.entries
                 .firstOrNull { (box, _) -> box.iouWith(candidate.box) >= 0.5f }?.value
@@ -473,12 +547,45 @@ class ChapterAnalysisRepository @Inject constructor(
                     pageWidth = pageWidth,
                     pageHeight = pageHeight,
                     sourceLang = sourceLang,
-                    allBoxes = withoutManualOverlaps.map { it.box },
+                    allBoxes = expanded.map { it.box },
                     withinBudget = System.currentTimeMillis() < deadline,
+                    insideHints = hintsByExpandedBox[candidate.box].orEmpty(),
                 )
             }
             if (finished == null) continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
             ocrResults += finished
+        }
+
+        // Çok loblu gruplar: tek çeviri, parça başına yerleşim (mevcut dikiş hattı).
+        for ((parent, subs) in lobeParents) {
+            val finished = subs.mapNotNull { sub -> ocrResults.firstOrNull { it.box == sub.box } }
+            if (finished.size < 2) continue
+            val combinedText = finished.mapNotNull { it.ocrText }.joinToString("\n")
+            if (combinedText.isBlank()) continue
+            val rawCombined = finished.mapNotNull { it.ocrRawText }.joinToString("\n")
+            stitchDao.upsert(
+                StitchedBubbleEntity(
+                    groupId = lobeGroupId(BubbleId.stableId(pagePath, parent.box)),
+                    chapterId = chapterId,
+                    partsJson = json.encodeToString(
+                        finished.map { part ->
+                            StitchPartDto(
+                                bubbleId = part.id,
+                                pageIndex = part.pageIndex,
+                                pagePath = part.pagePath,
+                                left = part.box.left,
+                                top = part.box.top,
+                                right = part.box.right,
+                                bottom = part.box.bottom,
+                            )
+                        },
+                    ),
+                    combinedOcrText = OcrTextCleaner.clean(combinedText).ifBlank { null },
+                    ocrRawText = rawCombined.ifBlank { combinedText },
+                    isApproved = false,
+                    isManual = false,
+                ),
+            )
         }
 
         val combined = DetectionPostProcessor.assignReadingOrder(ocrResults + manualPreserved)
@@ -507,12 +614,15 @@ class ChapterAnalysisRepository @Inject constructor(
         sourceLang: SourceLang,
         allBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
         withinBudget: Boolean,
+        insideHints: List<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>> = emptyList(),
     ): DetectedBubble? {
-        val rawText: String
+        var rawText: String
         val confidence: Float?
         var maxAngle = hint?.maxLineAngleDeg ?: 0f
         var maxLineHeight = hint?.maxLineHeightPx ?: 0
-        var regionPresent = candidate.hasBubbleRegion || hint?.bubbleRegionPresent == true
+        // Baloncuk içindeki ML Kit bloğu, doğrulanmış bölge kanıtıdır (arka plan filtresi eler).
+        var regionPresent = candidate.hasBubbleRegion || hint?.bubbleRegionPresent == true ||
+            insideHints.isNotEmpty()
         val regionPoints: List<Pair<Int, Int>>?
 
         // FALLBACK ipucu şüpheliyse (örn. "BE 60 SURE", "I5") hızlı yolu atla:
@@ -532,13 +642,8 @@ class ChapterAnalysisRepository @Inject constructor(
                 padded.height.coerceAtLeast(32),
                 Bitmap.Config.ARGB_8888,
             )
+            var plainCopy: Bitmap? = null
             try {
-                // Kenar maskesi izole: hata OCR'ı engellemez.
-                runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop) }
-                    .onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
-                    }
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
                 val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
                 val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
@@ -547,6 +652,15 @@ class ChapterAnalysisRepository @Inject constructor(
                     ((candidate.box.right - padded.left) * scaleX).toInt(),
                     ((candidate.box.bottom - padded.top) * scaleY).toInt(),
                 ).clampTo(crop.width, crop.height)
+
+                // Kenar maskesi izole: hata OCR'ı engellemez. Maske yalnız hedef
+                // dikdörtgeninin DIŞINDA boyanır; kenara değen harf silinmez.
+                runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop, protect = localBox) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
+                    }
+                plainCopy = copyBitmapSafe(crop)
 
                 var regionPagePoints: List<Pair<Int, Int>>? = null
                 if (candidate.effectiveType == BubbleType.BUBBLE) {
@@ -586,6 +700,16 @@ class ChapterAnalysisRepository @Inject constructor(
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
                         result = secondPass(safeOcrBitmap, sourceLang, result)
                     }
+                    // Kontur maskesi metni yuttuysa düz kırpımda (maskesiz) tek yedek geçiş.
+                    if (result.isEffectivelyEmpty && withinBudget) {
+                        plainCopy?.takeIf { !it.isRecycled }?.let { plain ->
+                            var fallback = ocrEngine.recognize(plain, sourceLang)
+                            if (fallback.isEffectivelyEmpty) {
+                                fallback = secondPass(plain, sourceLang, fallback)
+                            }
+                            result = OcrSecondPassSelector.chooseBest(listOf(result, fallback)) ?: result
+                        }
+                    }
                     rawText = result.text
                     confidence = result.confidence
                     maxAngle = maxOf(maxAngle, result.maxLineAngleDeg)
@@ -594,13 +718,34 @@ class ChapterAnalysisRepository @Inject constructor(
                     if (ocrBitmap !== crop) recycleOwned(ocrBitmap)
                 }
             } finally {
+                recycleOwned(plainCopy)
                 recycleOwned(crop)
             }
         }
 
-        val cleaned = OcrTextCleaner.clean(rawText)
+        var cleaned = OcrTextCleaner.clean(rawText)
+        // OCR hâlâ boşsa baloncuk içindeki ML Kit bloğu metni yedektir.
+        if (cleaned.isBlank() && insideHints.isNotEmpty()) {
+            val hintText = insideHints
+                .sortedWith(compareBy({ it.first.top }, { it.first.left }))
+                .mapNotNull { it.second.textHint }
+                .joinToString("\n")
+            val hintCleaned = OcrTextCleaner.clean(hintText)
+            if (DetectionPolicy.isRescueTextPlausible(hintCleaned, sourceLang)) {
+                cleaned = hintCleaned
+                rawText = hintText
+                maxAngle = maxOf(maxAngle, insideHints.maxOfOrNull { it.second.maxLineAngleDeg } ?: 0f)
+                maxLineHeight = maxOf(maxLineHeight, insideHints.maxOfOrNull { it.second.maxLineHeightPx } ?: 0)
+            }
+        }
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
             !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
+        ) {
+            return null
+        }
+        // Düşük skorla kabul edilen ONNX adayı metinsizse elenir (kenar çöpü birikmesin).
+        if (candidate.detectionSource == DetectionSource.ONNX &&
+            candidate.score < DetectionPolicy.PRIMARY_CONFIDENCE && cleaned.isBlank()
         ) {
             return null
         }
@@ -856,13 +1001,18 @@ class ChapterAnalysisRepository @Inject constructor(
             .map { entity -> entity to decodeStitchParts(entity) }
 
         // cleanupDuplicateStitches(!isManual): manuel dikişler korunur.
-        for ((entity, _) in existingStitches) {
-            if (!entity.isManual && !entity.isApproved) {
+        // "lobe-" grupları analizde üretilir; parçası kalmayan yetim lob silinir.
+        val bubbleIds = bubbles.map { it.id }.toSet()
+        for ((entity, parts) in existingStitches) {
+            val isLobe = entity.groupId.startsWith("lobe-")
+            if (!entity.isManual && !entity.isApproved && !isLobe) {
+                stitchDao.delete(entity.groupId)
+            } else if (isLobe && parts.any { it.bubbleId !in bubbleIds }) {
                 stitchDao.delete(entity.groupId)
             }
         }
         val preservedPartIds = existingStitches
-            .filter { (entity, _) -> entity.isManual || entity.isApproved }
+            .filter { (entity, _) -> entity.isManual || entity.isApproved || entity.groupId.startsWith("lobe-") }
             .flatMap { (_, parts) -> parts.map { it.bubbleId } }
             .toSet()
 
@@ -934,6 +1084,24 @@ class ChapterAnalysisRepository @Inject constructor(
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$lowerId:$upperId".toByteArray(Charsets.UTF_8))
         return "stitch-" + digest.joinToString("") { "%02x".format(it) }.substring(0, 20)
+    }
+
+    /** Çok loblu grup kimliği; "lobe-" öneki dikiş temizliğinde korunur. */
+    private fun lobeGroupId(parentBubbleId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("lobe:$parentBubbleId".toByteArray(Charsets.UTF_8))
+        return "lobe-" + digest.joinToString("") { "%02x".format(it) }.substring(0, 20)
+    }
+
+    /** Kutu dilim bitmap kenarına değiyor mu (kesik baloncuk adayı)? */
+    private fun touchesBitmapEdge(
+        box: com.example.panelceviri.domain.analysis.BubbleBox,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+    ): Boolean {
+        val tolerance = 4
+        return box.left <= tolerance || box.top <= tolerance ||
+            box.right >= bitmapWidth - tolerance || box.bottom >= bitmapHeight - tolerance
     }
 
     /**

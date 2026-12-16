@@ -948,8 +948,35 @@ object InpaintPixelCore {
         fun isHuge(component: List<Int>): Boolean =
             component.size.toLong() > rect.area / 5
 
+        // İki lobu ayıran iç çizgi: kutuyu boydan boya kat edip incedir; kutu
+        // ortasında da olsa çerçeve sayılır (harf diye silinmesin). Yalnızca
+        // çerçeve-biçimli kutularda (ONNX baloncuk / doğrulanmış kontur).
+        fun spansRect(component: List<Int>): Boolean {
+            if (component.isEmpty() || rect.width <= 0 || rect.height <= 0) return false
+            var minX = Int.MAX_VALUE
+            var maxX = Int.MIN_VALUE
+            var minY = Int.MAX_VALUE
+            var maxY = Int.MIN_VALUE
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+            val spanX = (maxX - minX + 1).toFloat()
+            val spanY = (maxY - minY + 1).toFloat()
+            val horizontal = spanX >= rect.width * 0.70f &&
+                spanY <= maxOf(8f, rect.height * 0.10f)
+            val vertical = spanY >= rect.height * 0.70f &&
+                spanX <= maxOf(8f, rect.width * 0.10f)
+            return horizontal || vertical
+        }
+
         fun isWall(component: List<Int>): Boolean =
             isHuge(component) ||
+            (frameLike && spansRect(component)) ||
             (adjacentToExterior(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
@@ -958,6 +985,7 @@ object InpaintPixelCore {
 
         fun isWallEroded(component: List<Int>): Boolean =
             isHuge(component) ||
+            (frameLike && spansRect(component)) ||
             (adjacentToExteriorDilated(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||

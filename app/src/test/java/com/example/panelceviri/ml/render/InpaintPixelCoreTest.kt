@@ -727,4 +727,27 @@ class InpaintPixelCoreTest {
         assertTrue("harf maskelenmeli", masked(result, w, 40, 40))
         assertFalse("ten kitlesi maskelenmemeli", masked(result, w, 40, 56))
     }
+
+    @Test
+    fun `iki lob ayirici cizgisi korunur harfler maskelenir`() {
+        val w = 60
+        val h = 60
+        val pixels = canvas(w, h)
+        val box = BubbleBox(4, 4, 56, 56)
+        ring(pixels, w, box)
+        // İki lobu ayıran ince yatay çizgi (kutu ortası, kenara değmez).
+        fillRect(pixels, w, BubbleBox(8, 29, 52, 31), black)
+        fillRect(pixels, w, BubbleBox(24, 12, 34, 22), black)
+        fillRect(pixels, w, BubbleBox(24, 38, 34, 48), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = box, onnxBubble = true),
+        )
+
+        assertTrue("ust lob harfi maskeli olmali", masked(result, w, 29, 17))
+        assertTrue("alt lob harfi maskeli olmali", masked(result, w, 29, 43))
+        assertFalse("ayirici cizgi maskeli olmamali", masked(result, w, 30, 30))
+        assertFalse("dis cerceve maskeli olmamali", masked(result, w, 4, 4))
+    }
 }

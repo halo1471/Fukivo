@@ -59,4 +59,19 @@ class DetectionPolicyTest {
         assertFalse(DetectionPolicy.isRescueTextPlausible("", SourceLang.LATIN))
         assertTrue(DetectionPolicy.isRescueTextPlausible("한글텍스트", SourceLang.KOREAN))
     }
+
+    @Test
+    fun `ipucu gruplama yakin satirlari birlestirir uzak lobu ayirir`() {
+        val groups = DetectionPolicy.groupHintBoxes(
+            listOf(
+                BubbleBox(100, 100, 300, 140),
+                BubbleBox(100, 160, 320, 200),
+                BubbleBox(120, 300, 340, 340),
+                BubbleBox(120, 360, 300, 400),
+            ),
+        )
+        assertEquals(2, groups.size)
+        assertEquals(BubbleBox(100, 100, 320, 200), groups[0])
+        assertEquals(BubbleBox(120, 300, 340, 400), groups[1])
+    }
 }

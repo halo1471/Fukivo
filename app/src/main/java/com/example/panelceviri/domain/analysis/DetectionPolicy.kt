@@ -24,6 +24,30 @@ object DetectionPolicy {
         else -> Acceptance.REJECT
     }
 
+    /**
+     * Baloncuk içindeki ML Kit ipucu kutularını dikey boşluğa göre gruplar:
+     * yakın satırlar tek grup (tek lob), büyük boşluk yeni grup (yeni lob).
+     * Dönen kutular grup birleşimleridir, okuma sırasındadır.
+     */
+    fun groupHintBoxes(boxes: List<BubbleBox>): List<BubbleBox> {
+        if (boxes.isEmpty()) return emptyList()
+        val sorted = boxes.sortedWith(compareBy({ it.top }, { it.left }))
+        val groups = mutableListOf<BubbleBox>()
+        var current = sorted[0]
+        for (box in sorted.drop(1)) {
+            val gap = box.top - current.bottom
+            val threshold = maxOf(32, current.height / 2)
+            if (gap <= threshold) {
+                current = current.unionWith(box)
+            } else {
+                groups += current
+                current = box
+            }
+        }
+        groups += current
+        return groups
+    }
+
     /** Yedek dedektör aktifse kurtarma çalışmaz. */
     fun shouldRunMlKitRescue(fallbackActive: Boolean): Boolean = !fallbackActive
 
