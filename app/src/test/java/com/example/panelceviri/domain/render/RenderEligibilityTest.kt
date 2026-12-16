@@ -51,8 +51,8 @@ class RenderEligibilityTest {
                 free, translateSfx = false, replaceSfx = false, translateFreeText = true,
             ),
         )
-        // Baloncuk bölgesi doğrulanmış serbest metin (ör. balon içi başlık) korunur.
-        assertTrue(
+        // hasBubbleRegion istisnası kaldırıldı: ayar kapalıyken serbest metin işlenmez.
+        assertFalse(
             RenderEligibility.isEligible(
                 free.copy(hasBubbleRegion = true),
                 translateSfx = false,

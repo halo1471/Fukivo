@@ -182,6 +182,24 @@ class BoundaryStitchScorerTest {
     }
 
     @Test
+    fun `ONNX_TEXT siki kutu sayfa kenarindan uzak olsa da birlestirilir`() {
+        val lowerTight = bubble(
+            "lowerTight", 1, BubbleBox(100, 900, 300, 960),
+            source = DetectionSource.ONNX_TEXT,
+        )
+        val upperTight = bubble(
+            "upperTight", 2, BubbleBox(100, 40, 300, 120),
+            source = DetectionSource.ONNX_TEXT,
+        )
+        assertNotNull(BoundaryStitchScorer.score(lowerTight, upperTight, 1000, 1000))
+
+        // Aynı mesafe normal ONNX kutusunda reddedilir (tolerans yalnız ONNX_TEXT).
+        val lowerNormal = lowerTight.copy(detectionSource = DetectionSource.ONNX)
+        val upperNormal = upperTight.copy(detectionSource = DetectionSource.ONNX)
+        assertNull(BoundaryStitchScorer.score(lowerNormal, upperNormal, 1000, 1000))
+    }
+
+    @Test
     fun `parca kutulari kenarlara uzatilır`() {
         val lowerFar = bubble("l", 1, BubbleBox(100, 900, 300, 995))
         val upperFar = bubble("u", 2, BubbleBox(110, 16, 310, 40))

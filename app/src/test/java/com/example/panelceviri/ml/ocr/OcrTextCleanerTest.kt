@@ -6,6 +6,21 @@ import org.junit.Test
 class OcrTextCleanerTest {
 
     @Test
+    fun `ardisik tekrarlanan coklu satir blogu tekillestirilir`() {
+        val raw = listOf(
+            "OH, YOU'RE HER NEW",
+            "SISTER-IN-LAW!",
+            "OH, YOU'RE HER NEW",
+            "SISTER-IN-LAW!",
+            "DEVAM",
+        ).joinToString("\n")
+        assertEquals(
+            "OH, YOU'RE HER NEW\nSISTER-IN-LAW!\nDEVAM",
+            OcrTextCleaner.clean(raw),
+        )
+    }
+
+    @Test
     fun `satirlara yayilan ayni token kosusu tekillestirilir`() {
         val raw = listOf(
             "çay çay çay çay çay",

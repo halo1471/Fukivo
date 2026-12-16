@@ -307,20 +307,32 @@ object InpaintPixelCore {
         )
 
         // Düz zeminli (SOLID) baloncuklarda anti-alias ve JPEG hayalet izlerini temizle:
-        // Duvar maskesi (!wallMask) kesin olarak korunur; kutu içindeki silik gri harf artıkları silinir.
+        // Yalnızca 28..56 hayalet bandı hedeflenir; gri dış köşeler (leakedIntoRect)
+        // ve duvar maskesi (!wallMask) kesin olarak korunur.
         if (method == CleanMethod.SOLID) {
             val solidAllowed = BooleanArray(n) { i ->
                 val x = i % width
                 val y = i / width
                 val inOriginalBox = params.contourVerified || inRect(x, y, pad = 4)
-                interiorOrLeak[i] && inWork(x, y) && !wallMask[i] && inOriginalBox && inRotatedBox(x, y)
+                val safeInterior = if (enclosedRegion && !leakedIntoRect) interior[i] else interiorOrLeak[i]
+                safeInterior && inWork(x, y) && !wallMask[i] && inOriginalBox && inRotatedBox(x, y)
+            }
+            val ghostZone = if (enclosedRegion && !leakedIntoRect) {
+                solidAllowed
+            } else {
+                // Sızıntılı/açık kutuda yalnızca gerçek harf gliflerinin 4px çevresi taranır;
+                // kutu köşelerindeki gri dış alan asla beyaza boyanmaz.
+                letterGlyph.copyOf().also { zone ->
+                    dilateInto(zone, solidAllowed, width, height, radius = 4)
+                }
             }
             for (i in 0 until n) {
-                if (solidAllowed[i] && !mask[i]) {
+                if (solidAllowed[i] && ghostZone[i] && !mask[i]) {
                     val x = i % width
                     val y = i / width
+                    val d = colorDistance(pixels[i], dominantBg)
                     if (inRect(x, y, pad = 2) &&
-                        colorDistance(pixels[i], dominantBg) > GHOST_CLEANUP_TOLERANCE
+                        d > GHOST_CLEANUP_TOLERANCE && d <= GLYPH_TOLERANCE
                     ) {
                         mask[i] = true
                     }
@@ -967,8 +979,7 @@ object InpaintPixelCore {
 
         // Erozyon bileşeni orijinalden 2px içerdedir; duvar testi 2px dilate edilmiş
         // komşulukla yapılır ki çerçeve exterior bitişikliğini kaybetmesin.
-        fun adjacentToExteriorDilated(component: List<Int>, radius: Int = 3): Boolean {
-            for (i in component) {
+        fun adjacentToExteriorDilated(component: List<Int>, radius: Int = 3): Boolean {            for (i in component) {
                 val x = i % width
                 val y = i / width
                 for (dy in -radius..radius) {
@@ -981,6 +992,23 @@ object InpaintPixelCore {
                         ) {
                             return true
                         }
+                    }
+                }
+            }
+            return false
+        }
+
+        fun pixelNearExterior(px: Int, py: Int, radius: Int = 3): Boolean {
+            for (dy in -radius..radius) {
+                val ny = py + dy
+                if (ny !in 1 until height - 1) continue
+                for (dx in -radius..radius) {
+                    val nx = px + dx
+                    if (nx !in 1 until width - 1) continue
+                    if (!interior[ny * width + nx] &&
+                        !(ignoreRectExterior && inRectExpanded(nx, ny, radius))
+                    ) {
+                        return true
                     }
                 }
             }
@@ -1170,7 +1198,8 @@ object InpaintPixelCore {
                             y >= rect.bottom - FRAME_SPLIT_BAND_PX
                         val outside = x < rect.left || x >= rect.right ||
                             y < rect.top || y >= rect.bottom
-                        if (inBand || outside) wallMask[p] = true else letterGlyph[p] = true
+                        val nearExt = enclosedRegion && pixelNearExterior(x, y, radius = 3)
+                        if (inBand || outside || nearExt) wallMask[p] = true else letterGlyph[p] = true
                     }
                 } else {
                     for (p in comp) {

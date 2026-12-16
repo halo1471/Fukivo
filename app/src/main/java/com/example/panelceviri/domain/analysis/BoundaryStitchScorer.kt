@@ -41,15 +41,29 @@ object BoundaryStitchScorer {
         if (lowerPageHeight <= 0 && !lower.touchesBottom) return null
         if (upperPageHeight <= 0 && !upper.touchesTop) return null
 
-        val lowerTolerance = max(4, (lowerPageHeight * 0.02f).toInt())
-        val upperTolerance = max(4, (upperPageHeight * 0.02f).toInt())
+        val baseLowerTol = max(4, (lowerPageHeight * 0.02f).toInt())
+        val baseUpperTol = max(4, (upperPageHeight * 0.02f).toInt())
+        val lowerTolerance = if (lower.detectionSource == DetectionSource.ONNX_TEXT) {
+            max(65, (lowerPageHeight * 0.05f).toInt())
+        } else {
+            baseLowerTol
+        }
+        val upperTolerance = if (upper.detectionSource == DetectionSource.ONNX_TEXT) {
+            max(65, (upperPageHeight * 0.05f).toInt())
+        } else {
+            baseUpperTol
+        }
         if (lowerPageHeight > 0 && lower.box.bottom < lowerPageHeight - lowerTolerance) return null
         if (upperPageHeight > 0 && upper.box.top > upperTolerance) return null
 
         val minWidth = minOf(lower.box.width, upper.box.width)
         if (minWidth <= 0) return null
         val overlapRatio = lower.box.horizontalOverlapWith(upper.box).toFloat() / minWidth.toFloat()
-        if (overlapRatio < 0.35f) return null
+        val usedExtendedMargin =
+            (lowerPageHeight > 0 && lower.box.bottom < lowerPageHeight - baseLowerTol) ||
+                (upperPageHeight > 0 && upper.box.top > baseUpperTol)
+        val minOverlap = if (usedExtendedMargin) 0.45f else 0.35f
+        if (overlapRatio < minOverlap) return null
 
         val widthRatio = upper.box.width.toFloat() / lower.box.width.toFloat()
         val gateApplies =

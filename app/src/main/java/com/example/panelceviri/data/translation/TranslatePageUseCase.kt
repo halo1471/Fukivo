@@ -123,8 +123,7 @@ class TranslatePageUseCase @Inject constructor(
                 bubble.translateOverride.isNullOrBlank() &&
                 (force || bubble.translatedText.isNullOrBlank()) &&
                 (settings.translateSfx || bubble.effectiveType != BubbleType.SFX) &&
-                (settings.translateFreeText || bubble.effectiveType != BubbleType.FREE_TEXT ||
-                    bubble.hasBubbleRegion)
+                (settings.translateFreeText || bubble.effectiveType != BubbleType.FREE_TEXT)
         }
         val stitchTargets = pageStitches.filter { stitch ->
             !stitch.isTranslationManual &&

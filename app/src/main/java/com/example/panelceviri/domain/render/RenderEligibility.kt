@@ -25,11 +25,8 @@ object RenderEligibility {
         if (bubble.effectiveType == BubbleType.SFX && !(translateSfx && replaceSfx)) {
             return false
         }
-        // Baloncuk dışı serbest yazı: varsayılan kapalı. Baloncuk bölgesi
-        // doğrulanmışsa (balon içi başlık vb.) yine işlenir.
-        if (bubble.effectiveType == BubbleType.FREE_TEXT &&
-            !bubble.hasBubbleRegion && !translateFreeText
-        ) {
+        // Baloncuk dışı serbest yazı: varsayılan kapalı.
+        if (bubble.effectiveType == BubbleType.FREE_TEXT && !translateFreeText) {
             return false
         }
         return true

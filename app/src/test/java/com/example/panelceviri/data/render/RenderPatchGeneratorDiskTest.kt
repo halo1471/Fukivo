@@ -89,7 +89,7 @@ class RenderPatchGeneratorDiskTest {
             pagePath = pageFile.absolutePath,
             pageIndex = 1,
             box = bubbleBox,
-            type = BubbleType.FREE_TEXT,
+            type = BubbleType.BUBBLE,
             detectionSource = DetectionSource.FALLBACK,
             ocrText = "Hello",
             translatedText = "Merhaba",

@@ -781,6 +781,16 @@ class ChapterAnalysisRepository @Inject constructor(
                     if (result.isEffectivelyEmpty || (ocrBitmap !== crop && result.isLowConfidence)) {
                         plainCopy?.takeIf { !it.isRecycled }?.let { plain ->
                             var fallback = ocrEngine.recognize(plain, sourceLang)
+                            if (fallback.isEffectivelyEmpty) {
+                                val paddedPlain = OcrVariants.paddedWhite(plain, 24)
+                                try {
+                                    val paddedResult = ocrEngine.recognize(paddedPlain, sourceLang)
+                                    fallback = OcrSecondPassSelector.chooseBest(listOf(fallback, paddedResult))
+                                        ?: fallback
+                                } finally {
+                                    recycleOwned(paddedPlain)
+                                }
+                            }
                             if (fallback.isEffectivelyEmpty && withinBudget) {
                                 fallback = secondPass(plain, sourceLang, fallback)
                             }
@@ -802,20 +812,32 @@ class ChapterAnalysisRepository @Inject constructor(
 
         var cleaned = OcrTextCleaner.clean(rawText)
         // OCR hâlâ boşsa baloncuk içindeki ML Kit bloğu metni yedektir.
+        // Önce örtüşen dilim ipuçları geometrik NMS ile tekilleştirilir (yarım dilim
+        // bloğu tam bloğun yanına eklenip aynı satırları 2 kez üretmesin).
         if (cleaned.isBlank() && insideHints.isNotEmpty()) {
-            val hintText = insideHints
+            val dedupedHints = mutableListOf<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>>()
+            val byCoverage = insideHints.sortedWith(
+                compareByDescending<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>> { it.first.area }
+                    .thenByDescending { it.second.textHint?.length ?: 0 },
+            )
+            for (entry in byCoverage) {
+                val overlaps = dedupedHints.any { kept ->
+                    kept.first.iouWith(entry.first) >= 0.35f ||
+                        kept.first.intersectionOverSmallerArea(entry.first) >= 0.55f
+                }
+                if (!overlaps) dedupedHints += entry
+            }
+            val hintText = dedupedHints
                 .sortedWith(compareBy({ it.first.top }, { it.first.left }))
                 .mapNotNull { it.second.textHint }
-                // Dilim kesisiminde aynı blok iki kez gelebilir; metni tekilleştir
-                // (yoksa yedek metin "satır satır aynı" tekrar üretir).
                 .distinctBy { it.trim().lowercase() }
                 .joinToString("\n")
             val hintCleaned = OcrTextCleaner.clean(hintText)
             if (DetectionPolicy.isRescueTextPlausible(hintCleaned, sourceLang)) {
                 cleaned = hintCleaned
                 rawText = hintText
-                maxAngle = maxOf(maxAngle, insideHints.maxOfOrNull { it.second.maxLineAngleDeg } ?: 0f)
-                maxLineHeight = maxOf(maxLineHeight, insideHints.maxOfOrNull { it.second.maxLineHeightPx } ?: 0)
+                maxAngle = maxOf(maxAngle, dedupedHints.maxOfOrNull { it.second.maxLineAngleDeg } ?: 0f)
+                maxLineHeight = maxOf(maxLineHeight, dedupedHints.maxOfOrNull { it.second.maxLineHeightPx } ?: 0)
             }
         }
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&

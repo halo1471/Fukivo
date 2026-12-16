@@ -19,12 +19,12 @@ class DetectionPolicyTest {
     }
 
     @Test
-    fun `cift esik 0_45 primary 0_25 rescue`() {
-        assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.45f))
+    fun `cift esik 0_38 primary 0_20 rescue`() {
+        assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.38f))
         assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.90f))
-        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.25f))
-        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.44f))
-        assertEquals(DetectionPolicy.Acceptance.REJECT, DetectionPolicy.acceptanceForScore(0.24f))
+        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.20f))
+        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.37f))
+        assertEquals(DetectionPolicy.Acceptance.REJECT, DetectionPolicy.acceptanceForScore(0.19f))
     }
 
     @Test

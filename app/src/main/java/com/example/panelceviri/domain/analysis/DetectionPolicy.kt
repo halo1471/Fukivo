@@ -4,8 +4,8 @@ import java.util.Locale
 
 /** Çift eşik ve MLKIT_RESCUE kapıları. */
 object DetectionPolicy {
-    const val PRIMARY_CONFIDENCE = 0.45f
-    const val RESCUE_CONFIDENCE = 0.25f
+    const val PRIMARY_CONFIDENCE = 0.38f
+    const val RESCUE_CONFIDENCE = 0.20f
 
     const val RESCUE_REDUNDANT_COVERAGE = 0.55f
     const val RESCUE_REDUNDANT_IOA = 0.40f

@@ -43,10 +43,12 @@ object OcrTextCleaner {
             }
             deduped += line
         }
+        // Ardışık 2-4 satırlık dilim kesişim blokları tekilleştirilir ([A,B,A,B,C] -> [A,B,C]).
+        val blockDeduped = collapseRepeatedLineBlocks(deduped)
         // Baskı iletişim satırları (telefon yer tutucu / e-posta) baloncuk
         // metniyle aynı kırpımda okunduysa elenir; metin kalmazsa dokunulmaz.
-        val contentLines = deduped.filter { it.isNotBlank() }
-        val withoutContact = deduped.filter { line ->
+        val contentLines = blockDeduped.filter { it.isNotBlank() }
+        val withoutContact = blockDeduped.filter { line ->
             line.isBlank() || !CONTACT_LINE.containsMatchIn(line)
         }
         val filtered = if (contentLines.size > 1 &&
@@ -54,13 +56,44 @@ object OcrTextCleaner {
         ) {
             withoutContact
         } else {
-            deduped
+            blockDeduped
         }
         // Satırlara yayılan uzun token koşusu (bozuk kırpımda "çay, çay..."
         // döngüsü) satır bazlı temizlikten kaçar; birleşik metinde de ele.
         val joined = filtered.joinToString(" ")
         val collapsed = collapseTokenRuns(joined)
         return if (collapsed != joined) collapsed else filtered.joinToString("\n").trim()
+    }
+
+    /** Ardışık yinelenen 2..4 satırlık dilim kesişim bloklarını tekilleştirir. */
+    private fun collapseRepeatedLineBlocks(lines: List<String>): List<String> {
+        if (lines.size < 4) return lines
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < lines.size) {
+            var skipped = false
+            for (blockSize in 4 downTo 2) {
+                if (i + blockSize * 2 <= lines.size) {
+                    val first = lines.subList(i, i + blockSize)
+                    val second = lines.subList(i + blockSize, i + blockSize * 2)
+                    val nonBlank = first.any { it.isNotBlank() }
+                    val matches = nonBlank && first.indices.all { idx ->
+                        first[idx].equals(second[idx], ignoreCase = true)
+                    }
+                    if (matches) {
+                        out.addAll(first)
+                        i += blockSize * 2
+                        skipped = true
+                        break
+                    }
+                }
+            }
+            if (!skipped) {
+                out += lines[i]
+                i += 1
+            }
+        }
+        return out
     }
 
     private fun cleanLine(line: String): String {
