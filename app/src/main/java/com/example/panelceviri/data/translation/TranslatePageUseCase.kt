@@ -146,12 +146,21 @@ class TranslatePageUseCase @Inject constructor(
                 usedCache = true
                 for (bubble in bubbleTargets) {
                     val text = cached.translations[bubble.id]?.takeIf { it.isNotBlank() } ?: continue
-                    if (applyBubbleTranslation(bubble.id, text)) translatedBubbles += 1
+                    // Önbellek eski sürümden kalmış olabilir; temizleme yine uygulanır.
+                    val cleaned = TranslationInputPreprocessor.cleanupResponse(
+                        text, glossary, settings.targetLanguage,
+                    )
+                    if (cleaned.isBlank()) continue
+                    if (applyBubbleTranslation(bubble.id, cleaned)) translatedBubbles += 1
                 }
                 for (stitch in stitchTargets) {
                     val text = cached.translations[stitchKey(stitch)]?.takeIf { it.isNotBlank() }
                         ?: continue
-                    if (applyStitchTranslation(stitch.groupId, text)) translatedStitches += 1
+                    val cleaned = TranslationInputPreprocessor.cleanupResponse(
+                        text, glossary, settings.targetLanguage,
+                    )
+                    if (cleaned.isBlank()) continue
+                    if (applyStitchTranslation(stitch.groupId, cleaned)) translatedStitches += 1
                 }
             }
         }

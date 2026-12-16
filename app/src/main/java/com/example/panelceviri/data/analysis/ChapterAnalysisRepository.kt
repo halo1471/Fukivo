@@ -827,25 +827,41 @@ class ChapterAnalysisRepository @Inject constructor(
             maxLineAngleDeg = maxOf(candidate.maxLineAngleDeg, maxAngle),
             maxLineHeightPx = maxOf(candidate.maxLineHeightPx, maxLineHeight),
             // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
-            isIgnored = candidate.isIgnored || DetectionPolicy.shouldIgnoreBackgroundText(
-                hasBubbleRegion = contourVerified,
-                bgVariance = statsHint?.bgVariance ?: cropBgVariance,
-                bgSaturation = statsHint?.bgSaturation ?: cropBgSaturation,
-                boxWidth = candidate.box.width,
-                boxHeight = candidate.box.height,
-                bgLum = statsHint?.bgLum ?: cropBgLum,
-                fgSaturation = statsHint?.fgSaturation ?: cropFgSaturation,
-                pageWidthPx = pageWidth,
-                maxLineHeightPx = maxLineHeight,
-            ).also { ignored ->
-                if (ignored && !candidate.isIgnored) {
-                    Log.d(
-                        SFX_TAG,
-                        "bg-dekor elendi: box=${candidate.box} region=$contourVerified " +
-                            "bgLum=${statsHint?.bgLum} bgVar=${statsHint?.bgVariance} " +
-                            "bgSat=${statsHint?.bgSaturation} fgSat=${statsHint?.fgSaturation} " +
-                            "lineH=$maxLineHeight pageW=$pageWidth",
-                    )
+            // Hem ipucu hem kırpım istatistiği denenir; biri tabela diyorsa elenir.
+            isIgnored = candidate.isIgnored || run {
+                fun ignoredBy(
+                    variance: Float?, saturation: Float?, lum: Float?, fgSat: Float?,
+                ) = DetectionPolicy.shouldIgnoreBackgroundText(
+                    hasBubbleRegion = contourVerified,
+                    bgVariance = variance,
+                    bgSaturation = saturation,
+                    boxWidth = candidate.box.width,
+                    boxHeight = candidate.box.height,
+                    bgLum = lum,
+                    fgSaturation = fgSat,
+                    pageWidthPx = pageWidth,
+                    maxLineHeightPx = maxLineHeight,
+                )
+                val byHint = statsHint?.let {
+                    ignoredBy(it.bgVariance, it.bgSaturation, it.bgLum, it.fgSaturation)
+                } ?: false
+                val byCrop = if (cropBgVariance != null || cropFgSaturation != null) {
+                    ignoredBy(cropBgVariance, cropBgSaturation, cropBgLum, cropFgSaturation)
+                } else {
+                    false
+                }
+                (byHint || byCrop).also { ignored ->
+                    if (ignored && !candidate.isIgnored) {
+                        Log.d(
+                            SFX_TAG,
+                            "bg-dekor elendi: box=${candidate.box} region=$contourVerified " +
+                                "bgLum=${statsHint?.bgLum ?: cropBgLum} " +
+                                "bgVar=${statsHint?.bgVariance ?: cropBgVariance} " +
+                                "bgSat=${statsHint?.bgSaturation ?: cropBgSaturation} " +
+                                "fgSat=${statsHint?.fgSaturation ?: cropFgSaturation} " +
+                                "lineH=$maxLineHeight pageW=$pageWidth",
+                        )
+                    }
                 }
             },
         )
