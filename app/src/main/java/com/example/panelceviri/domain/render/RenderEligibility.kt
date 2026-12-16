@@ -19,9 +19,17 @@ object RenderEligibility {
         bubble: DetectedBubble,
         translateSfx: Boolean,
         replaceSfx: Boolean,
+        translateFreeText: Boolean = false,
     ): Boolean {
         if (bubble.isIgnored) return false
         if (bubble.effectiveType == BubbleType.SFX && !(translateSfx && replaceSfx)) {
+            return false
+        }
+        // Baloncuk dışı serbest yazı: varsayılan kapalı. Baloncuk bölgesi
+        // doğrulanmışsa (balon içi başlık vb.) yine işlenir.
+        if (bubble.effectiveType == BubbleType.FREE_TEXT &&
+            !bubble.hasBubbleRegion && !translateFreeText
+        ) {
             return false
         }
         return true

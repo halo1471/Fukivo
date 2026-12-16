@@ -110,6 +110,33 @@ class TranslationInputPreprocessorTest {
     }
 
     @Test
+    fun `bitisik noktalarla ayrilan ayni cumle tekillestirilir`() {
+        assertEquals(
+            "Neyse..",
+            TranslationInputPreprocessor.cleanupResponse("Neyse..\nNeyse..", targetLanguage = "tr"),
+        )
+    }
+
+    @Test
+    fun `bosluklu nokta ile biten ayni cumle tekillestirilir`() {
+        val doubled = "Sadece yarı zamanlı çalışan değil, tam zamanlı çalışan olurdum . " +
+            "Sadece yarı zamanlı çalışan değil, tam zamanlı çalışan olurdum ."
+        assertEquals(
+            "Sadece yarı zamanlı çalışan değil, tam zamanlı çalışan olurdum .",
+            TranslationInputPreprocessor.cleanupResponse(doubled, targetLanguage = "tr"),
+        )
+    }
+
+    @Test
+    fun `cok tekrarlanan tek kelimelik kosu tekillestirilir`() {
+        val repeated = List(40) { "çay" }.joinToString(", ")
+        assertEquals(
+            "çay,",
+            TranslationInputPreprocessor.cleanupResponse(repeated, targetLanguage = "tr"),
+        )
+    }
+
+    @Test
     fun `yapay etiket uretilmez`() {
         val result = TranslationInputPreprocessor.preprocess("ONE TWO THREE")
         assertFalse(result.contains("[[PC_B_"))

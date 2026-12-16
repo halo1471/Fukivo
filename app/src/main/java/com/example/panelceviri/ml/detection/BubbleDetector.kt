@@ -20,6 +20,8 @@ data class RawDetection(
     val bgVariance: Float? = null,
     val bgSaturation: Float? = null,
     val fgSaturation: Float? = null,
+    /** ONNX sınıf indeksi (0 bubble, 1 text_bubble, 2 text_free); ONNX değilse null. */
+    val onnxClassIndex: Int? = null,
 )
 
 /** Aktif dedektörün kullanıcıya gösterilen bilgileri. */

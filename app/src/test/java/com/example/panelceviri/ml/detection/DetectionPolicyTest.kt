@@ -2,7 +2,9 @@ package com.example.panelceviri.ml.detection
 
 import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectionPolicy
+import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.analysis.SourceLang
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,6 +76,19 @@ class DetectionPolicyTest {
                 SourceLang.LATIN,
             ),
         )
+    }
+
+    @Test
+    fun `ONNX_TEXT onceligi ONNX BUBBLE ile ayni`() {
+        assertEquals(
+            DetectionPolicy.priorityRank(DetectionSource.ONNX, BubbleType.BUBBLE, false, null),
+            DetectionPolicy.priorityRank(DetectionSource.ONNX_TEXT, BubbleType.BUBBLE, false, null),
+        )
+    }
+
+    @Test
+    fun `ONNX_TEXT depolamadan geri okunur`() {
+        assertEquals(DetectionSource.ONNX_TEXT, DetectionSource.fromStorage("ONNX_TEXT"))
     }
 
     @Test

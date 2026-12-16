@@ -26,6 +26,8 @@ data class TranslationSettings(
     val targetLanguage: String = "tr",
     val translateSfx: Boolean = false,
     val replaceSfx: Boolean = false,
+    /** Baloncuk dışı serbest yazıları (text_free) çevir; varsayılan kapalı. */
+    val translateFreeText: Boolean = false,
     val autoRetryFailedPagesAtEnd: Boolean = true,
     /** Okuyucudaki canlı otomatik çeviri; kullanıcı açmadıkça kapalıdır. */
     val liveAutoTranslate: Boolean = false,

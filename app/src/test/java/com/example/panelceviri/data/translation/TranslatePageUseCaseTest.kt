@@ -253,6 +253,40 @@ class TranslatePageUseCaseTest {
     }
 
     @Test
+    fun `baloncuk disi yazi varsayilan kapaliyken motora ve temizlemeye girmez`() = runBlocking {
+        val source = FakeSource()
+        source.bubbles["free"] = bubble(
+            "free", "/p1.jpg", 1, ocr = "Icr/ra/0", type = BubbleType.FREE_TEXT,
+        )
+        val translator = CountingTranslator()
+        val renderer = CountingRenderer()
+        val useCase = newUseCase(source, translator = translator, renderer = renderer)
+
+        val result = useCase.translatePage(1L, "/p1.jpg", TranslationSettings.DEFAULTS)
+
+        assertEquals(0, translator.requestCount)
+        assertEquals(0, renderer.bubbleCalls)
+        assertEquals(0, result.renderedPatches)
+    }
+
+    @Test
+    fun `baloncuk disi yazi ayar acikken cevrilir`() = runBlocking {
+        val source = FakeSource()
+        source.bubbles["free"] = bubble(
+            "free", "/p1.jpg", 1, ocr = "Icr/ra/0", type = BubbleType.FREE_TEXT,
+        )
+        val translator = CountingTranslator()
+        val useCase = newUseCase(source, translator = translator)
+
+        useCase.translatePage(
+            1L, "/p1.jpg", TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+
+        assertEquals(1, translator.requestCount)
+        assertEquals("[Icr/ra/0]", source.bubbles["free"]?.translatedText)
+    }
+
+    @Test
     fun `birlestirilmis baloncuk tek kez cevrilir ve parcalara bolunur`() = runBlocking {
         val source = FakeSource()
         source.bubbles["b1"] = bubble("b1", "/p1.jpg", 1, ocr = "hello")

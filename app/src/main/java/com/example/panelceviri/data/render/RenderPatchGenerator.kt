@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
 import com.example.panelceviri.domain.render.RenderEligibility
@@ -71,7 +72,13 @@ class RenderPatchGenerator @Inject constructor(
         typesetWidthOverride: Int? = null,
         fixedFontSizePx: Float? = null,
     ): GeneratedPatch? {
-        if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
+        if (!RenderEligibility.isEligible(
+                bubble,
+                settings.translateSfx,
+                settings.replaceSfx,
+                settings.translateFreeText,
+            )
+        ) {
             return null
         }
         val text = textOverride ?: RenderEligibility.displayText(bubble)
@@ -192,8 +199,9 @@ class RenderPatchGenerator @Inject constructor(
     }
 
     /** Sıkı FALLBACK kutusunda ikinci elips daraltması yok (#53). */
-    private fun applyEllipseShrinkFor(bubble: DetectedBubble): Boolean =
-        !(CropBitmaps.fallbackLike(bubble) && !bubble.hasBubbleRegion)
+    internal fun applyEllipseShrinkFor(bubble: DetectedBubble): Boolean =
+        bubble.detectionSource != DetectionSource.ONNX_TEXT &&
+            !(CropBitmaps.fallbackLike(bubble) && !bubble.hasBubbleRegion)
 
     /** Dikiş parçasında dar kutuyu ortak genişliğe ortalayarak genişletir. */
     private fun widenForStitch(
@@ -335,7 +343,9 @@ class RenderPatchGenerator @Inject constructor(
         )
     }
 
-    private fun inferShape(bubble: DetectedBubble): BubbleShapeKind = when {
+    internal fun inferShape(bubble: DetectedBubble): BubbleShapeKind = when {
+        // ONNX_TEXT zaten sıkı metin kutusu: elips daraltması ikinci kez uygulanmaz.
+        bubble.detectionSource == DetectionSource.ONNX_TEXT -> BubbleShapeKind.RECTANGLE
         CropBitmaps.onnxBubble(bubble) -> BubbleShapeKind.OVAL_BUBBLE
         bubble.hasBubbleRegion -> BubbleShapeKind.ELLIPSE
         else -> BubbleShapeKind.RECTANGLE

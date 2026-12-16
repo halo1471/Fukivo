@@ -96,6 +96,37 @@ object DetectionPostProcessor {
         assignReadingOrder(eliminateNested(applyNms(boxes), pageWidth, pageHeight))
 
     /**
+     * ONNX sınıf tercihi: sınıf-0 (bubble) kutusu içinde bir veya daha fazla
+     * sınıf-1 (text_bubble) kutusu varsa dıştaki sınıf-0 atılır; sınıf-1 kutuları
+     * sıkı metin kutusu olarak BUBBLE kalır ve `hasBubbleRegion=true` taşır.
+     * Sınıf-1 içermeyen sınıf-0 kutusu korunur.
+     *
+     * [extraOf] ikinci değerden ONNX sınıf indeksini çözer (0/1/2; ONNX değilse null).
+     */
+    fun <T> preferTextBubbleRegions(
+        candidates: List<Pair<DetectedBubble, T>>,
+        classIndexOf: (T) -> Int?,
+    ): List<Pair<DetectedBubble, T>> {
+        val textBubbles = candidates
+            .filter { classIndexOf(it.second) == 1 }
+            .map { it.first }
+        if (textBubbles.isEmpty()) return candidates
+        return candidates.mapNotNull { (bubble, extra) ->
+            val classIndex = classIndexOf(extra)
+            if (classIndex == 0 && textBubbles.any { inner ->
+                    bubble.box.intersectionOverSmallerArea(inner.box) >= NESTED_CONTAINED_IOA
+                }
+            ) {
+                null
+            } else if (classIndex == 1 && !bubble.hasBubbleRegion) {
+                bubble.copy(hasBubbleRegion = true) to extra
+            } else {
+                bubble to extra
+            }
+        }
+    }
+
+    /**
      * Okuma sırası: satır toleransı içinde üst→alt, satır içinde sol→sağ.
      * Sonuç sayfa içinde 1'den başlayan sıra numarasıyla döner.
      */

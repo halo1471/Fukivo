@@ -95,6 +95,12 @@ object InpaintPixelCore {
      */
     const val SOLID_CORE_MIN_FRACTION = 0.08f
 
+    /**
+     * Interior baskın renginin en büyük bileşeninin kutu alanına oranı için alt
+     * sınır: gerçek zemin kutuyu doldurur, mürekkep yalnız küçük bileşen bırakır.
+     */
+    private const val MIN_DOMINANT_SHARE = 0.25f
+
     fun exteriorTolerance(fallbackLike: Boolean): Float =
         if (fallbackLike) BASE_EXTERIOR_TOLERANCE * FALLBACK_TOLERANCE_FACTOR
         else BASE_EXTERIOR_TOLERANCE
@@ -172,8 +178,10 @@ object InpaintPixelCore {
                 dominantFromInterior(pixels, width, height, roughInterior, rect, workRect)
             val rawDominant = dominantFromRect(pixels, width, height, rect, workRect)
             val interiorIsGround = interiorDominant == rawDominant ||
-                solidCoreFraction(pixels, width, height, rect, interiorDominant) >=
-                SOLID_CORE_MIN_FRACTION
+                (solidCoreFraction(pixels, width, height, rect, interiorDominant) >=
+                    SOLID_CORE_MIN_FRACTION &&
+                    dominantShare(pixels, width, height, roughInterior, interiorDominant, rect) >=
+                    MIN_DOMINANT_SHARE)
             if (interiorIsGround) {
                 dominantBg = interiorDominant
                 exterior = roughExterior
@@ -239,6 +247,7 @@ object InpaintPixelCore {
             // konturda çerçeve korunur (sızıntı yalnız dilatasyon/nihai kapıda
             // ve hedef hesabında dikkate alınır).
             ignoreRectExterior = leakedIntoRect && !enclosedRegion,
+            enclosedRegion = enclosedRegion,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
@@ -569,6 +578,27 @@ object InpaintPixelCore {
     }
 
     /**
+     * [color] ile uyumlu interior piksellerinin en büyük bileşeninin kutu alanına
+     * oranı. Gerçek baloncuk zemini kutuyu doldurur; mürekkep yalnız küçük
+     * bileşenler bırakır.
+     */
+    private fun dominantShare(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        interior: BooleanArray,
+        color: Int,
+        rect: BubbleBox,
+    ): Float {
+        val area = rect.area.toFloat().coerceAtLeast(1f)
+        val matching = BooleanArray(pixels.size) { index ->
+            interior[index] && colorDistance(pixels[index], color) <= BG_TOLERANCE
+        }
+        val largest = componentsOf(matching, width, height).maxOfOrNull { it.size } ?: 0
+        return largest / area
+    }
+
+    /**
      * [color] piksellerinin 2 px erozyondan sonra kutu alanının ne kadarını
      * kapladığı (0..1). Dolu zemin bölgesi ayakta kalır; ince/uzun harf
      * gövdeleri erozyonda neredeyse tümüyle kaybolur.
@@ -863,6 +893,11 @@ object InpaintPixelCore {
         frameLike: Boolean,
         protectOutsideRect: Boolean,
         ignoreRectExterior: Boolean = false,
+        /**
+         * Kapalı bir interior bölgesi doğrulandı: çerçeve biçimli kutu olmasa da
+         * kutu bandına uzanan koyu kapalı kontur duvar sayılır (silinmez).
+         */
+        enclosedRegion: Boolean = false,
     ): Pair<BooleanArray, BooleanArray> {
         // Sızıntıda kutu (+ yarıçap) içindeki exterior komşular duvar kanıtı
         // sayılmaz; gerçek çerçeve kutu dışında exterior'a komşu kalmaya
@@ -970,6 +1005,23 @@ object InpaintPixelCore {
             x in rect.left until rect.right && y in rect.top until rect.bottom
         }
 
+        // Baloncuk zemini: interior'ın glif olmayan en büyük bileşeni. Koyu
+        // kapalı kontur bu zeminin tamamını sarıyorsa çerçevedir; metin satırı
+        // yüksekliği yetmediği için saramaz.
+        val groundBBox: IntArray? = run {
+            val ground = BooleanArray(interior.size) { interior[it] && !glyph[it] }
+            componentsOf(ground, width, height)
+                .maxByOrNull { it.size }
+                ?.let { bboxOf(it) }
+        }
+
+        fun enclosesInterior(component: List<Int>): Boolean {
+            val ground = groundBBox ?: return false
+            val (minX, maxX, minY, maxY) = bboxOf(component)
+            return minX <= ground[0] && maxX >= ground[1] &&
+                minY <= ground[2] && maxY >= ground[3]
+        }
+
         // Sızıntıda rect ile kesişen bileşen (kenarı aşan harf) yalnızca sızmış
         // exterior komşuluğuyla duvar sayılmaz; rect dışındaki çerçeve
         // parçaları komşuluk duvarı olarak korunmaya devam eder.
@@ -1009,7 +1061,8 @@ object InpaintPixelCore {
 
         fun isWall(component: List<Int>): Boolean =
             isHuge(component) ||
-            (frameLike && spansRect(component)) ||
+            ((frameLike || enclosedRegion) && spansRect(component)) ||
+            enclosesInterior(component) ||
             (adjacentToExterior(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
@@ -1019,6 +1072,7 @@ object InpaintPixelCore {
         fun isWallEroded(component: List<Int>): Boolean =
             isHuge(component) ||
             (frameLike && spansRect(component)) ||
+            enclosesInterior(component) ||
             (adjacentToExteriorDilated(component) &&
                 (frameLike || touchesRectBand(component) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||

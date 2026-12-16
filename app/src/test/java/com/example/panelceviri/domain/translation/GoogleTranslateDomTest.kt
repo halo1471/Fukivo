@@ -111,6 +111,21 @@ class GoogleTranslateDomTest {
     }
 
     @Test
+    fun `cikti betigi ic ice span eslesmesini tekillestirir`() {
+        val script = GoogleTranslateDom.outputScript()
+        // Üst kapsayıcı span ile alt span birlikte eşleşirse yalnız en içteki okunur.
+        assertTrue(script.contains("parts[i].contains(parts[j])"))
+    }
+
+    @Test
+    fun `sanitize ardisik ayni satiri tekillestirir`() {
+        assertEquals(
+            "Neyse..\nBaşka satır",
+            GoogleTranslateDom.sanitize("Neyse..\nNeyse..\nBaşka satır"),
+        )
+    }
+
+    @Test
     fun `sanitize yalnizca ui etiketlerinden olusan metni bosaltir`() {
         assertEquals(
             "",

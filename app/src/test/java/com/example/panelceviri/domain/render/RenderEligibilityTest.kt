@@ -43,6 +43,25 @@ class RenderEligibilityTest {
     }
 
     @Test
+    fun `baloncuk disi yazi varsayilan kapaliyken girmez`() {
+        val free = bubble(type = BubbleType.FREE_TEXT)
+        assertFalse(RenderEligibility.isEligible(free, translateSfx = false, replaceSfx = false))
+        assertTrue(
+            RenderEligibility.isEligible(
+                free, translateSfx = false, replaceSfx = false, translateFreeText = true,
+            ),
+        )
+        // Baloncuk bölgesi doğrulanmış serbest metin (ör. balon içi başlık) korunur.
+        assertTrue(
+            RenderEligibility.isEligible(
+                free.copy(hasBubbleRegion = true),
+                translateSfx = false,
+                replaceSfx = false,
+            ),
+        )
+    }
+
+    @Test
     fun `normal baloncuk ve yoksayilan davranisi`() {
         assertTrue(RenderEligibility.isEligible(bubble(), translateSfx = false, replaceSfx = false))
         assertFalse(

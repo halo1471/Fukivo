@@ -100,6 +100,44 @@ class DetectionPostProcessorTest {
     }
 
     @Test
+    fun `sinif0 icindeki sinif1 kutulari korunur dis kutu atilir`() {
+        val outer = bubble("outer", BubbleBox(0, 0, 300, 300))
+        val first = bubble("first", BubbleBox(30, 30, 120, 100))
+        val second = bubble("second", BubbleBox(140, 30, 240, 110))
+
+        val result = DetectionPostProcessor.preferTextBubbleRegions(
+            listOf(outer to 0, first to 1, second to 1),
+        ) { it }
+
+        assertEquals(listOf("first", "second"), result.map { it.first.id })
+        assertTrue("sinif1 kutulari baloncuk bolgesi tasir", result.all { it.first.hasBubbleRegion })
+    }
+
+    @Test
+    fun `sinif1 yoksa sinif0 kutusu korunur`() {
+        val outer = bubble("outer", BubbleBox(0, 0, 300, 300))
+        val other = bubble("other", BubbleBox(400, 400, 500, 500))
+
+        val result = DetectionPostProcessor.preferTextBubbleRegions(
+            listOf(outer to 0, other to 0),
+        ) { it }
+
+        assertEquals(listOf("outer", "other"), result.map { it.first.id })
+    }
+
+    @Test
+    fun `sinif0 disinda kalan sinif1 kutusu korunur`() {
+        val outer = bubble("outer", BubbleBox(0, 0, 100, 100))
+        val outside = bubble("outside", BubbleBox(200, 200, 260, 260))
+
+        val result = DetectionPostProcessor.preferTextBubbleRegions(
+            listOf(outer to 0, outside to 1),
+        ) { it }
+
+        assertEquals(listOf("outer", "outside"), result.map { it.first.id })
+    }
+
+    @Test
     fun `okuma sirasi satir toleransi icinde sol sag ve ust alt`() {
         val lower = bubble("lower", BubbleBox(300, 400, 500, 500))
         val right = bubble("right", BubbleBox(400, 110, 600, 210))

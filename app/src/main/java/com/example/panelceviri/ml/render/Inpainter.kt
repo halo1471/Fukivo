@@ -113,7 +113,10 @@ internal object CropBitmaps {
             fallbackLike = fallbackLike(bubble),
             onnxBubble = onnxBubble(bubble),
             forcedMethod = forcedMethod,
-            contourVerified = bubble.hasBubbleRegion,
+            // ONNX_TEXT sıkı metin kutusudur: kutunun kendisi doğrulanmış çerçeve
+            // değildir; duvar koruması dış çerçeveye göre değil harfe göre çalışır.
+            contourVerified = bubble.hasBubbleRegion &&
+                bubble.detectionSource != DetectionSource.ONNX_TEXT,
             angleDeg = bubble.maxLineAngleDeg,
         )
     }

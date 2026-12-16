@@ -133,4 +133,21 @@ class SettingsBackupManagerTest {
         assertEquals("profil-1", loaded?.id)
         assertEquals(null, loaded?.apiKey)
     }
+
+    @Test
+    fun `baloncuk disi yazi anahtari yedekte geriye uyumludur`() {
+        // Eski yedek: alan yok -> varsayilan kapali.
+        val old = """{"translation":{"translateSfx":true}}"""
+        assertFalse(decodeSettingsBackup(old).translation.translateFreeText)
+        // Yeni yedek: alan korunur.
+        val json = encodeSettingsBackup(
+            SettingsBackup(
+                translation = TranslationSettingsBackupDto(
+                    translateSfx = true,
+                    translateFreeText = true,
+                ),
+            ),
+        )
+        assertTrue(decodeSettingsBackup(json).translation.translateFreeText)
+    }
 }

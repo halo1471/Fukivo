@@ -442,9 +442,16 @@ class ChapterAnalysisRepository @Inject constructor(
             rescueDetector?.close()
         }
 
+        // ONNX sınıf tercihi: sınıf-0 (bubble) dış kutusu, içindeki sınıf-1
+        // (text_bubble) sıkı metin kutularını yutmasın; dilimler arası da geçerli.
+        // Sınıf-1 kutuları ONNX_TEXT olarak işaretlenir (Room şeması değişmez).
+        val preferred = DetectionPostProcessor.preferTextBubbleRegions(
+            collected.map { (bubble, raw) -> bubble to raw },
+        ) { raw -> raw.onnxClassIndex }
+
         // Aynı sayfa içi dilim dikişi: üst üste binen dilimlerdeki aynı kutu
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
-        val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
+        val merged = mergeSliceDuplicates(preferred.map { it.first }, pageHeight)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
         val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks, pageWidth, pageHeight)
 
@@ -468,7 +475,7 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
 
-        val hintByBox = collected.associate { (bubble, raw) -> bubble.box to raw }
+        val hintByBox = preferred.associate { (bubble, raw) -> bubble.box to raw }
 
         // Sıkı metin bölgesi: ONNX kutusu içindeki ML Kit blokları birleşimi
         // kutuyu daraltır; iki ayrı grup varsa çok lobludur — her lob ayrı
@@ -642,10 +649,14 @@ class ChapterAnalysisRepository @Inject constructor(
         // Kırpımdan arka plan istatistiği (ipucu yoksa hayalet filtre için).
         var cropBgLum: Float? = null
         var cropInsideLum: Float? = null
+        var cropInsideVariance: Float? = null
         var cropBgVariance: Float? = null
         var cropBgSaturation: Float? = null
         var cropFgSaturation: Float? = null
-        if (hint?.textHint != null && !hintSuspicious && candidate.detectionSource != DetectionSource.ONNX) {
+        if (hint?.textHint != null && !hintSuspicious &&
+            candidate.detectionSource != DetectionSource.ONNX &&
+            candidate.detectionSource != DetectionSource.ONNX_TEXT
+        ) {
             rawText = hint.textHint
             confidence = null
             regionPoints = null
@@ -689,7 +700,15 @@ class ChapterAnalysisRepository @Inject constructor(
                     }
                     val insideLum = insideLums.takeIf { it.isNotEmpty() }
                         ?.sorted()?.let { it[it.size / 2] }
-                    if (insideLum != null) cropInsideLum = insideLum
+                    if (insideLum != null) {
+                        cropInsideLum = insideLum
+                        // Düz açık zemin (baloncuk) ile dokulu çizim ayrımı için
+                        // medyan çevresinde varyans.
+                        cropInsideVariance = insideLums
+                            .sumOf { value -> ((value - insideLum) * (value - insideLum)).toDouble() }
+                            .div(insideLums.size.toDouble())
+                            .toFloat()
+                    }
                     if (stats != null) {
                         cropBgLum = stats.lum
                         cropBgVariance = stats.variance
@@ -827,6 +846,8 @@ class ChapterAnalysisRepository @Inject constructor(
             maxLineHeightPx = maxLineHeight,
             pageWidth = pageWidth,
             enclosedByBubble = enclosedByBubble,
+            interiorLuminance = cropInsideLum,
+            interiorVariance = cropInsideVariance,
         )
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
@@ -1051,7 +1072,11 @@ class ChapterAnalysisRepository @Inject constructor(
             pageIndex = pageIndex,
             box = pageBox,
             type = raw.type,
-            detectionSource = raw.detectionSource,
+            detectionSource = if (raw.onnxClassIndex == 1) {
+                DetectionSource.ONNX_TEXT
+            } else {
+                raw.detectionSource
+            },
             score = raw.score,
             ocrText = raw.textHint?.let { OcrTextCleaner.clean(it) },
             ocrRawText = raw.textHint,
@@ -1059,7 +1084,7 @@ class ChapterAnalysisRepository @Inject constructor(
             touchesBottom = pageBox.bottom >= pageHeight - EDGE_TOLERANCE_PX,
             touchesInternalEdge = (slice.plan.touchesInternalTop && touchesSliceTop) ||
                 (slice.plan.touchesInternalBottom && touchesSliceBottom),
-            hasBubbleRegion = raw.bubbleRegionPresent,
+            hasBubbleRegion = raw.bubbleRegionPresent || raw.onnxClassIndex == 1,
             maxLineAngleDeg = raw.maxLineAngleDeg,
             maxLineHeightPx = raw.maxLineHeightPx,
         )

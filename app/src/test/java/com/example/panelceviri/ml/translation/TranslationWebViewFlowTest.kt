@@ -116,9 +116,43 @@ class TranslationWebViewFlowTest {
         assertTrue(result is WebViewFlowResult.Failure)
         result as WebViewFlowResult.Failure
         assertFalse(result.blocked)
-        assertTrue(result.detail.contains("10 sn"))
+        // Bayat çıktı reddedilir, bir kez soğuk yükleme denenir; o da zaman aşımına uğrar.
+        assertTrue(result.detail.contains("15 sn"))
         // Bayat değer dönmek yerine zaman aşımına düşer ve sayfa kaybolur.
         assertEquals(TranslationWebViewPlan.COLD_LOAD, session.plan(key))
+    }
+
+    @Test
+    fun `farkli kaynakta bosalma sonrasi eski cikti reddedilir ve soguk yeniden yuklenir`() = runBlocking {
+        nowMs = 0
+        val session = session()
+        val key = TranslationWebViewKey("google", "en", "tr")
+        session.onSuccess(key, "Önceki metin")
+        var reads = 0
+        var written = false
+        lateinit var driver: FakeDriver
+        driver = FakeDriver(
+            outputProvider = {
+                if (driver.loadedUrls.isEmpty() || !written) {
+                    reads++
+                    // Hedef kutu bir an boşalır, sonra eski çeviri geri gelir.
+                    if (reads == 3) "" else "Eski çeviri"
+                } else {
+                    "Yeni çeviri"
+                }
+            },
+            input = "",
+        )
+        driver.onWrite = { if (driver.loadedUrls.isNotEmpty()) written = true }
+
+        val result = flow(session).translate(
+            driver,
+            FakeOps(textQuery = false),
+            WebViewJob("Yeni metin", "en", "tr"),
+        )
+
+        assertEquals("Yeni çeviri", (result as WebViewFlowResult.Success).text)
+        assertEquals("bayat çıktı soğuk yeniden yüklemeye yol açmalı", 1, driver.loadedUrls.size)
     }
 
     @Test

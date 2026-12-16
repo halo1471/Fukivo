@@ -276,6 +276,9 @@ class TranslationEnginesViewModel @Inject constructor(
                     ),
                 )
             }
+            // Deneme çevirisi sıcak WebView'da kalırsa sonraki gerçek sayfa onun
+            // çıktısını bayat değer olarak okuyabilir; test sonrası oturum sıfırlanır.
+            webViewController.resetSession()
             val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
             val diagnostics = webViewController.diagnosticsSnapshot()
             _state.update { current ->

@@ -75,6 +75,7 @@ class TranslatePageUseCase @Inject constructor(
             settings.mode.name,
             settings.translateSfx.toString(),
             settings.replaceSfx.toString(),
+            settings.translateFreeText.toString(),
             settings.sourceLanguage,
             sha256Hex(glossaryRaw),
         ).joinToString("|")
@@ -121,7 +122,9 @@ class TranslatePageUseCase @Inject constructor(
                 !bubble.isTranslationManual &&
                 bubble.translateOverride.isNullOrBlank() &&
                 (force || bubble.translatedText.isNullOrBlank()) &&
-                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX)
+                (settings.translateSfx || bubble.effectiveType != BubbleType.SFX) &&
+                (settings.translateFreeText || bubble.effectiveType != BubbleType.FREE_TEXT ||
+                    bubble.hasBubbleRegion)
         }
         val stitchTargets = pageStitches.filter { stitch ->
             !stitch.isTranslationManual &&
@@ -387,7 +390,13 @@ class TranslatePageUseCase @Inject constructor(
         val bubbles = source.bubbles(pagePath)
         for (bubble in bubbles) {
             if (bubble.id in coveredBubbleIds) continue
-            if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
+            if (!RenderEligibility.isEligible(
+                    bubble,
+                    settings.translateSfx,
+                    settings.replaceSfx,
+                    settings.translateFreeText,
+                )
+            ) {
                 continue
             }
             if (!RenderEligibility.hasDisplayText(bubble) && bubble.translatedText.isNullOrBlank()) {

@@ -175,6 +175,7 @@ internal class TranslationWebViewFlow(
         driver: TranslationWebViewDriver,
         ops: WebViewSiteOps,
         job: WebViewJob,
+        allowColdRetry: Boolean = true,
     ): WebViewFlowResult {
         val key = TranslationWebViewKey(
             site = ops.siteKey,
@@ -273,9 +274,6 @@ internal class TranslationWebViewFlow(
         var lastText = ""
         var lastChangeAt = now()
         var lastStatus = "pending"
-        // Yazma sonrası hedef kutu en az bir kez boşaldıysa, gelen değer yeni
-        // çeviridir; eski çıktıyla aynı olsa bile kabul edilir.
-        var sawBlank = false
 
         while (now() <= deadline) {
             val poll = readOnce(driver, ops.outputScript())
@@ -289,7 +287,6 @@ internal class TranslationWebViewFlow(
             if (text.isBlank()) {
                 lastText = ""
                 lastChangeAt = now()
-                sawBlank = true
             } else {
                 if (text != lastText) {
                     lastText = text
@@ -297,8 +294,11 @@ internal class TranslationWebViewFlow(
                 }
                 val stableFor = now() - lastChangeAt
                 val transient = ops.isTransient(text, job.targetLanguage)
-                val fresh = text != requestedText && (text != stale || sawBlank)
-                if (!transient && stableFor >= stabilityMs && (fresh || sameAsLast)) {
+                // Farklı kaynakta bayat değer asla taze sayılmaz: hedef kutu bir an
+                // boşalsa bile (sawBlank) eski çeviri geri gelebilir. Yalnız aynı
+                // metin yeniden istendiğinde DOM değeri gerçek çeviridir.
+                val fresh = sameAsLast || (text != requestedText && text != stale)
+                if (!transient && stableFor >= stabilityMs && fresh) {
                     session.onSuccess(key, requestedText)
                     return WebViewFlowResult.Success(text, plan)
                 }
@@ -306,6 +306,12 @@ internal class TranslationWebViewFlow(
             pause(pollMs)
         }
 
+        // Hedef kutu bayat değerde takıldı: oturumu geçersizleştirip bir kez
+        // soğuk yükleme dene (sawBlank olsa bile bayat metin kabul edilmez).
+        if (allowColdRetry && !sameAsLast && stale.isNotEmpty() && lastText == stale) {
+            session.onPageLost()
+            return translate(driver, ops, job, allowColdRetry = false)
+        }
         session.onPageLost()
         return WebViewFlowResult.Failure(
             "çeviri çıktısı ${timeout / 1000} sn içinde gelmedi (son durum: $lastStatus)",

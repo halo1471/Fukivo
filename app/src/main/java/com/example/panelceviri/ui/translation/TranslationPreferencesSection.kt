@@ -153,6 +153,12 @@ fun TranslationPreferencesSection(
         checked = settings.translateSfx,
         onCheckedChange = { onUpdate(settings.copy(translateSfx = it)) },
     )
+    LabeledSwitch(
+        label = "Baloncuk dışı yazıları (text_free) çevir",
+        subtitle = "Kapalıyken baloncuk bölgesi doğrulanmamış serbest yazılar çevrilmez/temizlenmez.",
+        checked = settings.translateFreeText,
+        onCheckedChange = { onUpdate(settings.copy(translateFreeText = it)) },
+    )
     if (settings.translateSfx) {
         LabeledSwitch(
             label = "SFX'i sil ve yerine yaz (deneysel)",

@@ -56,7 +56,11 @@ object OcrTextCleaner {
         } else {
             deduped
         }
-        return filtered.joinToString("\n").trim()
+        // Satırlara yayılan uzun token koşusu (bozuk kırpımda "çay, çay..."
+        // döngüsü) satır bazlı temizlikten kaçar; birleşik metinde de ele.
+        val joined = filtered.joinToString(" ")
+        val collapsed = collapseTokenRuns(joined)
+        return if (collapsed != joined) collapsed else filtered.joinToString("\n").trim()
     }
 
     private fun cleanLine(line: String): String {

@@ -13,6 +13,12 @@ object TranslationInputPreprocessor {
 
     private val hyphenBreak = Regex("([A-Za-z0-9])-\\s*\\r?\\n\\s*([A-Za-z0-9])")
 
+    /** Tekrar karşılaştırmasında geriye bakılan cümle sayısı. */
+    private const val COMPARE_WINDOW = 5
+
+    /** Aynı token bu kadar ardışık tekrarlarsa koşu tek tokene iner. */
+    private const val RUN_COLLAPSE_MIN = 6
+
     /** Gonderilecek metni temizler. */
     fun preprocess(raw: String, glossary: Map<String, String> = emptyMap()): String {
         if (raw.isBlank()) return ""
@@ -102,8 +108,10 @@ object TranslationInputPreprocessor {
                 .let { if (it < 0) token.length else it }
             val suffixLength = token.takeLastWhile { it in ".,;:?!\"')”’»]}%" }.length
             val lead = token.substring(0, prefixLength)
-            val core = token.substring(prefixLength, token.length - suffixLength)
-            val trail = token.substring(token.length - suffixLength)
+            val coreEnd = token.length - suffixLength
+            // Yalnız noktalama token'ı ("." gibi): çekirdek yok, aynen korunur.
+            val core = if (prefixLength < coreEnd) token.substring(prefixLength, coreEnd) else ""
+            val trail = token.substring(coreEnd.coerceAtLeast(prefixLength))
             if (core.isEmpty()) {
                 token
             } else {
@@ -130,7 +138,7 @@ object TranslationInputPreprocessor {
                 lead + newCore + trail
             }
         }
-        return dedupeRepeatedSentences(cleaned.joinToString(" ").trim())
+        return collapseTokenRuns(dedupeRepeatedSentences(cleaned.joinToString(" ").trim()))
     }
 
     /**
@@ -141,11 +149,19 @@ object TranslationInputPreprocessor {
         if (text.isEmpty()) return text
         val sentences = mutableListOf<String>()
         var start = 0
-        for (index in text.indices) {
+        var index = 0
+        // Bitişik noktalama tek sonlandırıcıdır: "Neyse.." tek cümle kalır,
+        // araya giren "." parçası tekrarı komşuluktan koparmaz.
+        while (index < text.length) {
             if (text[index] in ".!?…") {
-                val sentence = text.substring(start, index + 1).trim()
+                var end = index + 1
+                while (end < text.length && text[end] in ".!?…") end++
+                val sentence = text.substring(start, end).trim()
                 if (sentence.isNotEmpty()) sentences += sentence
-                start = index + 1
+                start = end
+                index = end
+            } else {
+                index++
             }
         }
         val tail = text.substring(start).trim()
@@ -153,22 +169,56 @@ object TranslationInputPreprocessor {
         if (sentences.size < 2) return dedupeRepeatedClauses(text)
         val kept = mutableListOf<String>()
         for (sentence in sentences) {
-            val previous = kept.lastOrNull()
+            val normalized = normalizeSentence(sentence)
             val wordCount = sentence.split(Regex("\\s+")).filter { it.isNotEmpty() }.size
-            if (previous != null) {
-                val normalized = sentence.lowercase().trimEnd('.', '!', '?', '…')
-                val prevNormalized = previous.lowercase().trimEnd('.', '!', '?', '…')
-                // Aynı cümle tekrarı veya önceki cümlenin kuyruk tekrarı (örn.
-                // "…ama sen şaşırdın. Ama sen şaşırdın.") elenir.
-                if (normalized == prevNormalized ||
+            // Yalnız bir önceki değil, son birkaç cümleyle karşılaştır: araya
+            // giren kısa parça (ör. ".") tekrarı gizlemesin.
+            val duplicate = kept.takeLast(COMPARE_WINDOW).any { previous ->
+                val prevNormalized = normalizeSentence(previous)
+                normalized == prevNormalized ||
                     (wordCount >= 3 && prevNormalized.contains(normalized))
-                ) {
-                    continue
-                }
             }
+            if (duplicate) continue
             kept += sentence
         }
         return dedupeRepeatedClauses(kept.joinToString(" "))
+    }
+
+    /** Karşılaştırma için cümle anahtarı: noktalama ve boşluk farkı yok sayılır. */
+    private fun normalizeSentence(value: String): String =
+        value.lowercase().trim().trimEnd('.', '!', '?', '…').trim()
+
+    /**
+     * Aynı token'ın uzun ardışık koşusunu tek tokene indirir (motorda takılan
+     * "çay, çay, çay..." döngüsü). Kısa tekrarlar (kekeleme/haykırma) korunur.
+     */
+    private fun collapseTokenRuns(text: String): String {
+        val tokens = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size <= RUN_COLLAPSE_MIN) return text
+        val out = mutableListOf<String>()
+        var runToken: String? = null
+        var runKey: String? = null
+        var runLength = 0
+        fun flush() {
+            val token = runToken ?: return
+            if (runLength >= RUN_COLLAPSE_MIN) out += token else repeat(runLength) { out += token }
+            runToken = null
+            runKey = null
+            runLength = 0
+        }
+        for (token in tokens) {
+            val key = token.trimEnd('.', ',', ';', ':', '!', '?', '"', '\'', ')').lowercase()
+            if (key.isNotEmpty() && key == runKey) {
+                runLength += 1
+            } else {
+                flush()
+                runToken = token
+                runKey = key
+                runLength = 1
+            }
+        }
+        flush()
+        return out.joinToString(" ")
     }
 
     /**

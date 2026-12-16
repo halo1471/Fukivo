@@ -18,7 +18,13 @@ enum class BubbleType {
 
 /** Kutunun nasıl üretildiği. */
 enum class DetectionSource {
-    ONNX, MLKIT_RESCUE, MANUAL, STITCH, FALLBACK;
+    ONNX,
+    /** ONNX sınıf-1 (text_bubble): sıkı metin kutusu; çerçeve değil. */
+    ONNX_TEXT,
+    MLKIT_RESCUE,
+    MANUAL,
+    STITCH,
+    FALLBACK;
 
     companion object {
         fun fromStorage(value: String?): DetectionSource =

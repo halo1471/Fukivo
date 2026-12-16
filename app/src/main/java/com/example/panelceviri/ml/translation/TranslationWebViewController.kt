@@ -118,6 +118,15 @@ class TranslationWebViewController @Inject constructor() {
         lastDiagnostics = null
     }
 
+    /**
+     * Sıcak WebView oturumunu geçersizleştirir: sonraki çeviri sayfayı soğuk
+     * yükler. Deneme Çevirisi sonrası çağrılır ki test çıktısı gerçek
+     * sayfaların çevirisi sanılmasın.
+     */
+    fun resetSession() {
+        session.onPageLost()
+    }
+
     /** WebView'i kullanıcıya görünür açar; sayfa son yüklenen adreste kalır. */
     fun showForInspection(message: String? = null) {
         session.onPageLost()

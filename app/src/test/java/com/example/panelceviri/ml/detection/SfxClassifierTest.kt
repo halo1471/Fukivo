@@ -16,6 +16,8 @@ class SfxClassifierTest {
         lineHeight: Int = 10,
         pageWidth: Int = 1000,
         enclosed: Boolean = false,
+        interiorLum: Float? = null,
+        interiorVariance: Float? = null,
     ) = SfxEvidence(
         text = text,
         detectionSource = source,
@@ -24,6 +26,8 @@ class SfxClassifierTest {
         maxLineHeightPx = lineHeight,
         pageWidth = pageWidth,
         enclosedByBubble = enclosed,
+        interiorLuminance = interiorLum,
+        interiorVariance = interiorVariance,
     )
 
     @Test
@@ -87,6 +91,35 @@ class SfxClassifierTest {
         assertTrue(
             SfxClassifier.isSfx(
                 evidence(text = "YOU!", lineHeight = 80, enclosed = false),
+            ),
+        )
+    }
+
+    @Test
+    fun `koyu dokulu cizim uzerindeki kisa efekt yazisi SFX olur`() {
+        // Bardak üstü "TAP": kapalı fincan konturu bölge kanıtı üretse de
+        // interior düz açık baloncuk zemini değildir.
+        assertTrue(
+            SfxClassifier.isSfx(
+                evidence(
+                    text = "TAP",
+                    regionPresent = true,
+                    enclosed = true,
+                    interiorLum = 72f,
+                    interiorVariance = 65f,
+                ),
+            ),
+        )
+        // Düz açık baloncuk zemini korunur: kısa metin SFX olmaz.
+        assertFalse(
+            SfxClassifier.isSfx(
+                evidence(
+                    text = "TAP",
+                    regionPresent = true,
+                    enclosed = true,
+                    interiorLum = 248f,
+                    interiorVariance = 6f,
+                ),
             ),
         )
     }

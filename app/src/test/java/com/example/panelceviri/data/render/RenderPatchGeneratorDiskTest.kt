@@ -93,6 +93,7 @@ class RenderPatchGeneratorDiskTest {
             detectionSource = DetectionSource.FALLBACK,
             ocrText = "Hello",
             translatedText = "Merhaba",
+            hasBubbleRegion = true,
         )
         val settings = TranslationSettings()
         val hash = RenderPatchCacheManager.inputHash(
@@ -149,6 +150,14 @@ class RenderPatchGeneratorDiskTest {
         val generated = generator.generate(bubble, settings)
         assertNotNull(generated)
         assertEquals("disk yamasi varken inpainter cagrilmamali", 0, inpainter.calls)
+        // ONNX_TEXT sıkı metin kutusu: ikinci elips daraltması ve OVAL şekli yok.
+        val tight = bubble.copy(
+            type = BubbleType.BUBBLE,
+            detectionSource = DetectionSource.ONNX_TEXT,
+            hasBubbleRegion = true,
+        )
+        assertEquals(com.example.panelceviri.domain.render.BubbleShapeKind.RECTANGLE, generator.inferShape(tight))
+        org.junit.Assert.assertFalse(generator.applyEllipseShrinkFor(tight))
         assertEquals(155, generated!!.patchBitmap.width)
         assertEquals(143, generated.patchBitmap.height)
         assertEquals(14f, generated.typeset?.fontSizeSp ?: -1f, 0.001f)

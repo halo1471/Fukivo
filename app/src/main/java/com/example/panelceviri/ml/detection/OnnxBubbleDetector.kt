@@ -285,21 +285,8 @@ class OnnxBubbleDetector @Inject constructor(
     ): List<RawDetection> {
         val candidates = mutableListOf<RawDetection>()
 
-        fun typeForClass(classIndex: Int): BubbleType {
-            if (absoluteBoxes) {
-                return when (classIndex) {
-                    2 -> BubbleType.FREE_TEXT
-                    else -> BubbleType.BUBBLE
-                }
-            }
-            val label = labels.getOrNull(classIndex)?.lowercase().orEmpty()
-            return when {
-                label.contains("sfx") -> BubbleType.SFX
-                label == "text_free" || label == "free_text" || label == "free" ->
-                    BubbleType.FREE_TEXT
-                else -> BubbleType.BUBBLE
-            }
-        }
+        fun typeForClass(classIndex: Int): BubbleType =
+            typeForClassIndex(classIndex, labels, absoluteBoxes)
 
         fun toBitmapBox(x1: Float, y1: Float, x2: Float, y2: Float): BubbleBox? {
             var left = (x1 - padX) / scale
@@ -344,7 +331,14 @@ class OnnxBubbleDetector @Inject constructor(
             } else {
                 toBitmapBox(x1, y1, x2, y2)
             } ?: return
-            candidates += RawDetection(box, typeForClass(classIndex), DetectionSource.ONNX, score)
+            candidates += RawDetection(
+                box,
+                typeForClass(classIndex),
+                DetectionSource.ONNX,
+                score,
+                bubbleRegionPresent = classIndex == 1,
+                onnxClassIndex = classIndex,
+            )
         }
 
         // RT-DETR-v2: [1,N,4] boxes + labels/scores (sırasıyla [1,N] tensörler).
@@ -542,6 +536,28 @@ class OnnxBubbleDetector @Inject constructor(
         const val INTER_OP_THREADS = 1
 
         val DEFAULT_CLASS_LABELS: List<String> = listOf("bubble", "text_bubble", "text_free")
+
+        /**
+         * ONNX sınıf indeksini baloncuk türüne çevirir. Sınıf 0 (bubble) ve 1
+         * (text_bubble) BUBBLE olur; sınıf ayrımı [RawDetection.onnxClassIndex]
+         * ile taşınır. Sınıf 2 (text_free) FREE_TEXT olur.
+         */
+        internal fun typeForClassIndex(
+            classIndex: Int,
+            labels: List<String>,
+            absoluteBoxes: Boolean,
+        ): BubbleType {
+            if (absoluteBoxes) {
+                return if (classIndex == 2) BubbleType.FREE_TEXT else BubbleType.BUBBLE
+            }
+            val label = labels.getOrNull(classIndex)?.lowercase().orEmpty()
+            return when {
+                label.contains("sfx") -> BubbleType.SFX
+                label == "text_free" || label == "free_text" || label == "free" ->
+                    BubbleType.FREE_TEXT
+                else -> BubbleType.BUBBLE
+            }
+        }
 
         internal fun bufferBranchFor(typeName: String?): TensorBufferBranch = when (typeName?.uppercase()) {
             "FLOAT" -> TensorBufferBranch.FLOAT

@@ -687,6 +687,24 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `siki kutuda interior yalniz murekkep olsa da metin rengi baskin secilmez`() {
+        // Kutu tamamen beyaz zemin içinde: kaba flood zemini yutar, interior
+        // yalnız kalın harf bloğu kalır. Baskın renk mürekkebe düşmemeli.
+        val w = 100
+        val h = 80
+        val pixels = canvas(w, h)
+        fillRect(pixels, w, BubbleBox(43, 34, 57, 50), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(40, 30, 80, 60)),
+        )
+
+        assertEquals("baskin renk zemin (beyaz) kalmali", white, result.dominantBg)
+        assertTrue("harf blogu maskelenmeli", masked(result, w, 50, 40))
+    }
+
+    @Test
     fun `siyah kartvizitte baskin renk parmak kenarindan degil merkezden gelir`() {
         // Kart (siyah) merkezde; kutunun alt/yan kenarlarında açık ten/giyim var.
         val w = 80
@@ -830,6 +848,27 @@ class InpaintPixelCoreTest {
 
         assertTrue("kenara degen harf maskelenmeli", masked(result, w, 29, 15))
         assertFalse("dis cerceve korunmali", masked(result, w, 2, 30))
+    }
+
+    @Test
+    fun `kutu kenarina degen koyu kapali kontur flood calismazken de duvardir`() {
+        // Crop tamamen baloncuk zemininden: kaba flood tohum bulamaz (floodActive=false).
+        // Halka kırpım kenarında; sınıf-0 olmayan (sıkı) kutuda da korunmalı.
+        val w = 40
+        val h = 40
+        val pixels = canvas(w, h)
+        ring(pixels, w, BubbleBox(0, 0, 40, 40), thickness = 2)
+        fillRect(pixels, w, BubbleBox(16, 16, 24, 24), black)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(2, 2, 38, 38)),
+        )
+
+        assertFalse("cerceve maskelenmemeli", masked(result, w, 0, 20))
+        assertFalse("cerceve maskelenmemeli", masked(result, w, 20, 1))
+        assertTrue("harf maskelenmeli", masked(result, w, 20, 20))
+        assertEquals(BubbleShapeKind.RECTANGLE, result.shape)
     }
 
     @Test

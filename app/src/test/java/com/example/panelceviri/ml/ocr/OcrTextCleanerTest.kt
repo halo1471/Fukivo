@@ -6,6 +6,17 @@ import org.junit.Test
 class OcrTextCleanerTest {
 
     @Test
+    fun `satirlara yayilan ayni token kosusu tekillestirilir`() {
+        val raw = listOf(
+            "çay çay çay çay çay",
+            "çay çay çay çay",
+            "çay çay çay çay çay",
+            "çay çay çay çay",
+        ).joinToString("\n")
+        assertEquals("çay", OcrTextCleaner.clean(raw))
+    }
+
+    @Test
     fun `TS varyantlari IT'S olur`() {
         assertEquals("IT'S late", OcrTextCleaner.clean("/TS late"))
         assertEquals("IT'S late", OcrTextCleaner.clean("|TS late"))

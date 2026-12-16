@@ -115,6 +115,7 @@ object DetectionPolicy {
         when {
             isManual || source == DetectionSource.MANUAL || manualType != null -> 5
             source == DetectionSource.ONNX && type == BubbleType.BUBBLE -> 4
+            source == DetectionSource.ONNX_TEXT && type == BubbleType.BUBBLE -> 4
             source == DetectionSource.ONNX && type == BubbleType.FREE_TEXT -> 3
             type == BubbleType.FREE_TEXT && source != DetectionSource.MLKIT_RESCUE -> 3
             source == DetectionSource.MLKIT_RESCUE -> 1

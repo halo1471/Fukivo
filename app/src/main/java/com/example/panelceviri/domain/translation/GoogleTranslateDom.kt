@@ -55,11 +55,16 @@ object GoogleTranslateDom {
     fun sanitize(raw: String): String {
         var text = raw
         uiLabels.forEach { label -> text = text.replace(label, "") }
-        return text.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString("\n")
-            .trim()
+        val lines = mutableListOf<String>()
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            // Aynı satır ardışık gelirse (DOM'da iç içe span / yinelenen düğüm)
+            // tek kez tutulur.
+            if (lines.lastOrNull() == trimmed) continue
+            lines += trimmed
+        }
+        return lines.joinToString("\n").trim()
     }
 
     /**
@@ -198,10 +203,17 @@ object GoogleTranslateDom {
             function readParts(root) {
                 var parts = root.querySelectorAll('$RESULT_PART_SELECTOR');
                 if (!parts.length) return '';
+                // İç içe eşleşme: üst kapsayıcı span ile alt span birlikte
+                // eşleşirse yalnız en içteki okunur (metin iki kez birleşmez).
                 var lines = [];
                 for (var i = 0; i < parts.length; i++) {
+                    var contained = false;
+                    for (var j = 0; j < parts.length; j++) {
+                        if (i !== j && parts[i].contains(parts[j])) { contained = true; break; }
+                    }
+                    if (contained) continue;
                     var value = (parts[i].innerText || parts[i].textContent || '').trim();
-                    if (value) lines.push(value);
+                    if (value && lines.indexOf(value) < 0) lines.push(value);
                 }
                 return lines.join('\n').trim();
             }
