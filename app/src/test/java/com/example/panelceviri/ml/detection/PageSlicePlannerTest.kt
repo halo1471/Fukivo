@@ -9,11 +9,11 @@ class PageSlicePlannerTest {
 
     @Test
     fun `kısa sayfa tek dilim ve gercek kenarlar isaretli`() {
-        val slices = PageSlicePlanner.plan(pageWidth = 800, pageHeight = 1200)
+        val slices = PageSlicePlanner.plan(pageWidth = 800, pageHeight = 900)
         assertEquals(1, slices.size)
         val slice = slices.single()
         assertEquals(0, slice.originY)
-        assertEquals(1200, slice.height)
+        assertEquals(900, slice.height)
         assertTrue(slice.touchesPageTop)
         assertTrue(slice.touchesPageBottom)
         assertFalse(slice.touchesInternalTop)
@@ -21,10 +21,10 @@ class PageSlicePlannerTest {
     }
 
     @Test
-    fun `uzun sayfa 1500 dilim 500 bindirme ve ic kenar sayfa kenarindan ayri`() {
+    fun `uzun sayfa 1000 dilim 300 bindirme ve ic kenar sayfa kenarindan ayri`() {
         val slices = PageSlicePlanner.plan(pageWidth = 800, pageHeight = 3200)
-        assertEquals(listOf(0, 1000, 2000), slices.map { it.originY })
-        assertEquals(listOf(1500, 1500, 1200), slices.map { it.height })
+        assertEquals(listOf(0, 700, 1400, 2100, 2800), slices.map { it.originY })
+        assertEquals(listOf(1000, 1000, 1000, 1000, 400), slices.map { it.height })
 
         val first = slices[0]
         assertTrue(first.touchesPageTop)
@@ -38,7 +38,7 @@ class PageSlicePlannerTest {
         assertTrue(middle.touchesInternalTop)
         assertTrue(middle.touchesInternalBottom)
 
-        val last = slices[2]
+        val last = slices.last()
         assertFalse(last.touchesPageTop)
         assertTrue(last.touchesPageBottom)
         assertTrue(last.touchesInternalTop)
@@ -46,19 +46,19 @@ class PageSlicePlannerTest {
     }
 
     @Test
-    fun `ic dikişler ve 400px pencere`() {
+    fun `ic dikişler ve 80px pencere`() {
         val seams = PageSlicePlanner.internalSeams(pageHeight = 3200, pageWidth = 800)
-        assertEquals(listOf(1000, 2000), seams)
-        // Dikiş 1000; pencere üst sınırı 600, iç kısım dokunur, 599 dokunmaz.
-        assertTrue(PageSlicePlanner.intersectsSeamWindow(boxTop = 500, boxBottom = 600, seamY = 1000))
-        assertFalse(PageSlicePlanner.intersectsSeamWindow(boxTop = 100, boxBottom = 599, seamY = 1000))
-        assertTrue(PageSlicePlanner.intersectsSeamWindow(boxTop = 1400, boxBottom = 1500, seamY = 1000))
-        assertFalse(PageSlicePlanner.intersectsSeamWindow(boxTop = 1401, boxBottom = 1500, seamY = 1000))
+        assertEquals(listOf(700, 1400, 2100, 2800), seams)
+        // Dikiş 700; pencere ±80: 620 alt sınır, 780 üst sınır.
+        assertTrue(PageSlicePlanner.intersectsSeamWindow(boxTop = 500, boxBottom = 620, seamY = 700))
+        assertFalse(PageSlicePlanner.intersectsSeamWindow(boxTop = 100, boxBottom = 619, seamY = 700))
+        assertTrue(PageSlicePlanner.intersectsSeamWindow(boxTop = 780, boxBottom = 900, seamY = 700))
+        assertFalse(PageSlicePlanner.intersectsSeamWindow(boxTop = 781, boxBottom = 900, seamY = 700))
     }
 
     @Test
-    fun `tam 1500 yukseklik tek dilim kalir`() {
-        val slices = PageSlicePlanner.plan(pageWidth = 800, pageHeight = 1500)
+    fun `tam dilim yuksekligi tek dilim kalir`() {
+        val slices = PageSlicePlanner.plan(pageWidth = 800, pageHeight = 1000)
         assertEquals(1, slices.size)
         assertTrue(slices.single().touchesPageBottom)
         assertFalse(slices.single().touchesInternalBottom)

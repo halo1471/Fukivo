@@ -990,34 +990,90 @@ class ChapterAnalysisRepository @Inject constructor(
         val result = mutableListOf<DetectedBubble>()
         val sorted = bubbles.sortedWith(
             compareByDescending<DetectedBubble> { DetectionPolicy.priorityRank(it) }
+                // Dilim kenarında kesilmemiş tam kutular her zaman önceliklidir.
+                .thenBy { it.touchesInternalEdge }
                 .thenByDescending { it.score }
                 .thenByDescending { it.box.area },
         )
         for (candidate in sorted) {
-            val mergeIndex = result.indexOfFirst { existing ->
-                existing.box.iouWith(candidate.box) >= 0.5f ||
-                    existing.box.intersectionOverSmallerArea(candidate.box) >= 0.70f ||
-                    isCrossSeamPair(existing, candidate, seams)
+            var matchIndex = -1
+            var matchedBySeam = false
+            for (i in result.indices) {
+                val existing = result[i]
+                val sameType = existing.effectiveType == candidate.effectiveType
+                val iou = existing.box.iouWith(candidate.box)
+                val ioa = existing.box.intersectionOverSmallerArea(candidate.box)
+
+                // 1) Aynı kutunun örtüşen dilimlerdeki tekrar tespiti.
+                //    BUBBLE ile FREE_TEXT/SFX asla körü körüne birleştirilmez.
+                if (sameType && iou >= 0.50f) {
+                    matchIndex = i
+                    matchedBySeam = false
+                    break
+                }
+                if (ioa >= 0.80f &&
+                    (sameType || DetectionPolicy.priorityRank(existing) >= DetectionPolicy.priorityRank(candidate))
+                ) {
+                    matchIndex = i
+                    matchedBySeam = false
+                    break
+                }
+
+                // 2) Gerçek dilim dikişinde bölünmüş yarım kutular:
+                //    Yalnızca aynı tip + güçlü yatay hizalama + dikişte yakın dikey temas.
+                if (sameType && isCrossSeamPair(existing, candidate, seams)) {
+                    val overlapX = (minOf(existing.box.right, candidate.box.right) -
+                        maxOf(existing.box.left, candidate.box.left)).coerceAtLeast(0)
+                    val minW = minOf(existing.box.width, candidate.box.width).coerceAtLeast(1)
+                    val horizOverlap = overlapX.toFloat() / minW.toFloat()
+                    val verticalGap = maxOf(
+                        candidate.box.top - existing.box.bottom,
+                        existing.box.top - candidate.box.bottom,
+                    )
+                    if (horizOverlap >= 0.55f && verticalGap <= 24) {
+                        matchIndex = i
+                        matchedBySeam = true
+                        break
+                    }
+                }
             }
-            if (mergeIndex < 0) {
+
+            if (matchIndex < 0) {
                 result += candidate
                 continue
             }
-            val existing = result[mergeIndex]
-            val union = existing.box.unionWith(candidate.box)
-            val winner = if (DetectionPolicy.priorityRank(candidate) > DetectionPolicy.priorityRank(existing)) {
-                candidate
-            } else {
-                existing
+
+            val existing = result[matchIndex]
+            val winner = when {
+                DetectionPolicy.priorityRank(candidate) != DetectionPolicy.priorityRank(existing) ->
+                    if (DetectionPolicy.priorityRank(candidate) > DetectionPolicy.priorityRank(existing)) {
+                        candidate
+                    } else {
+                        existing
+                    }
+                existing.touchesInternalEdge != candidate.touchesInternalEdge ->
+                    if (!candidate.touchesInternalEdge) candidate else existing
+                else -> existing
             }
-            result[mergeIndex] = winner.copy(
-                box = union,
+            // Yalnızca dikişte ikiye bölünmüş parçalarda union al; tekrar tespitlerde
+            // temiz kazanan kutuyu koru (kutu şişmesi ve zincirleme birleşmeyi keser).
+            val finalBox = if (matchedBySeam) {
+                existing.box.unionWith(candidate.box)
+            } else {
+                winner.box
+            }
+            result[matchIndex] = winner.copy(
+                box = finalBox,
                 score = maxOf(existing.score, candidate.score),
                 ocrText = existing.ocrText ?: candidate.ocrText,
                 ocrRawText = existing.ocrRawText ?: candidate.ocrRawText,
-                touchesTop = union.top <= EDGE_TOLERANCE_PX,
-                touchesBottom = union.bottom >= pageHeight - EDGE_TOLERANCE_PX,
-                touchesInternalEdge = existing.touchesInternalEdge || candidate.touchesInternalEdge,
+                touchesTop = finalBox.top <= EDGE_TOLERANCE_PX,
+                touchesBottom = finalBox.bottom >= pageHeight - EDGE_TOLERANCE_PX,
+                touchesInternalEdge = if (matchedBySeam) {
+                    existing.touchesInternalEdge && candidate.touchesInternalEdge
+                } else {
+                    winner.touchesInternalEdge
+                },
                 hasBubbleRegion = existing.hasBubbleRegion || candidate.hasBubbleRegion,
             )
         }

@@ -19,12 +19,12 @@ class DetectionPolicyTest {
     }
 
     @Test
-    fun `cift esik 0_40 primary 0_20 rescue`() {
-        assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.40f))
+    fun `cift esik 0_45 primary 0_25 rescue`() {
+        assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.45f))
         assertEquals(DetectionPolicy.Acceptance.PRIMARY, DetectionPolicy.acceptanceForScore(0.90f))
-        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.20f))
-        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.39f))
-        assertEquals(DetectionPolicy.Acceptance.REJECT, DetectionPolicy.acceptanceForScore(0.19f))
+        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.25f))
+        assertEquals(DetectionPolicy.Acceptance.RESCUE, DetectionPolicy.acceptanceForScore(0.44f))
+        assertEquals(DetectionPolicy.Acceptance.REJECT, DetectionPolicy.acceptanceForScore(0.24f))
     }
 
     @Test
@@ -92,10 +92,9 @@ class DetectionPolicyTest {
     }
 
     @Test
-    fun `ipucu gruplama uzak kucuk baski blogunu ayri lob sayar`() {
-        // Kartvizit satırları (küçük bloklar) ile baloncuk metni arasındaki
-        // boşluk, son bloğun boyunu aşar; tek grupta birleşmemelidir.
-        val groups = DetectionPolicy.groupHintBoxes(
+    fun `ipucu gruplama yakin paragraf blogunu tek lob sayar uzak blogu ayirir`() {
+        // Aynı sütunda hizalı satırlar paragraf boşluğunda bile tek grupta kalır.
+        val near = DetectionPolicy.groupHintBoxes(
             listOf(
                 BubbleBox(100, 100, 300, 114),
                 BubbleBox(100, 120, 320, 134),
@@ -104,9 +103,20 @@ class DetectionPolicyTest {
                 BubbleBox(100, 200, 320, 260),
             ),
         )
-        assertEquals(2, groups.size)
-        assertEquals(BubbleBox(100, 100, 320, 174), groups[0])
-        assertEquals(BubbleBox(100, 200, 320, 260), groups[1])
+        assertEquals(1, near.size)
+        assertEquals(BubbleBox(100, 100, 320, 260), near[0])
+
+        // Yatayda hizalı ama dikeyde çok uzak blok ayrı lobdur.
+        val far = DetectionPolicy.groupHintBoxes(
+            listOf(
+                BubbleBox(100, 100, 300, 140),
+                BubbleBox(100, 160, 320, 200),
+                BubbleBox(100, 500, 320, 540),
+            ),
+        )
+        assertEquals(2, far.size)
+        assertEquals(BubbleBox(100, 100, 320, 200), far[0])
+        assertEquals(BubbleBox(100, 500, 320, 540), far[1])
     }
 
     @Test

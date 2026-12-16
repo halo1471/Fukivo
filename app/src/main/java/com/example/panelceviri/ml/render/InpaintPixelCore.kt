@@ -62,6 +62,7 @@ object InpaintPixelCore {
     const val FALLBACK_TOLERANCE_FACTOR = 1.10f
     const val BG_TOLERANCE = 48f
     const val GLYPH_TOLERANCE = 56f
+    const val GHOST_CLEANUP_TOLERANCE = 28f
     const val COLORED_CHROMA = 28
 
     /**
@@ -295,7 +296,38 @@ object InpaintPixelCore {
         }
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
-        val method = resolveMethod(params.forcedMethod, pixels, width, height, rect, dominantBg)
+        val method = resolveMethod(
+            forced = params.forcedMethod,
+            pixels = pixels,
+            width = width,
+            height = height,
+            rect = rect,
+            dominantBg = dominantBg,
+            enclosedRegion = enclosedRegion,
+        )
+
+        // Düz zeminli (SOLID) baloncuklarda anti-alias ve JPEG hayalet izlerini temizle:
+        // Duvar maskesi (!wallMask) kesin olarak korunur; kutu içindeki silik gri harf artıkları silinir.
+        if (method == CleanMethod.SOLID) {
+            val solidAllowed = BooleanArray(n) { i ->
+                val x = i % width
+                val y = i / width
+                val inOriginalBox = params.contourVerified || inRect(x, y, pad = 4)
+                interiorOrLeak[i] && inWork(x, y) && !wallMask[i] && inOriginalBox && inRotatedBox(x, y)
+            }
+            for (i in 0 until n) {
+                if (solidAllowed[i] && !mask[i]) {
+                    val x = i % width
+                    val y = i / width
+                    if (inRect(x, y, pad = 2) &&
+                        colorDistance(pixels[i], dominantBg) > GHOST_CLEANUP_TOLERANCE
+                    ) {
+                        mask[i] = true
+                    }
+                }
+            }
+            dilateInto(mask, solidAllowed, width, height, radius = 1)
+        }
 
         // 9) Hedef dikdörtgen: oyuk (LIR) / dikenli koruma / merkez dikdörtgen.
         val shape = when {
@@ -1030,8 +1062,10 @@ object InpaintPixelCore {
         // rect dışında kalan bileşenler komşulukla duvar sayılır; iç harf
         // çekirdekleri korunur. ONNX/doğrulanmış konturda eski davranış sürer.
         // Devasa bileşenler (ten/saç/parmak kitleleri) harf olamaz: duvar sayılır.
-        fun isHuge(component: List<Int>): Boolean =
-            component.size.toLong() > rect.area / 5
+        fun isHuge(component: List<Int>): Boolean {
+            val divisor = if (frameLike || enclosedRegion) 5 else 3
+            return component.size.toLong() > rect.area / divisor
+        }
 
         // İki lobu ayıran iç çizgi: kutuyu boydan boya kat edip incedir; kutu
         // ortasında da olsa çerçeve sayılır (harf diye silinmesin). Yalnızca
@@ -1064,20 +1098,20 @@ object InpaintPixelCore {
             ((frameLike || enclosedRegion) && spansRect(component)) ||
             enclosesInterior(component) ||
             (adjacentToExterior(component) &&
-                (frameLike || touchesRectBand(component) || outsideRect(component)) &&
+                (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-                (frameLike && bandWall(component)) ||
-                (protectOutsideRect && outsideRect(component))
+            (frameLike && bandWall(component)) ||
+            (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
             isHuge(component) ||
-            (frameLike && spansRect(component)) ||
+            ((frameLike || enclosedRegion) && spansRect(component)) ||
             enclosesInterior(component) ||
             (adjacentToExteriorDilated(component) &&
-                (frameLike || touchesRectBand(component) || outsideRect(component)) &&
+                (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-                (frameLike && bandWall(component)) ||
-                (protectOutsideRect && outsideRect(component))
+            (frameLike && bandWall(component)) ||
+            (protectOutsideRect && outsideRect(component))
 
         val comps = componentsOf(glyph, width, height)
         val compId = IntArray(glyph.size) { -1 }
@@ -1254,17 +1288,24 @@ object InpaintPixelCore {
         }
     }
 
-    private fun resolveMethod(forced: CleanMethod, pixels: IntArray, width: Int, height: Int, rect: BubbleBox, dominantBg: Int): CleanMethod {
+    private fun resolveMethod(
+        forced: CleanMethod,
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rect: BubbleBox,
+        dominantBg: Int,
+        enclosedRegion: Boolean = true,
+    ): CleanMethod {
         if (forced != CleanMethod.AUTO) return forced
-        // Düzlük ölçütü: baskın renge yakın pikseller / (yakın + ara ton pikseller).
-        // Güçlü mürekkep (harf/çerçeve) paydada sayılmaz.
-        // Dokulu/renkli FREE_TEXT zemini flatness'i düşürdüğü için TELEA'ya düşer;
-        // düz zemin (büyük beyaz baloncuk ortası dahil) SOLID'de kalır (#56 Paket 3 koruması).
         var near = 0
         var mid = 0
-        for (y in rect.top until rect.bottom) {
-            for (x in rect.left until rect.right) {
-                if (x !in 0 until width || y !in 0 until height) continue
+        val left = rect.left.coerceIn(0, width)
+        val right = rect.right.coerceIn(0, width)
+        val top = rect.top.coerceIn(0, height)
+        val bottom = rect.bottom.coerceIn(0, height)
+        for (y in top until bottom) {
+            for (x in left until right) {
                 val d = colorDistance(pixels[y * width + x], dominantBg)
                 when {
                     d <= BG_TOLERANCE -> near++
@@ -1272,11 +1313,37 @@ object InpaintPixelCore {
                 }
             }
         }
-        // near == 0: kutu içinde baskın renge yakın piksel yok → renk tahmini güvenilmez.
-        // Eski dejenerasyon burada SOLID (düz) seçip yanlış renkle boyuyordu; TELEA'ya bırak.
         if (near == 0) return CleanMethod.TELEA
         val flatness = near.toFloat() / (near + mid)
-        return if (flatness >= 0.90f) CleanMethod.SOLID else CleanMethod.TELEA
+        if (flatness < 0.90f) return CleanMethod.TELEA
+
+        // Kapalı kontur yoksa (!enclosedRegion): kutu içi harflerden etkilenmemek için
+        // kutunun 1..5 px dışındaki çevre halkasını örnekle. Büyük beyaz baloncuk/siyah
+        // bantta bu halka tamamen düzdür (SOLID); dokulu çizim üstü FREE_TEXT'te
+        // (yastık/arka plan) düzlüğü düşer (TELEA).
+        if (!enclosedRegion) {
+            val haloPad = 5
+            val hLeft = (left - haloPad).coerceIn(0, width)
+            val hRight = (right + haloPad).coerceIn(0, width)
+            val hTop = (top - haloPad).coerceIn(0, height)
+            val hBottom = (bottom + haloPad).coerceIn(0, height)
+            var ringNear = 0
+            var ringTotal = 0
+            for (y in hTop until hBottom) {
+                for (x in hLeft until hRight) {
+                    if (x in left until right && y in top until bottom) continue
+                    ringTotal++
+                    if (colorDistance(pixels[y * width + x], dominantBg) <= BG_TOLERANCE) {
+                        ringNear++
+                    }
+                }
+            }
+            if (ringTotal >= 16) {
+                val ringFlatness = ringNear.toFloat() / ringTotal.toFloat()
+                if (ringFlatness < 0.78f) return CleanMethod.TELEA
+            }
+        }
+        return CleanMethod.SOLID
     }
 
     private fun centerRect(rect: BubbleBox, insetFraction: Float): BubbleBox {

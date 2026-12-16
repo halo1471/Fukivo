@@ -17,6 +17,7 @@ object DetectionPostProcessor {
     private fun sortedByPriority(boxes: List<DetectedBubble>): List<DetectedBubble> =
         boxes.sortedWith(
             compareByDescending<DetectedBubble> { DetectionPolicy.priorityRank(it) }
+                .thenBy { it.touchesInternalEdge }
                 .thenByDescending { it.score }
                 .thenByDescending { it.box.area },
         )
@@ -33,12 +34,6 @@ object DetectionPostProcessor {
         return kept
     }
 
-    /**
-     * Dev panel-boyu çerçeve: sayfa alanının %45'inden büyük kutu birden
-     * fazla konuşma baloncuğunu yutabilecek panel büyüklüğündedir.
-     * Bu büyüklükteki kutu nested elemede diğerlerini yutmaz (tersi yönde
-     * küçük kutular tarafından da bastırılmaz).
-     */
     val GIANT_FRAME_AREA_FRACTION = 0.45f
 
     /** Kutu sayfa alanının bu oranından büyük mü? (saf hesap; birim test edilebilir) */
@@ -49,15 +44,6 @@ object DetectionPostProcessor {
         return box.area.toFloat() / pageArea.toFloat() > GIANT_FRAME_AREA_FRACTION
     }
 
-    /**
-     * İç içe kutu eleme: IoA ≥ 0.70 ise küçük kutu elenir. Metinler tire
-     * birleştirmeli kompakt normalizasyonla karşılaştırılır; metin boşken
-     * geometrik kapsama yeterli sayılır (algılama aşaması).
-     *
-     * Dev çerçeve koruması: sayfa alanının %45'inden büyük bir kutu, içindeki
-     * normal boyutlu baloncukları yutmaz; tersine kendisi de küçük kutular
-     * tarafından bastırılmaz. Sayfa boyutu bilinmiyorsa koruma uygulanmaz.
-     */
     fun eliminateNested(
         boxes: List<DetectedBubble>,
         pageWidth: Int = 0,
@@ -78,8 +64,6 @@ object DetectionPostProcessor {
                 val textsMatch = BubbleNormalizer.isNestedTextMatch(keeper.ocrText, candidate.ocrText)
                 val keeperBlank = keeper.ocrText.isNullOrBlank()
                 val candidateBlank = candidate.ocrText.isNullOrBlank()
-                // Boş metinli koruyucu, metinli adayı ezmez (kurtarma kutusu
-                // başlık kutusu içinde yaşasın); metinsiz aday yine elenir.
                 if (keeperBlank && !candidateBlank) return@any false
                 textsMatch || candidateBlank
             }
@@ -99,31 +83,120 @@ object DetectionPostProcessor {
      * ONNX sınıf tercihi: sınıf-0 (bubble) kutusu içinde bir veya daha fazla
      * sınıf-1 (text_bubble) kutusu varsa dıştaki sınıf-0 atılır; sınıf-1 kutuları
      * sıkı metin kutusu olarak BUBBLE kalır ve `hasBubbleRegion=true` taşır.
-     * Sınıf-1 içermeyen sınıf-0 kutusu korunur.
      *
-     * [extraOf] ikinci değerden ONNX sınıf indeksini çözer (0/1/2; ONNX değilse null).
+     * Ek koruma (tek baloncuk bölünmesi önlemi): Aynı sınıf-0 baloncuğunun içinde
+     * dikeyde yakın ve yatayda aynı sütunda hizalı birden fazla sınıf-1 parçası
+     * varsa (ör. paragraf boşluğundan bölünmüş tek baloncuk), bunlar tek bir
+     * sınıf-1 metin kutusunda birleştirilir. Çapraz/çift loblu baloncuklar
+     * yatayda hizalı olmadığından ayrı kalır.
      */
     fun <T> preferTextBubbleRegions(
         candidates: List<Pair<DetectedBubble, T>>,
         classIndexOf: (T) -> Int?,
     ): List<Pair<DetectedBubble, T>> {
-        val textBubbles = candidates
-            .filter { classIndexOf(it.second) == 1 }
+        val class0Parents = candidates
+            .filter { classIndexOf(it.second) == 0 }
             .map { it.first }
-        if (textBubbles.isEmpty()) return candidates
-        return candidates.mapNotNull { (bubble, extra) ->
+        val indexedClass1 = candidates.withIndex()
+            .filter { classIndexOf(it.value.second) == 1 }
+
+        if (indexedClass1.isEmpty()) return candidates
+
+        val consumedClass1 = HashSet<Int>()
+        val mergedClass1Results = mutableListOf<Pair<DetectedBubble, T>>()
+
+        for (parent in class0Parents.sortedBy { it.box.area }) {
+            val inside = indexedClass1.filter { (idx, pair) ->
+                idx !in consumedClass1 &&
+                    parent.box.intersectionOverSmallerArea(pair.first.box) >= NESTED_CONTAINED_IOA
+            }
+            if (inside.size < 2) continue
+
+            val sortedInside = inside.sortedWith(
+                compareBy<IndexedValue<Pair<DetectedBubble, T>>> { it.value.first.box.top }
+                    .thenBy { it.value.first.box.left },
+            )
+            val clusters = mutableListOf<MutableList<IndexedValue<Pair<DetectedBubble, T>>>>()
+            for (item in sortedInside) {
+                val itemBox = item.value.first.box
+                val targetCluster = clusters.firstOrNull { cluster ->
+                    cluster.any { member ->
+                        val mBox = member.value.first.box
+                        val isDuplicate = mBox.iouWith(itemBox) >= NMS_IOU_THRESHOLD ||
+                            mBox.intersectionOverSmallerArea(itemBox) >= NESTED_CONTAINED_IOA
+                        if (isDuplicate) return@any true
+
+                        val overlapX = (minOf(mBox.right, itemBox.right) -
+                            maxOf(mBox.left, itemBox.left)).coerceAtLeast(0)
+                        val minW = minOf(mBox.width, itemBox.width).coerceAtLeast(1)
+                        val horizOverlap = overlapX.toFloat() / minW.toFloat()
+                        val centerDiff = abs(mBox.centerX - itemBox.centerX)
+                        val horizontallyAligned = horizOverlap >= 0.45f ||
+                            centerDiff <= parent.box.width * 0.16f
+
+                        val verticalGap = maxOf(itemBox.top - mBox.bottom, mBox.top - itemBox.bottom)
+                        val maxGap = maxOf(28, (parent.box.height * 0.22f).toInt())
+                        horizontallyAligned && verticalGap <= maxGap
+                    }
+                }
+                if (targetCluster != null) {
+                    targetCluster += item
+                } else {
+                    clusters += mutableListOf(item)
+                }
+            }
+
+            for (cluster in clusters) {
+                if (cluster.size < 2) continue
+                val uniqueFragments = mutableListOf<Pair<DetectedBubble, T>>()
+                val sortedCluster = cluster.map { it.value }.sortedWith(
+                    compareBy<Pair<DetectedBubble, T>> { it.first.touchesInternalEdge }
+                        .thenByDescending { it.first.score },
+                )
+                for (frag in sortedCluster) {
+                    val dup = uniqueFragments.any { existing ->
+                        existing.first.box.iouWith(frag.first.box) >= NMS_IOU_THRESHOLD ||
+                            existing.first.box.intersectionOverSmallerArea(frag.first.box) >= NESTED_CONTAINED_IOA
+                    }
+                    if (!dup) uniqueFragments += frag
+                }
+                if (uniqueFragments.size >= 2) {
+                    val best = uniqueFragments.first()
+                    var combinedBox = best.first.box
+                    var bestScore = best.first.score
+                    for (frag in uniqueFragments.drop(1)) {
+                        combinedBox = combinedBox.unionWith(frag.first.box)
+                        bestScore = maxOf(bestScore, frag.first.score)
+                    }
+                    mergedClass1Results += best.first.copy(
+                        box = combinedBox,
+                        score = bestScore,
+                        hasBubbleRegion = true,
+                    ) to best.second
+                    cluster.forEach { consumedClass1 += it.index }
+                }
+            }
+        }
+
+        val textBubbles = indexedClass1.map { it.value.first } + mergedClass1Results.map { it.first }
+        val output = mutableListOf<Pair<DetectedBubble, T>>()
+        candidates.forEachIndexed { idx, (bubble, extra) ->
+            if (idx in consumedClass1) return@forEachIndexed
             val classIndex = classIndexOf(extra)
             if (classIndex == 0 && textBubbles.any { inner ->
                     bubble.box.intersectionOverSmallerArea(inner.box) >= NESTED_CONTAINED_IOA
                 }
             ) {
-                null
-            } else if (classIndex == 1 && !bubble.hasBubbleRegion) {
-                bubble.copy(hasBubbleRegion = true) to extra
+                return@forEachIndexed
+            }
+            if (classIndex == 1 && !bubble.hasBubbleRegion) {
+                output += bubble.copy(hasBubbleRegion = true) to extra
             } else {
-                bubble to extra
+                output += bubble to extra
             }
         }
+        output += mergedClass1Results
+        return output
     }
 
     /**

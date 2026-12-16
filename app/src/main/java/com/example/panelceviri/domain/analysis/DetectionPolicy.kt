@@ -4,8 +4,8 @@ import java.util.Locale
 
 /** Çift eşik ve MLKIT_RESCUE kapıları. */
 object DetectionPolicy {
-    const val PRIMARY_CONFIDENCE = 0.40f
-    const val RESCUE_CONFIDENCE = 0.20f
+    const val PRIMARY_CONFIDENCE = 0.45f
+    const val RESCUE_CONFIDENCE = 0.25f
 
     const val RESCUE_REDUNDANT_COVERAGE = 0.55f
     const val RESCUE_REDUNDANT_IOA = 0.40f
@@ -25,9 +25,9 @@ object DetectionPolicy {
     }
 
     /**
-     * Baloncuk içindeki ML Kit ipucu kutularını dikey boşluğa göre gruplar:
-     * yakın satırlar tek grup (tek lob), büyük boşluk yeni grup (yeni lob).
-     * Dönen kutular grup birleşimleridir, okuma sırasındadır.
+     * Baloncuk içindeki ML Kit ipucu kutularını dikey boşluk + yatay hizaya göre gruplar:
+     * Aynı sütunda hizalı satırlar paragraf aralığında bile tek grupta kalır (tek baloncuğun
+     * ikiye bölünmesini önler); yatayda kaymış/uzak loblar ayrı grup olur.
      */
     fun groupHintBoxes(boxes: List<BubbleBox>): List<BubbleBox> {
         if (boxes.isEmpty()) return emptyList()
@@ -37,10 +37,18 @@ object DetectionPolicy {
         var lastHeight = sorted[0].height
         for (box in sorted.drop(1)) {
             val gap = box.top - current.bottom
-            // Eşik birleşimin boyuna değil son bloğun boyuna bakar: küçük baskı
-            // satırları büyüdükçe eşiği şişirip baloncuk metnini yutmasın.
-            val threshold = maxOf(20, lastHeight)
-            if (gap <= threshold) {
+            val overlapX = (minOf(current.right, box.right) - maxOf(current.left, box.left))
+                .coerceAtLeast(0)
+            val minW = minOf(current.width, box.width).coerceAtLeast(1)
+            val horizOverlap = overlapX.toFloat() / minW.toFloat()
+            val horizontallyAligned = horizOverlap >= 0.35f
+
+            val threshold = if (horizontallyAligned) {
+                maxOf(28, (lastHeight * 1.65f).toInt())
+            } else {
+                maxOf(16, (lastHeight * 0.75f).toInt())
+            }
+            if (gap <= threshold && (horizontallyAligned || overlapX > 0)) {
                 current = current.unionWith(box)
             } else {
                 groups += current
@@ -93,10 +101,11 @@ object DetectionPolicy {
         return if (total == 0) 0f else letters.toFloat() / total.toFloat()
     }
 
-    /** Kurtarma metni yeterince harf içeriyor mu? Latin modunda Latin oranı zorunlu. */
+    /** Kurtarma metni yeterince harf içeriyor mu? Tek harfli arka plan artıkları elenir. */
     fun isRescueTextPlausible(text: String?, sourceLang: SourceLang): Boolean {
         if (text.isNullOrBlank()) return false
-        // Tek token'ın egemen olduğu çöp metin (örn. "çay çay çay...") elenir.
+        val letterCount = text.count { it.isLetter() }
+        if (letterCount < 2) return false
         val words = text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
         if (words.size >= 8) {
             val topShare = words.groupingBy { it }.eachCount().values.max()
@@ -127,9 +136,8 @@ object DetectionPolicy {
 
     /**
      * Arka plan dekoratif/tabela yazısı kararı (#50): kapalı baloncuk konturu
-     * yoksa ve zemin gerçekten dokulu/renkli çizimse (ya da çok küçük gürültü
-     * kutusu ise) yazı yok sayılır. Düz zeminli gerçek yazılar asla elenmez:
-     * güvenli eşikler varyans >= 80 veya (doygunluk >= 0.38 ve varyans >= 45).
+     * yoksa ve zemin gerçekten dokulu/renkli çizimse ya da küçük gürültü kutusu ise
+     * yazı yok sayılır.
      */
     fun shouldIgnoreBackgroundText(
         hasBubbleRegion: Boolean,
@@ -142,26 +150,27 @@ object DetectionPolicy {
         pageWidthPx: Int = 0,
         maxLineHeightPx: Int = 0,
     ): Boolean {
-        // Kontur doğrulansa bile koyu zeminde yüksek doygunluklu glif neon
-        // tabela yazısıdır; koyu zeminde küçük baskı da öyledir. Açık zeminde
-        // renkli balonluk metni korunur.
         if (hasBubbleRegion) {
             val dark = (bgLum ?: 255f) < 115f
             val smallPrint = pageWidthPx > 0 && maxLineHeightPx > 0 &&
                 maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
             return dark && ((fgSaturation ?: 0f) >= 0.35f || smallPrint)
         }
-        if (boxWidth < 48 && boxHeight < 20) return true
+        if ((boxWidth < 48 && boxHeight < 28) || (boxWidth.toLong() * boxHeight.toLong() < 1100L)) {
+            return true
+        }
+        if (pageWidthPx > 0 &&
+            boxWidth < pageWidthPx * 0.055f &&
+            boxHeight < pageWidthPx * 0.045f
+        ) {
+            return true
+        }
         val variance = bgVariance
         if (variance != null) {
             val saturation = bgSaturation ?: 0f
             if (variance >= 80f || (saturation >= 0.38f && variance >= 45f)) return true
         }
-        // Neon/renkli tabela harfleri: glif doygunluğu yüksek.
         if ((fgSaturation ?: 0f) >= 0.35f) return true
-        // Koyu düz zemin üzerinde küçük arka plan yazısı (kafe menüsü gibi):
-        // satır yüksekliği sayfa genişliğinin %2,2'sinden küçükse dekor sayılır.
-        // Sayfa 17 kartvizit ana metinleri daha büyük olduğu için elenmez.
         val lum = bgLum
         if (lum != null && lum < 115f && pageWidthPx > 0 && maxLineHeightPx > 0 &&
             maxLineHeightPx.toFloat() < pageWidthPx * 0.022f

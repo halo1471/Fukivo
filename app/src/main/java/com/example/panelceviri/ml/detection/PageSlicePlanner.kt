@@ -18,16 +18,17 @@ data class PageSlicePlan(
 }
 
 /**
- * Uzun sayfaları 1500 px dilimler + 500 px bindirme ile böler.
- * Aynı sayfadaki dilimler arası iç dikiş, sayfalar arası birleştirmeden ayrıdır.
+ * Uzun sayfaları 1000 px dilimler + 300 px bindirme ile böler.
+ * 720-800 px genişlikteki manhwa dilimleri 640x640 stretch'te aşırı dikey
+ * ezilme yaşamaz (~1:1.3 oran, ogkalu RT-DETR eğitim dağılımına yakın).
  */
 object PageSlicePlanner {
 
-    const val SLICE_HEIGHT_PX = 1500
-    const val OVERLAP_PX = 500
+    const val SLICE_HEIGHT_PX = 1000
+    const val OVERLAP_PX = 300
 
-    /** Parça sınırında koşullu dikiş penceresi (± px). */
-    const val SEAM_WINDOW_PX = 400
+    /** Parça sınırında koşullu dikiş penceresi (± px). Sadece gerçek dikiş çizgisi çevresi. */
+    const val SEAM_WINDOW_PX = 80
 
     fun plan(pageWidth: Int, pageHeight: Int): List<PageSlicePlan> {
         require(pageWidth > 0 && pageHeight > 0) { "Geçerli sayfa boyutu gerekli: ${pageWidth}x$pageHeight" }
