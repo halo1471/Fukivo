@@ -47,6 +47,7 @@ fun ReaderTranslationTabContent(
     onOpenPageBoundary: (() -> Unit)? = null,
     analysisInProgress: Boolean = false,
     analysisDetectorName: String? = null,
+    analysisDiagnostic: String? = null,
     analysisDurationMs: Long? = null,
     analysisBubbleCount: Int = 0,
     analysisError: String? = null,
@@ -154,6 +155,17 @@ fun ReaderTranslationTabContent(
                         "Süre: ${analysisDurationMs ?: 0} ms · $analysisBubbleCount baloncuk",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            analysisDiagnostic?.takeIf { it.isNotBlank() }?.let { diagnostic ->
+                Text(
+                    text = diagnostic,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (diagnostic.startsWith("Hata:")) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
             if (analysisError != null) {

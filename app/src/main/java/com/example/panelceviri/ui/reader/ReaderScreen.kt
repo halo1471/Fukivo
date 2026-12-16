@@ -1024,6 +1024,7 @@ fun ReaderScreen(
                         },
                         analysisInProgress = state.analysisInProgress,
                         analysisDetectorName = state.analysisDetectorName,
+                        analysisDiagnostic = state.analysisDiagnostic,
                         analysisDurationMs = state.analysisDurationMs,
                         analysisBubbleCount = state.analysisBubbles.size,
                         analysisError = state.analysisError,

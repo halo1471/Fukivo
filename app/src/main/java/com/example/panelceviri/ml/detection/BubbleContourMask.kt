@@ -2,14 +2,15 @@ package com.example.panelceviri.ml.detection
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Color
 
 /**
  * Oval baloncuk konturu dışı 4 köşeyi maskeler: OCR yalnızca kontur içini görür.
  * Kaynak bitmap değiştirilmez; yeni bitmap döndürülür (sahibi çağırandır).
+ * Kontur dışı alan BEYAZ doldurulur (ML Kit siyah dolguyu reddediyordu).
  */
 object BubbleContourMask {
 
@@ -19,7 +20,7 @@ object BubbleContourMask {
     ): Bitmap {
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(Color.WHITE)
         val clip = Path()
         if (contourPoints.isNullOrEmpty()) {
             clip.addOval(

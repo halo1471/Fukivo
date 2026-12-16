@@ -69,6 +69,8 @@ data class ReaderUiState(
     val analysisPagePath: String? = null,
     val analysisPageIndex: Int? = null,
     val analysisDetectorName: String? = null,
+    /** Son tarama tanı özeti (ADB'siz cihazda ONNX hatası/sayıları için). */
+    val analysisDiagnostic: String? = null,
     val analysisDurationMs: Long? = null,
     val analysisInProgress: Boolean = false,
     val analysisError: String? = null,

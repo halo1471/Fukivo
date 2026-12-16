@@ -54,6 +54,9 @@ object BlockMerger {
     /** Garantili yol dikey boşluk çarpanı (tek satır yüksekliğine göre). */
     const val GUARANTEED_GAP_FACTOR = 2.2f
 
+    /** Aynı blok + düz açık zeminde dikey aralık toleransı (Tur 1). */
+    const val WIDE_SAME_BLOCK_GAP_FACTOR = 2.8f
+
     /** Yatay örtüşme oranı alt sınırı (min genişliğe göre). */
     const val MIN_OVERLAP_RATIO = 0.38f
 
@@ -108,14 +111,34 @@ object BlockMerger {
             val pairAvgHeight = ((last.box.height + line.box.height) / 2f).coerceAtLeast(1f)
             val guaranteedGap = aligned && compatible && dy <= GUARANTEED_GAP_FACTOR * pairAvgHeight
             val legacyGap = legacySameColumn && dy <= gapThreshold
-            // ML Kit'in kendi blok gruplaması: aynı bloktan gelen satırlar
-            // bariyer yoksa merkez/örtüşme/dy kapılarından bağımsız birleşir.
-            val sameBlock = last.blockIndex >= 0 && last.blockIndex == line.blockIndex
+            // ML Kit'in kendi blok gruplaması: aynı bloktan gelen satırlar da
+            // rays bariyeri + uyumlu zemin kapısından geçer; ancak aynı blok
+            // + düz açık zeminde (lum>=100, sat<0.35) halka kontura değmişse
+            // zincir kopmaz. Bariyer asla atlanmaz.
+            val sameBlockIndex = last.blockIndex >= 0 && last.blockIndex == line.blockIndex
+            // Zemin bilgisi yoksa (null) uyumsuz sayılmaz (eski davranış korunur);
+            // bilgi varsa aynı blok + açık/nötr zemin relaxı uygulanır.
+            val bgKnown = last.bgLum != null && line.bgLum != null
+            val sameBlockLightRelax = if (!bgKnown) {
+                sameBlockIndex
+            } else {
+                sameBlockIndex &&
+                    (last.bgLum ?: 0f) >= 100f && (line.bgLum ?: 0f) >= 100f &&
+                    (last.bgSaturation ?: 0f) < 0.35f && (line.bgSaturation ?: 0f) < 0.35f
+            }
+            val compatibleRelaxed = compatible || sameBlockLightRelax
+            val bothFlatLight = (last.bgLum ?: 0f) >= 170f && (line.bgLum ?: 0f) >= 170f &&
+                (last.bgSaturation ?: 0f) < 0.25f && (line.bgSaturation ?: 0f) < 0.25f
+            val minPairHeight = min(last.box.height, line.box.height).toFloat().coerceAtLeast(1f)
+            val sameBlock = sameBlockIndex && compatibleRelaxed &&
+                (dy <= GUARANTEED_GAP_FACTOR * minPairHeight ||
+                    (bothFlatLight && dy <= WIDE_SAME_BLOCK_GAP_FACTOR * minPairHeight) ||
+                    !bgKnown)
             // Bloklar arası kısa satır: küçük satırın merkezi geniş satırın
             // aralığındaysa, dy küçükse ve zeminler açık/uyumlu ise birleşir.
-            val crossBlockShort = isCrossBlockShortMerge(last, line, dy)
+            val crossBlockShort = compatibleRelaxed && isCrossBlockShortMerge(last, line, dy)
             if (!crossesBarrier &&
-                (sameBlock || crossBlockShort || (compatible && (guaranteedGap || legacyGap)))
+                (sameBlock || crossBlockShort || (compatibleRelaxed && (guaranteedGap || legacyGap)))
             ) {
                 current += line
             } else {

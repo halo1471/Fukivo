@@ -58,6 +58,8 @@ class RenderPatchGenerator @Inject constructor(
         textOverride = textOverride,
         persistBubblePatch = true,
         stitchGroupId = null,
+        typesetWidthOverride = null,
+        fixedFontSizePx = null,
     )
 
     private suspend fun generateInternal(
@@ -67,6 +69,7 @@ class RenderPatchGenerator @Inject constructor(
         persistBubblePatch: Boolean,
         stitchGroupId: String?,
         typesetWidthOverride: Int? = null,
+        fixedFontSizePx: Float? = null,
     ): GeneratedPatch? {
         if (!RenderEligibility.isEligible(bubble, settings.translateSfx, settings.replaceSfx)) {
             return null
@@ -88,7 +91,7 @@ class RenderPatchGenerator @Inject constructor(
                     text = text,
                     box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
                     shape = inpainted.shape,
-                    manualFontSizeSp = bubble.manualFontSizeSp?.times(pageScale),
+                    manualFontSizeSp = fixedFontSizePx ?: bubble.manualFontSizeSp?.times(pageScale),
                     font = settings.overlayFont,
                     minFontSizeSp = settings.overlayMinFontSize * pageScale,
                     maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
@@ -154,9 +157,10 @@ class RenderPatchGenerator @Inject constructor(
     }
 
     /**
-     * Otomatik tavan punto (sayfa-px): ayar üst sınırının ölçeklenmişi ile
-     * orijinal satır yüksekliğinin ~1.35 katı (en az 15sp*ölçek) tavanından
-     * küçük olanı; büyük baloncukta kısa metin dev pankarta şişmez.
+     * Otomatik tavan punto (sayfa-px): ayar üst sınırının ölçeklenmişi,
+     * orijinal satır yüksekliğinin ~1.35 katı ve sayfa genişliğinin %4,5'i
+     * sert tavanından küçük olanı; büyük baloncukta kısa metin dev pankarta
+     * şişmez. Tavan 360px'de ~16,2sp'ye kilitlenir.
      */
     private fun effectiveMaxSp(
         settings: TranslationSettings,
@@ -165,9 +169,14 @@ class RenderPatchGenerator @Inject constructor(
     ): Float {
         val scaledMin = settings.overlayMinFontSize * pageScale
         val scaledMax = settings.overlayMaxFontSize * pageScale
-        if (bubble.maxLineHeightPx <= 0) return scaledMax.coerceAtLeast(scaledMin)
+        val pageWidthPx = runCatching { CropBitmaps.pageSize(bubble.pagePath)?.first }
+            .getOrNull() ?: 1080
+        val hardCeiling = pageWidthPx * TypesetLayoutEngine.HARD_CEILING_RATIO
+        if (bubble.maxLineHeightPx <= 0) {
+            return minOf(scaledMax, hardCeiling).coerceAtLeast(scaledMin)
+        }
         val cap = maxOf(15f * pageScale, bubble.maxLineHeightPx * 1.35f)
-        return minOf(scaledMax, cap).coerceAtLeast(scaledMin)
+        return minOf(scaledMax, cap, hardCeiling).coerceAtLeast(scaledMin)
     }
 
     /** Özel font dosyası kimliği: inputHash'e girer, dosya değişirse yama yenilenir. */
@@ -382,6 +391,7 @@ class RenderPatchGenerator @Inject constructor(
         partText: String,
         groupId: String,
         typesetWidthOverride: Int? = null,
+        fixedFontSizePx: Float? = null,
     ): GeneratedPatch? = generateInternal(
         bubble = bubble,
         settings = settings,
@@ -389,6 +399,7 @@ class RenderPatchGenerator @Inject constructor(
         persistBubblePatch = false,
         stitchGroupId = groupId,
         typesetWidthOverride = typesetWidthOverride,
+        fixedFontSizePx = fixedFontSizePx,
     )
 
     /**
@@ -426,10 +437,16 @@ class RenderPatchGenerator @Inject constructor(
 
         return usable.mapNotNull { (part, text) ->
             runCatching {
+                // common zaten sayfa-px'tir; manualFontSizeSp olarak tekrar
+                // vermek pageScale ile İKİNCİ kez çarpıp dev puntaya yol açıyordu.
+                // fixedFontSizePx doğrudan geçer (çarpma yok).
                 generateForStitchPart(
-                    part.copy(manualFontSizeSp = common),
-                    settings, text, groupId,
+                    bubble = part,
+                    settings = settings,
+                    partText = text,
+                    groupId = groupId,
                     typesetWidthOverride = commonWidth,
+                    fixedFontSizePx = common,
                 )
             }.getOrNull()
         }

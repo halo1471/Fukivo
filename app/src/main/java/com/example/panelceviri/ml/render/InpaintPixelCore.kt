@@ -6,6 +6,7 @@ import com.example.panelceviri.domain.render.CleanMethod
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Çekirdek girdisi: kırpılmış bölge pikselleri üzerinde çalışır (sayfa koordinatı değil, kırpım koordinatı). */
@@ -328,7 +329,11 @@ object InpaintPixelCore {
                 height = height,
                 dominantBg = dominantBg,
             )
-            lockVerticalCenter(expanded, rect, interiorForTarget, width)
+            // Sızıntılı genişletme sınırı (12.2 tabanı düzeltmesi): hedef,
+            // baloncuk kutusunun en fazla max(4px, genişlik*0.15) kadar dışına
+            // taşabilir; böylece düz zemin sızıntısı komşu baloncuklara geçmez.
+            val clampedExpanded = clampExpansionToBubble(expanded, rect)
+            lockVerticalCenter(clampedExpanded, rect, interiorForTarget, width)
         }
 
         return InpaintCoreResult(
@@ -1294,6 +1299,25 @@ object InpaintPixelCore {
 
         val expanded = BubbleBox.of(leftLimit, topLimit, rightLimit, bottomLimit)
         return if (expanded.width <= 0 || expanded.height <= 0) candidate else expanded
+    }
+
+    /**
+     * Genişletmeyi baloncuk kutusu çevresinde sınırlar: hedef, bubbleRect'in
+     * en fazla max(4px, genişlik*0.15) dışına taşabilir (genişlik için
+     * genişletilmiş kutunun genişliği esas alınır).
+     */
+    internal fun clampExpansionToBubble(
+        expanded: BubbleBox,
+        bubbleRect: BubbleBox,
+    ): BubbleBox {
+        val maxGrowX = maxOf(4, (bubbleRect.width * 0.15f).roundToInt())
+        val maxGrowY = maxOf(4, (bubbleRect.height * 0.15f).roundToInt())
+        return BubbleBox.of(
+            maxOf(expanded.left, bubbleRect.left - maxGrowX),
+            maxOf(expanded.top, bubbleRect.top - maxGrowY),
+            minOf(expanded.right, bubbleRect.right + maxGrowX),
+            minOf(expanded.bottom, bubbleRect.bottom + maxGrowY),
+        )
     }
 
     /**

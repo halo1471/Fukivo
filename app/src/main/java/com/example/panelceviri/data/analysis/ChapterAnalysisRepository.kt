@@ -365,6 +365,7 @@ class ChapterAnalysisRepository @Inject constructor(
         val onnxAvailable = onnxDetector.isModelAvailable()
         val useOnnx = !forceFallback && onnxAvailable
         val fallbackActive = !useOnnx
+        if (useOnnx) runCatching { onnxDetector.resetDiagnostics() }
         val detectorName = if (useOnnx) OnnxBubbleDetector.DETECTOR_NAME else "ML Kit (yedek)"
 
         val fallbackDetector = if (fallbackActive) {
@@ -434,7 +435,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
         val merged = mergeSliceDuplicates(collected.map { it.first }, pageHeight)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
-        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks)
+        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks, pageWidth, pageHeight)
 
         val withoutManualOverlaps = postProcessed.filter { candidate ->
             manualPreserved.none { manual ->
@@ -492,6 +493,7 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
+            diagnosticSummary = if (useOnnx) onnxDetector.diagnosticSummary() else "",
         )
     }
 
@@ -525,8 +527,18 @@ class ChapterAnalysisRepository @Inject constructor(
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
                 candidate.box, allBoxes, pageWidth, pageHeight,
             )
-            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(
+                padded.width.coerceAtLeast(32),
+                padded.height.coerceAtLeast(32),
+                Bitmap.Config.ARGB_8888,
+            )
             try {
+                // Kenar maskesi izole: hata OCR'ı engellemez.
+                runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
+                    }
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
                 val scaleY = if (padded.height > 0) crop.height.toFloat() / padded.height else 1f
                 val localBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
@@ -538,7 +550,12 @@ class ChapterAnalysisRepository @Inject constructor(
 
                 var regionPagePoints: List<Pair<Int, Int>>? = null
                 if (candidate.effectiveType == BubbleType.BUBBLE) {
-                    val region = regionExpander.expand(crop, localBox)
+                    val region = runCatching { regionExpander.expand(crop, localBox) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            Log.w(TAG, "Bölge genişletme atlandı (OCR engellenmez)", throwable)
+                        }
+                        .getOrNull()
                     if (region != null) {
                         regionPresent = true
                         regionPagePoints = region.points.map { (x, y) ->
@@ -553,24 +570,31 @@ class ChapterAnalysisRepository @Inject constructor(
                     val localPoints = regionPagePoints.map { (x, y) ->
                         ((x - padded.left) * scaleX).toInt() to ((y - padded.top) * scaleY).toInt()
                     }
-                    BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints)
+                    runCatching { BubbleContourMask.maskOutsideBubbleContourForOcr(crop, localPoints) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            Log.w(TAG, "Kontur maskesi atlandı (kırpım OCR engellenmez)", throwable)
+                        }
+                        .getOrDefault(crop)
                 } else {
                     crop
                 }
                 try {
-                    var result = ocrEngine.recognize(ocrBitmap, sourceLang)
+                    // Recycle edilmiş bitmap ML Kit'e gidemez; güvenli kopya alınır.
+                    val safeOcrBitmap = if (ocrBitmap.isRecycled) copyBitmapSafe(ocrBitmap) else ocrBitmap
+                    var result = ocrEngine.recognize(safeOcrBitmap, sourceLang)
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
-                        result = secondPass(ocrBitmap, sourceLang, result)
+                        result = secondPass(safeOcrBitmap, sourceLang, result)
                     }
                     rawText = result.text
                     confidence = result.confidence
                     maxAngle = maxOf(maxAngle, result.maxLineAngleDeg)
                     maxLineHeight = maxOf(maxLineHeight, result.maxLineHeightPx)
                 } finally {
-                    if (ocrBitmap !== crop) ocrBitmap.recycle()
+                    if (ocrBitmap !== crop) recycleOwned(ocrBitmap)
                 }
             } finally {
-                crop.recycle()
+                recycleOwned(crop)
             }
         }
 
@@ -676,7 +700,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 contextFraction = BubbleRegionExpander.USE_FULL_BITMAP,
             ) != null
         } finally {
-            crop.recycle()
+            recycleOwned(crop)
         }
     }
 
@@ -702,7 +726,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 candidates += ocrEngine.recognize(variant, sourceLang)
             }
         } finally {
-            variants.forEach { runCatching { it.recycle() } }
+            variants.forEach { recycleOwned(it) }
         }
         return OcrSecondPassSelector.chooseBest(candidates) ?: first
     }
@@ -972,9 +996,9 @@ class ChapterAnalysisRepository @Inject constructor(
         } catch (_: Throwable) {
             null
         } finally {
-            strip?.let { runCatching { it.recycle() } }
-            upperCrop?.let { runCatching { it.recycle() } }
-            lowerCrop?.let { runCatching { it.recycle() } }
+            strip?.let { recycleOwned(it) }
+            upperCrop?.let { recycleOwned(it) }
+            lowerCrop?.let { recycleOwned(it) }
         }
     }
 
@@ -1030,5 +1054,53 @@ class ChapterAnalysisRepository @Inject constructor(
                 Log.w(TAG, "Baloncuk OCR'ı atlandı ($description)", throwable)
                 null
             }
+
+        /**
+         * İstisnayı tanı satırına çevirir: sınıf + mesaj + ilk çerçeve ve ilk
+         * uygulama çerçevesi (com.example.panelceviri). Mesaj boşsa çerçeveler
+         * gösterilir; asla "bilinmeyen hata" yazılmaz.
+         */
+        internal fun describeThrowable(throwable: Throwable): String {
+            val message = throwable.message?.trim().orEmpty()
+            val frames = throwable.stackTrace
+            val first = frames.firstOrNull()
+            val appFrame = frames.firstOrNull { it.className.startsWith("com.example.panelceviri") }
+            val location = listOfNotNull(
+                first?.let { "${it.fileName}:${it.lineNumber}" },
+                appFrame?.let { "${it.fileName}:${it.lineNumber}" },
+            ).distinct().joinToString(" <- ")
+                .ifEmpty { "?" }
+            val base = throwable.javaClass.simpleName
+            return if (message.isNotEmpty()) {
+                "$base: $message @$location"
+            } else {
+                "$base @$location"
+            }
+        }
+
+        /**
+         * Bitmap sahipliği kuralı: fonksiyonlar parametre olarak aldıkları
+         * (sahip olmadıkları) bitmap'i ASLA recycle etmez. Bu yardımcı yalnız
+         * sahip olunan geçici bitmap'leri güvenle bırakır.
+         */
+        internal fun recycleOwned(bitmap: Bitmap?) {
+            if (bitmap == null || bitmap.isRecycled) return
+            runCatching { bitmap.recycle() }
+        }
+
+        /**
+         * Recycle edilmiş bitmap için güvenli kopya üretir. Kaynak zaten
+         * recycle edilmişse içerik kurtarılamaz; boş beyaz bitmap döner.
+         */
+        internal fun copyBitmapSafe(source: Bitmap): Bitmap {
+            if (source.isRecycled) {
+                return Bitmap.createBitmap(
+                    source.width.coerceAtLeast(32),
+                    source.height.coerceAtLeast(32),
+                    Bitmap.Config.ARGB_8888,
+                )
+            }
+            return Bitmap.createBitmap(source)
+        }
     }
 }

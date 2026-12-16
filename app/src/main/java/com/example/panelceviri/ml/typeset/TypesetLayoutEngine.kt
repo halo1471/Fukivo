@@ -63,6 +63,9 @@ object TypesetLayoutEngine {
     const val AUTO_MAX_SP = 25f
     const val MIN_SP = 8f
 
+    /** Sert punto tavanı oranı: sayfa genişliğinin %4,5'i (360px'de ~16,2sp). */
+    const val HARD_CEILING_RATIO = 0.045f
+
     /** Sayfa genişliğinden punto ölçeği: (pageWidthPx / 360), 1f..3.5f arasına kenetli. */
     fun pageScaleFor(pageWidthPx: Int): Float =
         if (pageWidthPx <= 0) 1f else (pageWidthPx / 360f).coerceIn(1f, 3.5f)
@@ -279,7 +282,15 @@ object TypesetLayoutEngine {
         }
         var spacing = LINE_SPACING_BASE
         while (true) {
-            val totalHeight = lines.size * measurer.lineHeightPx(size) * spacing
+            // Mürekkep yüksekliği: ilk satır tabanından son satır altına kadar.
+            // Çizim (overlay) aynı geometriyi kullanır; aksi hâlde son satır
+            // descent payı iç kutu dışına taşıyordu (son hece kırpılması).
+            val lineHeight = measurer.lineHeightPx(size)
+            val totalHeight = if (lines.isEmpty()) {
+                0f
+            } else {
+                (lines.size - 1) * lineHeight * spacing + lineHeight
+            }
             if (totalHeight <= textRect.height + 0.5f) {
                 return FitAttempt(lines, spacing, true, allowWordBreak)
             }
