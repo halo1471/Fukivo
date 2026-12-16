@@ -561,7 +561,9 @@ class ChapterAnalysisRepository @Inject constructor(
             val finished = subs.mapNotNull { sub -> ocrResults.firstOrNull { it.box == sub.box } }
                 // Yok sayılan lob (tabela/kartvizit baskısı) gruba girmez; tek
                 // kalan gerçek lob tekil baloncuk olarak çevrilir/yerleştirilir.
+                // İletişim baskısı içeren lob da konuşma lobu değildir.
                 .filter { !it.isIgnored }
+                .filter { !OcrTextCleaner.containsContactPrint(it.ocrRawText ?: it.ocrText) }
             val groupId = lobeGroupId(BubbleId.stableId(pagePath, parent.box))
             if (finished.size < 2) {
                 // Eski taramadan kalan grup kalıntısı parçaları tutsak etmesin.

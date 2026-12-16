@@ -69,6 +69,10 @@ object OcrTextCleaner {
         return collapseTokenRuns(result.trim())
     }
 
+    /** Metin iletişim baskısı satırı (telefon yer tutucusu/e-posta) içeriyor mu? */
+    fun containsContactPrint(text: String?): Boolean =
+        !text.isNullOrBlank() && CONTACT_LINE.containsMatchIn(text)
+
     /**
      * Aynı token'ın uzun ardışık koşusunu tek tokene indirir (örn. bozuk
      * kırpımda "çay, çay, çay..." döngüsü). Kısa kekelemeler korunur.
