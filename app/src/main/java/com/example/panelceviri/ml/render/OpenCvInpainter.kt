@@ -27,7 +27,7 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
                 val cropRect = InpaintPixelCore.expandCropRect(
                     box = bubble.box,
-                    fallbackLike = CropBitmaps.fallbackLike(bubble),
+                    fallbackLike = CropBitmaps.needsWideCropContext(bubble),
                     pageWidth = pageWidth,
                     pageHeight = pageHeight,
                 )
@@ -130,7 +130,7 @@ class FakeInpainter @Inject constructor() : Inpainter {
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
                 val cropRect = InpaintPixelCore.expandCropRect(
                     box = bubble.box,
-                    fallbackLike = CropBitmaps.fallbackLike(bubble),
+                    fallbackLike = CropBitmaps.needsWideCropContext(bubble),
                     pageWidth = pageWidth,
                     pageHeight = pageHeight,
                 )

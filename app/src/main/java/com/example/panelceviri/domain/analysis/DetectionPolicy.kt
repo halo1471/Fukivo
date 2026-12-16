@@ -101,6 +101,12 @@ object DetectionPolicy {
         return if (total == 0) 0f else letters.toFloat() / total.toFloat()
     }
 
+    /** Yalnızca noktalama/sembol/boşluk içeren tepki metni mi? (örn. "...", "...?", "!!", "~") */
+    fun isPunctuationOnly(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        return text.none { it.isLetterOrDigit() }
+    }
+
     /** Kurtarma metni yeterince harf içeriyor mu? Tek harfli arka plan artıkları elenir. */
     fun isRescueTextPlausible(text: String?, sourceLang: SourceLang): Boolean {
         if (text.isNullOrBlank()) return false
@@ -156,12 +162,12 @@ object DetectionPolicy {
                 maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
             return dark && ((fgSaturation ?: 0f) >= 0.35f || smallPrint)
         }
-        if ((boxWidth < 48 && boxHeight < 28) || (boxWidth.toLong() * boxHeight.toLong() < 1100L)) {
+        if ((boxWidth < 48 && boxHeight < 32) || (boxWidth.toLong() * boxHeight.toLong() < 1600L)) {
             return true
         }
         if (pageWidthPx > 0 &&
-            boxWidth < pageWidthPx * 0.055f &&
-            boxHeight < pageWidthPx * 0.045f
+            boxWidth < pageWidthPx * 0.065f &&
+            boxHeight < pageWidthPx * 0.065f
         ) {
             return true
         }

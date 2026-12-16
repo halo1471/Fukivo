@@ -508,6 +508,14 @@ class ChapterAnalysisRepository @Inject constructor(
         >()
         val lobeParents = mutableListOf<Pair<DetectedBubble, List<DetectedBubble>>>()
         for (candidate in withoutManualOverlaps) {
+            if (candidate.detectionSource == DetectionSource.ONNX_TEXT) {
+                expanded += candidate
+                val hints = hintsInside(candidate.box)
+                if (hints.isNotEmpty()) {
+                    hintsByExpandedBox[candidate.box] = hints
+                }
+                continue
+            }
             if (candidate.detectionSource != DetectionSource.ONNX) {
                 expanded += candidate
                 continue
@@ -540,7 +548,8 @@ class ChapterAnalysisRepository @Inject constructor(
         }
 
         val ocrResults = mutableListOf<DetectedBubble>()
-        val deadline = startedAt + PAGE_OCR_BUDGET_MS
+        // OCR bütçesi OCR döngüsünde başlar; dilimleme/ONNX süresi bütçeyi yemesin.
+        val deadline = System.currentTimeMillis() + PAGE_OCR_BUDGET_MS
         for (candidate in expanded) {
             currentCoroutineContext().ensureActive()
             val hint = hintByBox[candidate.box] ?: hintByBox.entries
@@ -767,11 +776,12 @@ class ChapterAnalysisRepository @Inject constructor(
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
                         result = secondPass(safeOcrBitmap, sourceLang, result)
                     }
-                    // Kontur maskesi metni yuttuysa düz kırpımda (maskesiz) tek yedek geçiş.
-                    if (result.isEffectivelyEmpty && withinBudget) {
+                    // Kontur maskesi metni yuttuysa veya düşük güvenli kaldıysa maskesiz
+                    // düz kırpımda tek hızlı yedek geçiş (bütçeye takılmaz).
+                    if (result.isEffectivelyEmpty || (ocrBitmap !== crop && result.isLowConfidence)) {
                         plainCopy?.takeIf { !it.isRecycled }?.let { plain ->
                             var fallback = ocrEngine.recognize(plain, sourceLang)
-                            if (fallback.isEffectivelyEmpty) {
+                            if (fallback.isEffectivelyEmpty && withinBudget) {
                                 fallback = secondPass(plain, sourceLang, fallback)
                             }
                             result = OcrSecondPassSelector.chooseBest(listOf(result, fallback)) ?: result
@@ -813,9 +823,10 @@ class ChapterAnalysisRepository @Inject constructor(
         ) {
             return null
         }
-        // Düşük skorla kabul edilen ONNX adayı metinsizse elenir (kenar çöpü birikmesin).
-        if (candidate.detectionSource == DetectionSource.ONNX &&
-            candidate.score < DetectionPolicy.PRIMARY_CONFIDENCE && cleaned.isBlank()
+        // Metinsiz (boş dilim kenarı şeritleri dahil) veya yalnızca noktalama/tepki
+        // ("...", "...?", "!!") içeren otomatik kutular elenir; manuel kutular korunur.
+        if (!candidate.isManual &&
+            (cleaned.isBlank() || DetectionPolicy.isPunctuationOnly(cleaned))
         ) {
             return null
         }

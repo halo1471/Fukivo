@@ -79,6 +79,15 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `yalniz noktalama tepki metni ayirt edilir`() {
+        assertTrue(DetectionPolicy.isPunctuationOnly("...?!"))
+        assertTrue(DetectionPolicy.isPunctuationOnly("~"))
+        assertFalse(DetectionPolicy.isPunctuationOnly("Ne?"))
+        assertFalse(DetectionPolicy.isPunctuationOnly(""))
+        assertFalse(DetectionPolicy.isPunctuationOnly(null))
+    }
+
+    @Test
     fun `ONNX_TEXT onceligi ONNX BUBBLE ile ayni`() {
         assertEquals(
             DetectionPolicy.priorityRank(DetectionSource.ONNX, BubbleType.BUBBLE, false, null),

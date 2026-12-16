@@ -329,7 +329,7 @@ class RenderPatchGenerator @Inject constructor(
     ): com.example.panelceviri.domain.analysis.BubbleBox {
         val expanded = InpaintPixelCore.expandCropRect(
             box = bubble.box,
-            fallbackLike = CropBitmaps.fallbackLike(bubble),
+            fallbackLike = CropBitmaps.needsWideCropContext(bubble),
             pageWidth = pageWidth,
             pageHeight = pageHeight,
         )

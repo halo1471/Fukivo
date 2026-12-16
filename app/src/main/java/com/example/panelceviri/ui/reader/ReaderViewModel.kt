@@ -14,6 +14,7 @@ import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
 import com.example.panelceviri.data.render.RenderPatchGenerator
+import com.example.panelceviri.domain.render.RenderEligibility
 import com.example.panelceviri.domain.render.RenderLayerMode
 import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
 import com.example.panelceviri.data.translation.TranslatePageUseCase
@@ -556,6 +557,7 @@ class ReaderViewModel @Inject constructor(
             val singles = bubbles.filter { bubble ->
                 !bubble.isIgnored &&
                     bubble.id !in coveredBubbleIds &&
+                    RenderEligibility.hasDisplayText(bubble) &&
                     (!renderedOnly ||
                         !bubble.translatedText.isNullOrBlank() ||
                         !bubble.translateOverride.isNullOrBlank())
