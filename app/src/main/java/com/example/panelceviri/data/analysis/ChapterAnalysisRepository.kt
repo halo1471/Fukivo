@@ -559,6 +559,9 @@ class ChapterAnalysisRepository @Inject constructor(
         // Çok loblu gruplar: tek çeviri, parça başına yerleşim (mevcut dikiş hattı).
         for ((parent, subs) in lobeParents) {
             val finished = subs.mapNotNull { sub -> ocrResults.firstOrNull { it.box == sub.box } }
+                // Yok sayılan lob (tabela/kartvizit baskısı) gruba girmez; tek
+                // kalan gerçek lob tekil baloncuk olarak çevrilir/yerleştirilir.
+                .filter { !it.isIgnored }
             if (finished.size < 2) continue
             val combinedText = finished.mapNotNull { it.ocrText }.joinToString("\n")
             if (combinedText.isBlank()) continue

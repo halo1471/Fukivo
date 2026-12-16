@@ -84,6 +84,26 @@ class BackgroundTextIgnoreTest {
     }
 
     @Test
+    fun `kontur dogrulansa bile koyu zeminde kucuk baski elenir buyuk metin korunur`() {
+        // Kartvizit baskısı: kontur doğrulanmış ama koyu zeminde küçük satırlar.
+        assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = true, bgVariance = 6f, bgSaturation = 0.05f,
+                boxWidth = 300, boxHeight = 90,
+                bgLum = 25f, fgSaturation = 0.1f, pageWidthPx = 1080, maxLineHeightPx = 14,
+            ),
+        )
+        // Koyu baloncukta büyük beyaz metin korunur.
+        assertFalse(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = true, bgVariance = 6f, bgSaturation = 0.05f,
+                boxWidth = 300, boxHeight = 90,
+                bgLum = 25f, fgSaturation = 0.05f, pageWidthPx = 1080, maxLineHeightPx = 40,
+            ),
+        )
+    }
+
+    @Test
     fun `cok kucuk gurultu kutusu elenir`() {
         assertTrue(
             DetectionPolicy.shouldIgnoreBackgroundText(

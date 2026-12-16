@@ -142,9 +142,13 @@ object DetectionPolicy {
         maxLineHeightPx: Int = 0,
     ): Boolean {
         // Kontur doğrulansa bile koyu zeminde yüksek doygunluklu glif neon
-        // tabela yazısıdır (açık zeminde renkli balonluk metni korunur).
+        // tabela yazısıdır; koyu zeminde küçük baskı da öyledir. Açık zeminde
+        // renkli balonluk metni korunur.
         if (hasBubbleRegion) {
-            return (fgSaturation ?: 0f) >= 0.35f && (bgLum ?: 255f) < 115f
+            val dark = (bgLum ?: 255f) < 115f
+            val smallPrint = pageWidthPx > 0 && maxLineHeightPx > 0 &&
+                maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
+            return dark && ((fgSaturation ?: 0f) >= 0.35f || smallPrint)
         }
         if (boxWidth < 48 && boxHeight < 20) return true
         val variance = bgVariance
