@@ -639,6 +639,7 @@ class ChapterAnalysisRepository @Inject constructor(
             hint?.textHint?.let { OcrTextCleaner.hasSuspiciousDigitNoise(it) } == true
         // Kırpımdan arka plan istatistiği (ipucu yoksa hayalet filtre için).
         var cropBgLum: Float? = null
+        var cropInsideLum: Float? = null
         var cropBgVariance: Float? = null
         var cropBgSaturation: Float? = null
         var cropFgSaturation: Float? = null
@@ -668,18 +669,32 @@ class ChapterAnalysisRepository @Inject constructor(
 
                 // Zemin istatistiği maskeleme ÖNCESİ kırpımdan: ipucu istatistiği
                 // yoksa tabela/kartvizit gibi zemin yazıları da elenebilsin.
+                // Kutu içi medyan parlaklık da alınır: kart gibi kutularda halka
+                // (dış çevre) parlaklığı baskı zeminini (siyah kart) göstermez.
                 runCatching {
                     val cropPixels = IntArray(crop.width * crop.height)
                     crop.getPixels(cropPixels, 0, crop.width, 0, 0, crop.width, crop.height)
                     val stats = MlKitBlockDetector.sampleRingBackground(
                         cropPixels, crop.width, crop.height, localBox,
                     )
+                    val insideLums = mutableListOf<Float>()
+                    for (y in localBox.top until localBox.bottom step 2) {
+                        for (x in localBox.left until localBox.right step 2) {
+                            insideLums += MlKitBlockDetector.luminanceOf(
+                                cropPixels[y * crop.width + x],
+                            )
+                        }
+                    }
+                    val insideLum = insideLums.takeIf { it.isNotEmpty() }
+                        ?.sorted()?.let { it[it.size / 2] }
+                    if (insideLum != null) cropInsideLum = insideLum
                     if (stats != null) {
                         cropBgLum = stats.lum
                         cropBgVariance = stats.variance
                         cropBgSaturation = stats.saturation
                         cropFgSaturation = MlKitBlockDetector.sampleForegroundSaturation(
-                            cropPixels, crop.width, crop.height, localBox, stats.lum,
+                            cropPixels, crop.width, crop.height, localBox,
+                            insideLum ?: stats.lum,
                         )
                     }
                 }
@@ -854,7 +869,10 @@ class ChapterAnalysisRepository @Inject constructor(
                     ignoredBy(it.bgVariance, it.bgSaturation, it.bgLum, it.fgSaturation)
                 } ?: false
                 val byCrop = if (cropBgVariance != null || cropFgSaturation != null) {
-                    ignoredBy(cropBgVariance, cropBgSaturation, cropBgLum, cropFgSaturation)
+                    ignoredBy(
+                        cropBgVariance, cropBgSaturation,
+                        cropInsideLum ?: cropBgLum, cropFgSaturation,
+                    )
                 } else {
                     false
                 }
