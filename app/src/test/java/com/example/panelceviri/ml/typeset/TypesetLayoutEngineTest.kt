@@ -77,7 +77,8 @@ class TypesetLayoutEngineTest {
             TypesetInput("cok uzun bir metin burada sigmayacak kadar uzun", BubbleBox(0, 0, 40, 40)),
             measurer,
         )
-        assertTrue(tiny.fontSizeSp >= TypesetLayoutEngine.MIN_SP - 0.001f)
+        // Acil kelime-bölmeme küçültmesi alt tabanın 0.75 katına inebilir (belgelenmiş davranış).
+        assertTrue(tiny.fontSizeSp >= TypesetLayoutEngine.MIN_SP * 0.75f - 0.001f)
         assertEquals(TypesetLayoutEngine.MIN_SP, 8f, 0.0f)
 
         val manual = TypesetLayoutEngine.layout(

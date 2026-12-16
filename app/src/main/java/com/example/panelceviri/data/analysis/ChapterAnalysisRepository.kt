@@ -284,14 +284,17 @@ class ChapterAnalysisRepository @Inject constructor(
         var completedPages = 0
         try {
             onProgress(AnalysisProgress(chapterId, STAGE_ANALYZING, 0, 0, pages.size))
+            val resolvedHeights = mutableMapOf<Int, Int>()
             for (page in pages) {
                 currentCoroutineContext().ensureActive()
+                val (_, resolvedH) = resolveDimensions(page.originalPath, page.width, page.height)
+                resolvedHeights[page.index] = resolvedH
                 analyzePageInternal(
                     chapterId = chapterId,
                     pagePath = page.originalPath,
                     pageIndex = page.index,
                     pageWidthInput = page.width,
-                    pageHeightInput = page.height,
+                    pageHeightInput = resolvedH,
                 )
                 completedPages += 1
                 val percent = (completedPages * 100 / pages.size).coerceIn(0, 100)
@@ -299,7 +302,7 @@ class ChapterAnalysisRepository @Inject constructor(
                     AnalysisProgress(chapterId, STAGE_ANALYZING, percent, completedPages, pages.size),
                 )
             }
-            stitchChapter(chapterId, pages.associate { it.index to it.height })
+            stitchChapter(chapterId, resolvedHeights)
             chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
             onProgress(
                 AnalysisProgress(chapterId, STAGE_DONE, 100, pages.size, pages.size),
@@ -670,8 +673,13 @@ class ChapterAnalysisRepository @Inject constructor(
             confidence = null
             regionPoints = null
         } else {
+            val ocrPadding = if (candidate.detectionSource == DetectionSource.ONNX_TEXT) {
+                0.04f
+            } else {
+                BubbleLeakGuard.PADDING_FRACTION
+            }
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
-                candidate.box, allBoxes, pageWidth, pageHeight,
+                candidate.box, allBoxes, pageWidth, pageHeight, paddingFraction = ocrPadding,
             )
             val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(
                 padded.width.coerceAtLeast(32),
@@ -729,6 +737,38 @@ class ChapterAnalysisRepository @Inject constructor(
                     }
                 }
 
+                // Örtüşen ayrı bir komşu kutu varsa ve kesişim alanı komşunun daha büyük
+                // bir payını oluşturuyorsa (komşuya ait metin köşesi), bu kırpımda o
+                // kesişimi beyazla maskele ki komşu kelime OCR'a sızmasın.
+                runCatching {
+                    val candArea = candidate.box.area.coerceAtLeast(1).toFloat()
+                    var maskCanvas: Canvas? = null
+                    val whitePaint = Paint().apply { color = Color.WHITE }
+                    for (neighbor in allBoxes) {
+                        if (neighbor == candidate.box) continue
+                        val interL = maxOf(candidate.box.left, neighbor.left)
+                        val interT = maxOf(candidate.box.top, neighbor.top)
+                        val interR = minOf(candidate.box.right, neighbor.right)
+                        val interB = minOf(candidate.box.bottom, neighbor.bottom)
+                        if (interR <= interL || interB <= interT) continue
+                        if (candidate.box.iouWith(neighbor) >= 0.50f ||
+                            candidate.box.intersectionOverSmallerArea(neighbor) >= 0.70f
+                        ) continue
+                        val interArea = (interR - interL).toFloat() * (interB - interT).toFloat()
+                        val neighArea = neighbor.area.coerceAtLeast(1).toFloat()
+                        if (interArea / neighArea > interArea / candArea) {
+                            val cx0 = ((interL - padded.left) * scaleX).toInt().coerceIn(0, crop.width)
+                            val cy0 = ((interT - padded.top) * scaleY).toInt().coerceIn(0, crop.height)
+                            val cx1 = ((interR - padded.left) * scaleX).toInt().coerceIn(0, crop.width)
+                            val cy1 = ((interB - padded.top) * scaleY).toInt().coerceIn(0, crop.height)
+                            if (cx1 > cx0 && cy1 > cy0) {
+                                val c = maskCanvas ?: Canvas(crop).also { maskCanvas = it }
+                                c.drawRect(cx0.toFloat(), cy0.toFloat(), cx1.toFloat(), cy1.toFloat(), whitePaint)
+                            }
+                        }
+                    }
+                }
+
                 // Kenar maskesi izole: hata OCR'ı engellemez. Maske yalnız hedef
                 // dikdörtgeninin DIŞINDA boyanır; kenara değen harf silinmez.
                 runCatching { BubbleLeakGuard.maskEdgeDarkContours(crop, protect = localBox) }
@@ -772,13 +812,14 @@ class ChapterAnalysisRepository @Inject constructor(
                 try {
                     // Recycle edilmiş bitmap ML Kit'e gidemez; güvenli kopya alınır.
                     val safeOcrBitmap = if (ocrBitmap.isRecycled) copyBitmapSafe(ocrBitmap) else ocrBitmap
-                    var result = ocrEngine.recognize(safeOcrBitmap, sourceLang)
+                    var result = recognizeWithUpscale(safeOcrBitmap, sourceLang)
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
                         result = secondPass(safeOcrBitmap, sourceLang, result)
                     }
-                    // Kontur maskesi metni yuttuysa veya düşük güvenli kaldıysa maskesiz
-                    // düz kırpımda tek hızlı yedek geçiş (bütçeye takılmaz).
-                    if (result.isEffectivelyEmpty || (ocrBitmap !== crop && result.isLowConfidence)) {
+                    // Kontur maskesi metni yuttuysa maskesiz düz kırpımda tek hızlı
+                    // yedek geçiş (bütçeye takılmaz). Düşük güvende çalışmaz: sızmış
+                    // komşu metni temiz kontur sonucunu ezmesin.
+                    if (result.isEffectivelyEmpty) {
                         plainCopy?.takeIf { !it.isRecycled }?.let { plain ->
                             var fallback = ocrEngine.recognize(plain, sourceLang)
                             if (fallback.isEffectivelyEmpty) {
@@ -795,6 +836,14 @@ class ChapterAnalysisRepository @Inject constructor(
                                 fallback = secondPass(plain, sourceLang, fallback)
                             }
                             result = OcrSecondPassSelector.chooseBest(listOf(result, fallback)) ?: result
+                        }
+                    }
+                    // Eğik yazı (kartvizit/tabela): -açı kadar döndürüp tekrar oku.
+                    if (kotlin.math.abs(result.maxLineAngleDeg) >= 10f && withinBudget) {
+                        val deskewSource = plainCopy?.takeIf { !it.isRecycled } ?: safeOcrBitmap
+                        val deskewed = recognizeDeskewed(deskewSource, sourceLang, result.maxLineAngleDeg)
+                        if (deskewed != null) {
+                            result = OcrSecondPassSelector.chooseBest(listOf(result, deskewed)) ?: result
                         }
                     }
                     rawText = result.text
@@ -893,9 +942,14 @@ class ChapterAnalysisRepository @Inject constructor(
         val statsHint = hint ?: insideHints
             .maxByOrNull { it.second.fgSaturation ?: 0f }?.second
 
+        val contactPrint = !candidate.isManual && OcrTextCleaner.containsContactPrint(rawText)
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
-            type = if (finalType == BubbleType.SFX) BubbleType.SFX else candidate.type,
+            type = when {
+                finalType == BubbleType.SFX -> BubbleType.SFX
+                contactPrint -> BubbleType.FREE_TEXT
+                else -> candidate.type
+            },
             manualType = candidate.manualType,
             ocrText = cleaned.ifBlank { null },
             ocrRawText = rawText.ifBlank { null },
@@ -981,9 +1035,38 @@ class ChapterAnalysisRepository @Inject constructor(
         }
     }
 
-    /** Beyaz padding + ikili eşik + invert varyantlarıyla ikinci geçiş OCR. */
-    private suspend fun secondPass(
+    /** Küçük kırpımları 2x büyütüp OCR'a verir; ML Kit ince çizgi roman gövdesini daha iyi ayırır. */
+    private suspend fun recognizeWithUpscale(bitmap: Bitmap, sourceLang: SourceLang): OcrResult {
+        val minSide = minOf(bitmap.width, bitmap.height)
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (minSide !in 16..200 || maxSide > 450) return ocrEngine.recognize(bitmap, sourceLang)
+        val scaled = Bitmap.createScaledBitmap(bitmap, bitmap.width * 2, bitmap.height * 2, true)
+        return try {
+            ocrEngine.recognize(scaled, sourceLang)
+        } finally {
+            if (scaled !== bitmap) recycleOwned(scaled)
+        }
+    }
+
+    /** Eğik metni -açı kadar döndürüp OCR dener; geçici bitmap bırakılır. */
+    private suspend fun recognizeDeskewed(
         source: Bitmap,
+        sourceLang: SourceLang,
+        angleDeg: Float,
+    ): OcrResult? {
+        val rotated = runCatching {
+            val matrix = android.graphics.Matrix().apply { postRotate(-angleDeg) }
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        }.getOrNull() ?: return null
+        return try {
+            ocrEngine.recognize(rotated, sourceLang)
+        } finally {
+            if (rotated !== source) recycleOwned(rotated)
+        }
+    }
+
+    /** Beyaz padding + ikili eşik + invert varyantlarıyla ikinci geçiş OCR. */
+    private suspend fun secondPass(        source: Bitmap,
         sourceLang: SourceLang,
         first: OcrResult,
     ): OcrResult {

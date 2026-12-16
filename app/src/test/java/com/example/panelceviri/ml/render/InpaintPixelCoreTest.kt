@@ -872,6 +872,17 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `kapali baloncukta genisletme siniri yuzde 28 olur`() {
+        val expanded = BubbleBox(0, 0, 200, 200)
+        val rect = BubbleBox(50, 50, 150, 150)
+        assertEquals(BubbleBox(35, 35, 165, 165), InpaintPixelCore.clampExpansionToBubble(expanded, rect))
+        assertEquals(
+            BubbleBox(22, 22, 178, 178),
+            InpaintPixelCore.clampExpansionToBubble(expanded, rect, enclosedRegion = true),
+        )
+    }
+
+    @Test
     fun `dogrulanmis konturda maske kutu disina tasmamalidir`() {
         val w = 70
         val h = 70

@@ -68,15 +68,15 @@ object TypesetLayoutEngine {
     const val AUTO_MAX_SP = 25f
     const val MIN_SP = 8f
 
-    /** Sert punto tavanı oranı: sayfa genişliğinin %4,5'i (360px'de ~16,2sp). */
-    const val HARD_CEILING_RATIO = 0.045f
+    /** Sert punto tavanı oranı: sayfa genişliğinin %5,5'i. */
+    const val HARD_CEILING_RATIO = 0.055f
 
     /** Sayfa genişliğinden punto ölçeği: (pageWidthPx / 360), 1f..3.5f arasına kenetli. */
     fun pageScaleFor(pageWidthPx: Int): Float =
         if (pageWidthPx <= 0) 1f else (pageWidthPx / 360f).coerceIn(1f, 3.5f)
     const val ELLIPSE_WIDTH_FACTOR = 0.636f
     const val ELLIPSE_HEIGHT_FACTOR = 0.640f
-    const val INNER_MARGIN_FRACTION = 0.10f
+    const val INNER_MARGIN_FRACTION = 0.06f
     const val ELLIPSE_TOP_BOTTOM_MARGIN = 0.18f
     const val LINE_SPACING_BASE = 1.15f
     const val LINE_SPACING_STEP = 1.02f

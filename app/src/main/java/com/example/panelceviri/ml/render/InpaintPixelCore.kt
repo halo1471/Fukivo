@@ -199,6 +199,16 @@ object InpaintPixelCore {
         }
         val floodActive = exterior.any { it }
         val interior = BooleanArray(n) { !exterior[it] }
+        // Kaba flood kapalı bölge bırakmasa da nihai flood (dominant renkle)
+        // bırakabilir: çerçeve koruması bayat bayrakla çalışmasın.
+        val effectiveEnclosed = enclosedRegion || (
+            floodActive && hasComponentAtLeast(
+                interior,
+                width,
+                height,
+                limit = max(16, (n * ENCLOSED_REGION_MIN_FRACTION).toInt()),
+            )
+        )
 
         // Sızıntı durumu: exterior kutu içindeki baskın renkli zemine sızmışsa
         // (kontur boşluğu/tüylü kenar + aynı renk iç/dış zemin) harf
@@ -247,8 +257,8 @@ object InpaintPixelCore {
             // doğrulanamadığı sızıntıda rect içi exterior yok sayılır; kapalı
             // konturda çerçeve korunur (sızıntı yalnız dilatasyon/nihai kapıda
             // ve hedef hesabında dikkate alınır).
-            ignoreRectExterior = leakedIntoRect && !enclosedRegion,
-            enclosedRegion = enclosedRegion,
+            ignoreRectExterior = leakedIntoRect && !effectiveEnclosed,
+            enclosedRegion = effectiveEnclosed,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
@@ -303,7 +313,7 @@ object InpaintPixelCore {
             height = height,
             rect = rect,
             dominantBg = dominantBg,
-            enclosedRegion = enclosedRegion,
+            enclosedRegion = effectiveEnclosed,
         )
 
         // Düz zeminli (SOLID) baloncuklarda anti-alias ve JPEG hayalet izlerini temizle:
@@ -314,10 +324,10 @@ object InpaintPixelCore {
                 val x = i % width
                 val y = i / width
                 val inOriginalBox = params.contourVerified || inRect(x, y, pad = 4)
-                val safeInterior = if (enclosedRegion && !leakedIntoRect) interior[i] else interiorOrLeak[i]
+                val safeInterior = if (effectiveEnclosed && !leakedIntoRect) interior[i] else interiorOrLeak[i]
                 safeInterior && inWork(x, y) && !wallMask[i] && inOriginalBox && inRotatedBox(x, y)
             }
-            val ghostZone = if (enclosedRegion && !leakedIntoRect) {
+            val ghostZone = if (effectiveEnclosed && !leakedIntoRect) {
                 solidAllowed
             } else {
                 // Sızıntılı/açık kutuda yalnızca gerçek harf gliflerinin 4px çevresi taranır;
@@ -385,7 +395,7 @@ object InpaintPixelCore {
             // Sızıntılı genişletme sınırı (12.2 tabanı düzeltmesi): hedef,
             // baloncuk kutusunun en fazla max(4px, genişlik*0.15) kadar dışına
             // taşabilir; böylece düz zemin sızıntısı komşu baloncuklara geçmez.
-            val clampedExpanded = clampExpansionToBubble(expanded, rect)
+            val clampedExpanded = clampExpansionToBubble(expanded, rect, effectiveEnclosed)
             lockVerticalCenter(clampedExpanded, rect, interiorForTarget, width)
         }
 
@@ -396,7 +406,7 @@ object InpaintPixelCore {
             targetRect = targetRect,
             carvedCorner = carved,
             shape = shape,
-            enclosedRegion = enclosedRegion,
+            enclosedRegion = effectiveEnclosed,
             floodActive = floodActive,
             glyphCount = glyph.count { it },
             wallCount = wallMask.count { it },
@@ -1520,9 +1530,11 @@ object InpaintPixelCore {
     internal fun clampExpansionToBubble(
         expanded: BubbleBox,
         bubbleRect: BubbleBox,
+        enclosedRegion: Boolean = false,
     ): BubbleBox {
-        val maxGrowX = maxOf(4, (bubbleRect.width * 0.15f).roundToInt())
-        val maxGrowY = maxOf(4, (bubbleRect.height * 0.15f).roundToInt())
+        val factor = if (enclosedRegion) 0.28f else 0.15f
+        val maxGrowX = maxOf(4, (bubbleRect.width * factor).roundToInt())
+        val maxGrowY = maxOf(4, (bubbleRect.height * factor).roundToInt())
         return BubbleBox.of(
             maxOf(expanded.left, bubbleRect.left - maxGrowX),
             maxOf(expanded.top, bubbleRect.top - maxGrowY),

@@ -44,7 +44,8 @@ object OcrTextCleaner {
             deduped += line
         }
         // Ardışık 2-4 satırlık dilim kesişim blokları tekilleştirilir ([A,B,A,B,C] -> [A,B,C]).
-        val blockDeduped = collapseRepeatedLineBlocks(deduped)
+        // Ardından kırpılmış önek tekrarları (Bongeuns / Bongeunsa-) tek satıra iner.
+        val blockDeduped = collapsePrefixDuplicateLines(collapseRepeatedLineBlocks(deduped))
         // Baskı iletişim satırları (telefon yer tutucu / e-posta) baloncuk
         // metniyle aynı kırpımda okunduysa elenir; metin kalmazsa dokunulmaz.
         val contentLines = blockDeduped.filter { it.isNotBlank() }
@@ -63,6 +64,30 @@ object OcrTextCleaner {
         val joined = filtered.joinToString(" ")
         val collapsed = collapseTokenRuns(joined)
         return if (collapsed != joined) collapsed else filtered.joinToString("\n").trim()
+    }
+
+    /** Ardışık iki satır uzun ortak önek paylaşıyorsa (>=12 karakter, kısa satırın >=%75'i) daha uzun/temiz olanı korur. */
+    private fun collapsePrefixDuplicateLines(lines: List<String>): List<String> {
+        if (lines.size < 2) return lines
+        val out = mutableListOf<String>()
+        for (line in lines) {
+            val prev = out.lastOrNull()
+            if (prev != null && prev.length >= 12 && line.length >= 12) {
+                val a = prev.lowercase()
+                val b = line.lowercase()
+                val minLen = minOf(a.length, b.length)
+                var common = 0
+                while (common < minLen && a[common] == b[common]) common++
+                if (common >= 12 && common.toFloat() / minLen.toFloat() >= 0.75f) {
+                    if (line.length > prev.length) {
+                        out[out.lastIndex] = line
+                    }
+                    continue
+                }
+            }
+            out += line
+        }
+        return out
     }
 
     /** Ardışık yinelenen 2..4 satırlık dilim kesişim bloklarını tekilleştirir. */

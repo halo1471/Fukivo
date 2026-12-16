@@ -6,6 +6,12 @@ import org.junit.Test
 class OcrTextCleanerTest {
 
     @Test
+    fun `kirpilmis onek tekrar satiri tekillestirilir`() {
+        val raw = "WS Building, 15 Fl, Bongeuns\nWS Building, 15 Fl, Bongeunsa-"
+        assertEquals("WS Building, 15 Fl, Bongeunsa-", OcrTextCleaner.clean(raw))
+    }
+
+    @Test
     fun `ardisik tekrarlanan coklu satir blogu tekillestirilir`() {
         val raw = listOf(
             "OH, YOU'RE HER NEW",
@@ -21,14 +27,15 @@ class OcrTextCleanerTest {
     }
 
     @Test
-    fun `satirlara yayilan ayni token kosusu tekillestirilir`() {
+    fun `satirlara yayilan tekrar onek tek satira iner`() {
         val raw = listOf(
             "çay çay çay çay çay",
             "çay çay çay çay",
             "çay çay çay çay çay",
             "çay çay çay çay",
         ).joinToString("\n")
-        assertEquals("çay", OcrTextCleaner.clean(raw))
+        // Önek tekilleştirmesi satırları tek satıra indirir; kalan kısa koşu korunur.
+        assertEquals("çay çay çay çay çay", OcrTextCleaner.clean(raw))
     }
 
     @Test

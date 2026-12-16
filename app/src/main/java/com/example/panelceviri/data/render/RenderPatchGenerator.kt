@@ -183,7 +183,7 @@ class RenderPatchGenerator @Inject constructor(
         if (bubble.maxLineHeightPx <= 0) {
             return minOf(scaledMax, hardCeiling).coerceAtLeast(scaledMin)
         }
-        val cap = maxOf(15f * pageScale, bubble.maxLineHeightPx * 1.35f)
+        val cap = maxOf(18f * pageScale, bubble.maxLineHeightPx * 1.65f)
         return minOf(scaledMax, cap, hardCeiling).coerceAtLeast(scaledMin)
     }
 
