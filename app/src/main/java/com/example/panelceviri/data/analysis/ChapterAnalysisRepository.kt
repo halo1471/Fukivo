@@ -393,6 +393,20 @@ class ChapterAnalysisRepository @Inject constructor(
         val fallbackActive = !useOnnx
         if (useOnnx) runCatching { onnxDetector.resetDiagnostics() }
         val detectorName = if (useOnnx) OnnxBubbleDetector.DETECTOR_NAME else "ML Kit (yedek)"
+        trace.event(
+            pageNumber,
+            "page_start",
+            fields = mapOf(
+                "pagePath" to pagePath,
+                "pageWidth" to pageWidth,
+                "pageHeight" to pageHeight,
+                "useOnnx" to useOnnx,
+                "fallbackActive" to fallbackActive,
+                "sourceLang" to sourceLang.name,
+                "detectorName" to detectorName,
+                "existingBubbles" to existing.size,
+            ),
+        )
 
         val fallbackDetector = if (fallbackActive) {
             MlKitBlockDetector(sourceLang, DetectionSource.FALLBACK)
@@ -720,6 +734,27 @@ class ChapterAnalysisRepository @Inject constructor(
         val entities = combined.map { DetectedBubbleEntity.fromDomain(it) }
         bubbleDao.deleteAutoByPage(pagePath)
         if (entities.isNotEmpty()) bubbleDao.insertAll(entities)
+        trace.event(
+            pageNumber,
+            "page_end",
+            fields = mapOf(
+                "bubbleCount" to combined.size,
+                "bubbles" to combined.map { bubble ->
+                    mapOf(
+                        "id" to bubble.id,
+                        "box" to bubble.box,
+                        "type" to bubble.type.name,
+                        "effectiveType" to bubble.effectiveType.name,
+                        "source" to bubble.detectionSource.name,
+                        "score" to bubble.score,
+                        "isIgnored" to bubble.isIgnored,
+                        "readingOrder" to bubble.readingOrder,
+                        "ocrText" to bubble.ocrText,
+                        "ocrRawText" to bubble.ocrRawText,
+                    )
+                },
+            ),
+        )
 
         PageAnalysisResult(
             chapterId = chapterId,

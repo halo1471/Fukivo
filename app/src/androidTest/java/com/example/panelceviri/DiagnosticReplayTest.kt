@@ -1,0 +1,499 @@
+﻿package com.example.panelceviri
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.panelceviri.data.analysis.AnalysisTrace
+import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
+import com.example.panelceviri.data.analysis.DetectionSettingsStore
+import com.example.panelceviri.data.analysis.TraceScope
+import com.example.panelceviri.data.local.PanelCeviriDatabase
+import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.FolderEntity
+import com.example.panelceviri.data.local.entity.PageEntity
+import com.example.panelceviri.data.render.GeneratedPatch
+import com.example.panelceviri.data.render.RenderPatchCacheManager
+import com.example.panelceviri.data.render.RenderPatchGenerator
+import com.example.panelceviri.data.translation.PageTranslationSource
+import com.example.panelceviri.data.translation.ResolvedTranslator
+import com.example.panelceviri.data.translation.RenderedPatch
+import com.example.panelceviri.data.translation.RoomPageTranslationSource
+import com.example.panelceviri.data.translation.RoomTranslationCacheStore
+import com.example.panelceviri.data.translation.TranslatePageUseCase
+import com.example.panelceviri.data.translation.TranslationRenderer
+import com.example.panelceviri.data.translation.TranslatorResolver
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.domain.model.ChapterStatus
+import com.example.panelceviri.domain.translation.EngineProfile
+import com.example.panelceviri.domain.translation.TranslationBubbleResult
+import com.example.panelceviri.domain.translation.TranslationEngineType
+import com.example.panelceviri.domain.translation.TranslationRequest
+import com.example.panelceviri.domain.translation.TranslationResult
+import com.example.panelceviri.domain.translation.TranslationSettings
+import com.example.panelceviri.domain.translation.Translator
+import com.example.panelceviri.ml.detection.BubbleRegionExpander
+import com.example.panelceviri.ml.detection.OnnxBubbleDetector
+import com.example.panelceviri.ml.detection.PageSliceProcessor
+import com.example.panelceviri.ml.ocr.MlKitOcrEngine
+import com.example.panelceviri.ml.render.OpenCvInpainter
+import com.example.panelceviri.ml.typeset.AndroidTypesetter
+import java.io.File
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+
+/**
+ * ADIM 2: Chapter 27.cbz üzerinden gerçek üretim hattıyla tanılama replay'i.
+ *
+ * - Gerçek ONNX dedektörü, ML Kit OCR, OpenCV/InpaintPixelCore, ChapterAnalysisRepository,
+ *   TranslatePageUseCase, TypesetLayoutEngine ve RenderPatchGenerator çalışır.
+ * - Ağ yok: EchoFakeTranslator deterministik `[TR] <metin>` döndürür.
+ * - Kullanıcının kütüphanesi/DataStore'u değişmez: bellek içi Room + geçici dosyalar.
+ * - detailedPages: trace.jsonl tüm sayfalar için; ağır PNG'ler yalnız seçili sayfalarda.
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class DiagnosticReplayTest {
+
+    private lateinit var context: Context
+    private lateinit var db: PanelCeviriDatabase
+    private lateinit var detectionSettings: DetectionSettingsStore
+    private lateinit var traceScope: TraceScope
+    private lateinit var analysisTrace: AnalysisTrace
+    private lateinit var repository: ChapterAnalysisRepository
+    private lateinit var translateUseCase: TranslatePageUseCase
+    private lateinit var recordingRenderer: RecordingRenderer
+    private lateinit var echoTranslator: EchoFakeTranslator
+    private var chapterId: Long = 0L
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val detailedPages = setOf(2, 3, 4, 5, 6, 13, 14, 17, 18, 26, 29, 30, 34, 52, 59, 60)
+
+    @Before
+    fun setUp() = runBlocking {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+            File(context.filesDir, "diagnostic_settings.preferences_pb")
+        }
+        detectionSettings = DetectionSettingsStore(context)
+        traceScope = TraceScope()
+        analysisTrace = AnalysisTrace(context, detectionSettings, traceScope)
+        val sliceProcessor = PageSliceProcessor()
+        val patchCache = RenderPatchCacheManager(File(context.cacheDir, RenderPatchCacheManager.DIR_NAME))
+        repository = ChapterAnalysisRepository(
+            chapterDao = db.chapterDao(),
+            pageDao = db.pageDao(),
+            bubbleDao = db.detectedBubbleDao(),
+            stitchDao = db.stitchedBubbleDao(),
+            pageReviewDao = db.pageReviewDao(),
+            onnxDetector = OnnxBubbleDetector(context),
+            ocrEngine = MlKitOcrEngine(),
+            sliceProcessor = sliceProcessor,
+            regionExpander = BubbleRegionExpander(),
+            detectionSettings = detectionSettings,
+            translationSettingsStore = com.example.panelceviri.data.translation.TranslationSettingsStore(dataStore),
+            database = db,
+            renderPatchDao = db.renderPatchDao(),
+            renderPatchCache = patchCache,
+            translationCacheStore = RoomTranslationCacheStore(db.translationCacheDao()),
+            analysisTrace = analysisTrace,
+        )
+        val generator = RenderPatchGenerator(
+            inpainter = OpenCvInpainter(),
+            typesetter = AndroidTypesetter(context),
+            cacheManager = patchCache,
+            patchDao = db.renderPatchDao(),
+            traceScope = traceScope,
+        )
+        recordingRenderer = RecordingRenderer(generator)
+        echoTranslator = EchoFakeTranslator(traceScope)
+        val source: PageTranslationSource = RoomPageTranslationSource(
+            chapterDao = db.chapterDao(),
+            pageDao = db.pageDao(),
+            bubbleDao = db.detectedBubbleDao(),
+            stitchDao = db.stitchedBubbleDao(),
+            analysisRepository = repository,
+        )
+        translateUseCase = TranslatePageUseCase(
+            source = source,
+            cache = RoomTranslationCacheStore(db.translationCacheDao()),
+            resolver = object : TranslatorResolver {
+                override suspend fun resolve(instruction: String?): ResolvedTranslator =
+                    ResolvedTranslator(
+                        translator = echoTranslator,
+                        profile = EngineProfile(
+                            id = "echo-fake",
+                            name = "Echo Fake",
+                            type = TranslationEngineType.OPENAI,
+                            supportsVision = false,
+                        ),
+                    )
+            },
+            renderer = recordingRenderer,
+            traceScope = traceScope,
+        )
+        chapterId = prepareChapter()
+    }
+
+    @After
+    fun tearDown() {
+        if (::db.isInitialized) db.close()
+    }
+
+    // ------------------------------------------------------------------ veri
+
+    private suspend fun prepareChapter(): Long {
+        val cbz = File(context.filesDir, "diagnostic_inputs/chapter27.cbz").takeIf { it.isFile }
+            ?: File(context.getExternalFilesDir(null), "diagnostic_inputs/chapter27.cbz")
+        assertTrue("CBZ bulunamadı: ${cbz.absolutePath}", cbz.isFile)
+        val outDir = File(context.filesDir, "diagnostic_extracted")
+        outDir.deleteRecursively()
+        outDir.mkdirs()
+        ZipInputStream(cbz.inputStream().buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) continue
+                if (!entry.name.matches(Regex(".*\\.(png|jpg|jpeg|webp)$", RegexOption.IGNORE_CASE))) continue
+                File(outDir, entry.name).outputStream().use { zip.copyTo(it) }
+            }
+        }
+        val pages = outDir.listFiles()?.sortedBy { it.name }.orEmpty()
+        assertTrue("CBZ içinde görsel yok", pages.isNotEmpty())
+        val folderId = db.folderDao().insert(FolderEntity(name = "diagnostic", createdAt = 0L))
+        val createdChapterId = db.chapterDao().insert(
+            ChapterEntity(
+                folderId = folderId,
+                title = "Chapter 27 diagnostic",
+                pageCount = pages.size,
+                status = ChapterStatus.RAW,
+                createdAt = 0L,
+            ),
+        )
+        val entities = pages.mapIndexed { index, file ->
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            PageEntity(
+                chapterId = createdChapterId,
+                index = index,
+                originalPath = file.absolutePath,
+                width = options.outWidth,
+                height = options.outHeight,
+                hash = file.name,
+            )
+        }
+        db.pageDao().insertAll(entities)
+        return createdChapterId
+    }
+
+    // ------------------------------------------------------------------ Test 1
+
+    @Test
+    fun replayFullChapter27() = runBlocking {
+        val runId = "run-adim2-" + System.currentTimeMillis()
+        var analyzed = 0
+        var translatedPages = 0
+        val traceRoot = File(context.filesDir, "debug_trace")
+        analysisTrace.withTraceEnabled(
+            runId = runId,
+            batchId = "chapter27-full",
+            detailedPages = detailedPages,
+            rootDir = traceRoot,
+        ) { session ->
+            session.event(0, "replay_start", fields = mapOf(
+                "chapterId" to chapterId,
+                "detailedPages" to detailedPages,
+                "pageCount" to db.pageDao().getByChapter(chapterId).size,
+            ))
+            repository.analyzeChapter(chapterId) { }
+            analyzed = db.pageDao().getByChapter(chapterId).size
+
+            val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
+            val stitches = db.stitchedBubbleDao().getByChapter(chapterId)
+            val stitchPageIndexes = stitches.flatMap { entity ->
+                repository.decodeStitchParts(entity).map { it.pageIndex }
+            }.toSet()
+            for (page in pages) {
+                val pageNumber = page.index + 1
+                val inStitch = page.index in stitchPageIndexes
+                if (pageNumber !in detailedPages && !inStitch) continue
+                translateUseCase.translatePage(
+                    chapterId = chapterId,
+                    pagePath = page.originalPath,
+                    settings = TranslationSettings.DEFAULTS,
+                    pageIndexHint = page.index,
+                )
+                translatedPages += 1
+                writeOverlayPng(session, page.index, page.originalPath)
+                writeRenderedPng(session, page.index, page.originalPath)
+            }
+            session.event(0, "replay_end", fields = mapOf(
+                "analyzedPages" to analyzed,
+                "translatedPages" to translatedPages,
+                "stitchGroups" to stitches.size,
+                "echoRequests" to echoTranslator.requests.size,
+                "patchPages" to recordingRenderer.byPage.size,
+            ))
+        }
+        assertEquals(77, analyzed)
+        assertTrue("Hiç sayfa çevrilmedi", translatedPages > 0)
+        val root = traceRoot
+        assertTrue(File(root, runId).isDirectory)
+        assertTrue(File(root, "$runId.zip").isFile)
+        assertTrue(File(root, "$runId/trace.jsonl").isFile)
+    }
+
+    // ------------------------------------------------------------------ Test 2
+
+    @Test
+    fun verifyBehaviorEquivalenceOnAndroid() = runBlocking {
+        for (pageNumber in listOf(4, 13, 14)) {
+            val page = db.pageDao().getByChapter(chapterId).first { it.index == pageNumber - 1 }
+            val withoutTrace = runPage(page, traceEnabled = false)
+            val stitchesWithout = stitchSignature()
+            val withTrace = runPage(page, traceEnabled = true)
+            val stitchesWith = stitchSignature()
+            assertEquals(
+                "sayfa $pageNumber: tespit sonuçları değişmemeli",
+                withoutTrace.map { it.signature() },
+                withTrace.map { it.signature() },
+            )
+            assertEquals(
+                "sayfa $pageNumber: dikiş kararı değişmemeli",
+                stitchesWithout,
+                stitchesWith,
+            )
+        }
+    }
+
+    private suspend fun runPage(page: PageEntity, traceEnabled: Boolean): List<DetectedBubble> {
+        if (!traceEnabled) {
+            val saved = traceScope.current
+            traceScope.attach(null)
+            return try {
+                repository.analyzePage(
+                    chapterId, page.originalPath, page.index, page.width, page.height,
+                ).bubbles
+            } finally {
+                traceScope.attach(saved)
+            }
+        }
+        var result: List<DetectedBubble> = emptyList()
+        analysisTrace.withTraceEnabled(
+            runId = "run-equiv-p${page.index + 1}-${System.currentTimeMillis()}",
+            batchId = "equivalence",
+            detailedPages = emptySet(),
+        ) {
+            result = repository.analyzePage(
+                chapterId, page.originalPath, page.index, page.width, page.height,
+            ).bubbles
+        }
+        return result
+    }
+
+    private suspend fun stitchSignature(): List<String> = db.stitchedBubbleDao()
+        .getByChapter(chapterId)
+        .map { entity ->
+            val parts = repository.decodeStitchParts(entity)
+            // OCR metni ML Kit'te deterministik değil; eşitlik KARAR düzeyinde ölçülür:
+            // grup kimliği + parçalar (sayfa, kutu kaynaklı kararlı baloncuk kimliği).
+            entity.groupId.take(8) + "|" + parts.joinToString(",") { "${it.pageIndex}:${it.bubbleId.take(8)}" }
+        }
+        .sorted()
+
+    // ------------------------------------------------------------------ PNG'ler
+
+    private suspend fun writeOverlayPng(
+        session: com.example.panelceviri.data.analysis.TraceSession,
+        pageIndex: Int,
+        pagePath: String,
+    ) {
+        val pageFile = File(pagePath)
+        val base = BitmapFactory.decodeFile(pageFile.absolutePath) ?: return
+        val canvasBitmap = base.copy(Bitmap.Config.ARGB_8888, true) ?: base
+        if (canvasBitmap !== base) base.recycle()
+        try {
+            val canvas = Canvas(canvasBitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+            }
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 30f
+                style = Paint.Style.FILL
+            }
+            val bubbles = db.detectedBubbleDao().getByPage(pagePath)
+                .map { it.toDomain() }
+                .sortedBy { it.readingOrder }
+            for (bubble in bubbles) {
+                paint.color = when {
+                    bubble.isIgnored -> Color.RED
+                    bubble.effectiveType == BubbleType.BUBBLE -> Color.BLUE
+                    bubble.effectiveType == BubbleType.FREE_TEXT -> Color.GREEN
+                    bubble.effectiveType == BubbleType.SFX -> Color.rgb(255, 165, 0)
+                    else -> Color.GRAY
+                }
+                canvas.drawRect(
+                    bubble.box.left.toFloat(), bubble.box.top.toFloat(),
+                    bubble.box.right.toFloat(), bubble.box.bottom.toFloat(), paint,
+                )
+                canvas.drawText(
+                    "${bubble.readingOrder} ${bubble.effectiveType.name.take(3)}",
+                    bubble.box.left.toFloat() + 4f,
+                    (bubble.box.top + 26).toFloat(),
+                    textPaint,
+                )
+            }
+            val stitchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.MAGENTA
+                strokeWidth = 7f
+            }
+            db.stitchedBubbleDao().getByChapter(chapterId).forEach { entity ->
+                repository.decodeStitchParts(entity)
+                    .filter { it.pageIndex == pageIndex }
+                    .forEach { part ->
+                        val y = if (part.box.top <= 2) 0f else part.box.bottom.toFloat()
+                        canvas.drawLine(
+                            part.box.left.toFloat(), y,
+                            part.box.right.toFloat(), y,
+                            stitchPaint,
+                        )
+                    }
+            }
+            session.saveBitmap(pageIndex + 1, "p${pageIndex + 1}", "overlay", canvasBitmap, force = true)
+        } finally {
+            canvasBitmap.recycle()
+        }
+    }
+
+    private suspend fun writeRenderedPng(
+        session: com.example.panelceviri.data.analysis.TraceSession,
+        pageIndex: Int,
+        pagePath: String,
+    ) {
+        val patches = recordingRenderer.byPage[pageIndex].orEmpty()
+        if (patches.isEmpty()) return
+        val base = BitmapFactory.decodeFile(pagePath) ?: return
+        val canvasBitmap = base.copy(Bitmap.Config.ARGB_8888, true) ?: base
+        if (canvasBitmap !== base) base.recycle()
+        try {
+            val canvas = Canvas(canvasBitmap)
+            val filter = Paint(Paint.FILTER_BITMAP_FLAG)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textAlign = Paint.Align.CENTER
+            }
+            for (generated in patches) {
+                canvas.drawBitmap(
+                    generated.patchBitmap,
+                    generated.cropRect.left.toFloat(),
+                    generated.cropRect.top.toFloat(),
+                    filter,
+                )
+                val typeset = generated.typeset ?: continue
+                textPaint.textSize = typeset.fontSizeSp
+                var y = typeset.innerBox.top + typeset.fontSizeSp
+                for (line in typeset.lines) {
+                    canvas.drawText(line, typeset.innerBox.centerX.toFloat(), y, textPaint)
+                    y += typeset.fontSizeSp * typeset.lineSpacing
+                }
+            }
+            session.saveBitmap(pageIndex + 1, "p${pageIndex + 1}", "rendered", canvasBitmap, force = true)
+        } finally {
+            canvasBitmap.recycle()
+        }
+    }
+
+    // ------------------------------------------------------------------ yardımcı
+
+    private fun DetectedBubble.signature(): String =
+        "$box|${type.name}|${effectiveType.name}|${ocrText ?: "-"}|${ocrRawText ?: "-"}|$isIgnored"
+
+    /** Gerçek TranslatePageUseCase için deterministik, ağsız motor. */
+    private class EchoFakeTranslator(private val traceScope: TraceScope) : Translator {
+        override val engineLabel: String = "Echo Fake"
+        override val supportsVision: Boolean = false
+        val requests = mutableListOf<TranslationRequest>()
+
+        override suspend fun translate(request: TranslationRequest): TranslationResult {
+            requests += request
+            val session = traceScope.current
+            request.bubbles.forEach { item ->
+                session?.event(
+                    0,
+                    "echo_translator_input",
+                    fields = mapOf(
+                        "requestId" to item.id,
+                        "text" to item.text,
+                        "isSfx" to item.isSfx,
+                        "ocrConfidence" to item.ocrConfidence,
+                        "hasImage" to (item.croppedImage != null),
+                    ),
+                )
+            }
+            return TranslationResult(
+                bubbles = request.bubbles.map { item ->
+                    TranslationBubbleResult(id = item.id, text = "[TR] ${item.text}")
+                },
+            )
+        }
+    }
+
+    /** PatchTranslationRenderer ile aynı işi yapar + üretilen yamaları PNG için saklar. */
+    private class RecordingRenderer(
+        private val generator: RenderPatchGenerator,
+    ) : TranslationRenderer {
+        val byPage = mutableMapOf<Int, MutableList<GeneratedPatch>>()
+
+        override suspend fun renderBubble(
+            bubble: DetectedBubble,
+            settings: TranslationSettings,
+            textOverride: String?,
+        ): RenderedPatch? {
+            val generated = generator.generate(bubble, settings, textOverride) ?: return null
+            byPage.getOrPut(generated.patch.pageIndex) { mutableListOf() } += generated
+            return generated.toRendered()
+        }
+
+        override suspend fun renderStitchParts(
+            parts: List<DetectedBubble>,
+            texts: List<String>,
+            settings: TranslationSettings,
+            groupId: String,
+        ): List<RenderedPatch> = generator
+            .generateForStitchParts(parts, texts, settings, groupId)
+            .onEach { generated ->
+                byPage.getOrPut(generated.patch.pageIndex) { mutableListOf() } += generated
+            }
+            .map { it.toRendered() }
+
+        private fun GeneratedPatch.toRendered(): RenderedPatch = RenderedPatch(
+            patchKey = patch.patchKey,
+            pagePath = patch.pagePath,
+            pageIndex = patch.pageIndex,
+            fontSizeSp = typeset?.fontSizeSp ?: patch.fontSizeSp,
+        )
+    }
+}

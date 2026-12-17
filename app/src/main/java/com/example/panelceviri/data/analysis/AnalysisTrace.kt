@@ -91,18 +91,26 @@ class AnalysisTrace @Inject constructor(
     /** Aktif oturum (yoksa null). Çeviri hattı aynı oturuma bağlanmak için kullanır. */
     fun currentSession(): TraceSession? = traceScope.current
 
+    /** startRun'un sahip olduğu (endRun'da kapatılacak) oturumlar. */
+    private val ownedSessions: MutableSet<TraceSession> = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap(),
+    )
+
     /**
      * Üretim girişi: ayar açıksa yeni bir oturum açar, kapalıysa [TraceSession.NOOP].
-     * Aynı anda tek oturum aktiftir.
+     * Aktif bir kapsam (ör. testlerde [withTraceEnabled]) varsa aynı oturum
+     * paylaşılır ve [endRun] onu kapatmaz.
      */
     suspend fun startRun(
         batchId: String,
         detailedPages: Set<Int>? = detailedPagesOverride,
     ): TraceSession {
+        traceScope.current?.takeIf { it.enabled }?.let { return it }
         if (!isEnabled()) return TraceSession.NOOP
         return runCatching {
             val session = createSession(rootDir(), batchId, detailedPages)
             pruneRuns(rootDir())
+            ownedSessions += session
             traceScope.attach(session)
             session
         }.getOrElse { throwable ->
@@ -113,6 +121,8 @@ class AnalysisTrace @Inject constructor(
 
     suspend fun endRun(session: TraceSession) {
         if (session === TraceSession.NOOP) return
+        // Paylaşılan (kapsam sahipli) oturum burada kapatılmaz.
+        if (!ownedSessions.remove(session)) return
         runCatching {
             session.finish()
             if (traceScope.current === session) traceScope.attach(null)
@@ -123,7 +133,7 @@ class AnalysisTrace @Inject constructor(
      * Test kapsamı: verilen [runId]/[batchId] ile geçici oturum açar; kapsam
      * bitince oturum kapanır ve kalıcı ayar eskisi gibi kalır.
      */
-    internal suspend fun <T> withTraceEnabled(
+    suspend fun <T> withTraceEnabled(
         runId: String,
         batchId: String = "test",
         detailedPages: Set<Int>? = emptySet(),
