@@ -61,7 +61,9 @@ internal object CropBitmaps {
 
     /** Sıkı metin kutuları (FALLBACK/STITCH/RESCUE ve ONNX_TEXT) kapalı baloncuk konturunu görebilmek için geniş kırpım ister. */
     fun needsWideCropContext(bubble: DetectedBubble): Boolean =
-        fallbackLike(bubble) || bubble.detectionSource == DetectionSource.ONNX_TEXT
+        fallbackLike(bubble) ||
+            bubble.detectionSource == DetectionSource.ONNX_TEXT ||
+            bubble.detectionSource == DetectionSource.ONNX
 
     fun onnxBubble(bubble: DetectedBubble): Boolean =
         bubble.detectionSource == DetectionSource.ONNX && bubble.type.name == "BUBBLE"

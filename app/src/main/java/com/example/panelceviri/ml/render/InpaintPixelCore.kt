@@ -251,6 +251,8 @@ object InpaintPixelCore {
             width = width,
             height = height,
             rect = rect,
+            pixels = pixels,
+            dominantBg = dominantBg,
             frameLike = params.onnxBubble || params.contourVerified,
             protectOutsideRect = !floodActive,
             // Sınıflandırma eski davranışı korur: yalnız kapalı konturun
@@ -944,6 +946,8 @@ object InpaintPixelCore {
         width: Int,
         height: Int,
         rect: BubbleBox,
+        pixels: IntArray,
+        dominantBg: Int,
         frameLike: Boolean,
         protectOutsideRect: Boolean,
         ignoreRectExterior: Boolean = false,
@@ -956,9 +960,13 @@ object InpaintPixelCore {
         // Sızıntıda kutu (+ yarıçap) içindeki exterior komşular duvar kanıtı
         // sayılmaz; gerçek çerçeve kutu dışında exterior'a komşu kalmaya
         // devam eder ve duvar sayılmayı sürdürür.
-        fun inRectExpanded(x: Int, y: Int, pad: Int): Boolean =
-            x in rect.left - pad until rect.right + pad &&
-                y in rect.top - pad until rect.bottom + pad
+        fun isTrueExterior(idx: Int): Boolean {
+            if (interior[idx]) return false
+            if (!ignoreRectExterior) return true
+            // Sızıntıda yalnızca baskın renkle aynı (sızmış beyaz/zemin) pikseller
+            // yok sayılır; gri/renkli gerçek dış arka plan her zaman gerçek dış alandır.
+            return colorDistance(pixels[idx], dominantBg) > BG_TOLERANCE
+        }
 
         fun adjacentToExterior(component: List<Int>): Boolean {
             for (i in component) {
@@ -977,9 +985,7 @@ object InpaintPixelCore {
                     val nx = nb % width
                     val ny = nb / width
                     val onCropBorder = nx == 0 || ny == 0 || nx == width - 1 || ny == height - 1
-                    if (!onCropBorder && !interior[nb] &&
-                        !(ignoreRectExterior && inRectExpanded(nx, ny, pad = 1))
-                    ) {
+                    if (!onCropBorder && isTrueExterior(nb)) {
                         return true
                     }
                 }
@@ -997,9 +1003,7 @@ object InpaintPixelCore {
                         val nx = x + dx
                         val ny = y + dy
                         if (nx !in 1 until width - 1 || ny !in 1 until height - 1) continue
-                        if (!interior[ny * width + nx] &&
-                            !(ignoreRectExterior && inRectExpanded(nx, ny, radius))
-                        ) {
+                        if (isTrueExterior(ny * width + nx)) {
                             return true
                         }
                     }
@@ -1015,9 +1019,7 @@ object InpaintPixelCore {
                 for (dx in -radius..radius) {
                     val nx = px + dx
                     if (nx !in 1 until width - 1) continue
-                    if (!interior[ny * width + nx] &&
-                        !(ignoreRectExterior && inRectExpanded(nx, ny, radius))
-                    ) {
+                    if (isTrueExterior(ny * width + nx)) {
                         return true
                     }
                 }
@@ -1208,7 +1210,8 @@ object InpaintPixelCore {
                             y >= rect.bottom - FRAME_SPLIT_BAND_PX
                         val outside = x < rect.left || x >= rect.right ||
                             y < rect.top || y >= rect.bottom
-                        val nearExt = enclosedRegion && pixelNearExterior(x, y, radius = 3)
+                        val nearExt = (enclosedRegion || frameLike) &&
+                            pixelNearExterior(x, y, radius = 3)
                         if (inBand || outside || nearExt) wallMask[p] = true else letterGlyph[p] = true
                     }
                 } else {
@@ -1260,6 +1263,28 @@ object InpaintPixelCore {
                 if (ownerKind[p] == 1) wallMask[p] = true else letterGlyph[p] = true
                 distance[p] = 0
                 ownerKind[p] = 0
+            }
+        }
+
+        // Nihai dış çizgi kalkanı: gerçek dış arka plana 2 px komşu siyah
+        // baloncuk çerçevesi BFS harfi taşsa bile asla silinmez. Yalnızca kutu
+        // kenar bandındaki/kutu dışındaki pikseller çerçeve sayılır; iç harfin
+        // kırık konturdan sızan dış cebe komşu olması onu duvar yapmaz.
+        if (frameLike || enclosedRegion) {
+            for (p in glyph.indices) {
+                if (!letterGlyph[p]) continue
+                val x = p % width
+                val y = p / width
+                val inBand = x < rect.left + FRAME_SPLIT_BAND_PX ||
+                    x >= rect.right - FRAME_SPLIT_BAND_PX ||
+                    y < rect.top + FRAME_SPLIT_BAND_PX ||
+                    y >= rect.bottom - FRAME_SPLIT_BAND_PX
+                val outside = x < rect.left || x >= rect.right ||
+                    y < rect.top || y >= rect.bottom
+                if ((inBand || outside) && pixelNearExterior(x, y, radius = 2)) {
+                    letterGlyph[p] = false
+                    wallMask[p] = true
+                }
             }
         }
 

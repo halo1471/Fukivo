@@ -903,4 +903,64 @@ class InpaintPixelCoreTest {
         assertFalse("kutu disi govde maskelenmemeli", masked(result, w, 34, 16))
         assertTrue("kutu ici govde maskelenmeli", masked(result, w, 34, 40))
     }
+
+    @Test
+    fun `gri dis arka planda ustu acik oval baloncukta siyah cerceve korunur harfler temizlenir`() {
+        val w = 120
+        val h = 100
+        val pixels = canvas(w, h, lightGray)
+        val cx = 60.0
+        val cy = 34.0
+        val rx = 46.0
+        val ry = 36.0
+        val framePixels = mutableListOf<Int>()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = (x - cx) / rx
+                val dy = (y - cy) / ry
+                val d = sqrt(dx * dx + dy * dy)
+                when {
+                    d < 0.86 -> pixels[y * w + x] = white
+                    d <= 1.0 -> {
+                        pixels[y * w + x] = black
+                        framePixels += y * w + x
+                    }
+                }
+            }
+        }
+        val letterPixels = mutableSetOf<Int>()
+        for (rect in listOf(
+            BubbleBox(40, 28, 50, 41),
+            BubbleBox(55, 28, 62, 41),
+            BubbleBox(67, 28, 77, 41),
+        )) {
+            fillRect(pixels, w, rect, black)
+            for (y in rect.top until rect.bottom) {
+                for (x in rect.left until rect.right) {
+                    letterPixels += y * w + x
+                }
+            }
+        }
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(12, 0, 108, 70), onnxBubble = true),
+        )
+
+        val lettersMasked = letterPixels.count { result.mask[it] }
+        val letterFraction = lettersMasked.toFloat() / letterPixels.size.coerceAtLeast(1)
+        assertTrue(
+            "harf temizligi %95 olmali (gercek: ${"%.3f".format(letterFraction)})",
+            letterFraction >= 0.95f,
+        )
+        // Cerceve pikselleri duvar maskesine girmeli, harf maskesine girmemeli.
+        val frameMasked = framePixels.count { result.mask[it] }
+        val frameFraction = frameMasked.toFloat() / framePixels.size.coerceAtLeast(1)
+        assertTrue(
+            "siyah cerceve korunmali (maskeli oran: ${"%.3f".format(frameFraction)})",
+            frameFraction <= 0.05f,
+        )
+        assertFalse("sol cerceve maskelenmemeli", masked(result, w, 14, 34))
+        assertFalse("alt cerceve maskelenmemeli", masked(result, w, 60, 69))
+    }
 }

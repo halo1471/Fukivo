@@ -335,7 +335,17 @@ class ChapterAnalysisRepository @Inject constructor(
         pageIndex: Int,
         pageWidth: Int,
         pageHeight: Int,
-    ): PageAnalysisResult = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight)
+    ): PageAnalysisResult {
+        val result = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight)
+        if (chapterId != null) {
+            val resolvedHeights = pageDao.getByChapter(chapterId).associate { page ->
+                val (_, height) = resolveDimensions(page.originalPath, page.width, page.height)
+                page.index to height
+            }
+            stitchChapter(chapterId, resolvedHeights)
+        }
+        return result
+    }
 
     private suspend fun analyzePageInternal(
         chapterId: Long?,
@@ -485,9 +495,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // baloncuk olur, tek çeviri aynı sayfa dikiş grubuyla parçalara bölünür.
         fun hintsInside(box: com.example.panelceviri.domain.analysis.BubbleBox) =
             rescueHints.filter { (hintBox, _) ->
-                hintBox.coverageBy(box) >= 0.5f ||
-                    (hintBox.centerX >= box.left && hintBox.centerX < box.right &&
-                        hintBox.centerY >= box.top && hintBox.centerY < box.bottom)
+                hintBox.coverageBy(box) >= 0.65f
             }
 
         fun tightBox(
@@ -673,8 +681,10 @@ class ChapterAnalysisRepository @Inject constructor(
             confidence = null
             regionPoints = null
         } else {
-            val ocrPadding = if (candidate.detectionSource == DetectionSource.ONNX_TEXT) {
-                0.04f
+            val ocrPadding = if (candidate.detectionSource == DetectionSource.ONNX_TEXT ||
+                candidate.detectionSource == DetectionSource.ONNX
+            ) {
+                0.02f
             } else {
                 BubbleLeakGuard.PADDING_FRACTION
             }
@@ -739,24 +749,32 @@ class ChapterAnalysisRepository @Inject constructor(
 
                 // Örtüşen ayrı bir komşu kutu varsa ve kesişim alanı komşunun daha büyük
                 // bir payını oluşturuyorsa (komşuya ait metin köşesi), bu kırpımda o
-                // kesişimi beyazla maskele ki komşu kelime OCR'a sızmasın.
+                // kesişimi beyazla maskele ki komşu kelime OCR'a sızmasın. Komşu
+                // yalnızca padding halkasına taşıyorsa da padded ∩ neighbor maskelenir.
                 runCatching {
                     val candArea = candidate.box.area.coerceAtLeast(1).toFloat()
                     var maskCanvas: Canvas? = null
                     val whitePaint = Paint().apply { color = Color.WHITE }
                     for (neighbor in allBoxes) {
                         if (neighbor == candidate.box) continue
-                        val interL = maxOf(candidate.box.left, neighbor.left)
-                        val interT = maxOf(candidate.box.top, neighbor.top)
-                        val interR = minOf(candidate.box.right, neighbor.right)
-                        val interB = minOf(candidate.box.bottom, neighbor.bottom)
-                        if (interR <= interL || interB <= interT) continue
                         if (candidate.box.iouWith(neighbor) >= 0.50f ||
                             candidate.box.intersectionOverSmallerArea(neighbor) >= 0.70f
                         ) continue
+                        val expandedNeighbor = neighbor.copy(
+                            left = neighbor.left - 2,
+                            top = neighbor.top - 2,
+                            right = neighbor.right + 2,
+                            bottom = neighbor.bottom + 2,
+                        )
+                        val interL = maxOf(padded.left, expandedNeighbor.left)
+                        val interT = maxOf(padded.top, expandedNeighbor.top)
+                        val interR = minOf(padded.right, expandedNeighbor.right)
+                        val interB = minOf(padded.bottom, expandedNeighbor.bottom)
+                        if (interR <= interL || interB <= interT) continue
+                        val originalOverlap = candidate.box.intersectionAreaWith(neighbor) > 0L
                         val interArea = (interR - interL).toFloat() * (interB - interT).toFloat()
                         val neighArea = neighbor.area.coerceAtLeast(1).toFloat()
-                        if (interArea / neighArea > interArea / candArea) {
+                        if (!originalOverlap || interArea / neighArea > interArea / candArea) {
                             val cx0 = ((interL - padded.left) * scaleX).toInt().coerceIn(0, crop.width)
                             val cy0 = ((interT - padded.top) * scaleY).toInt().coerceIn(0, crop.height)
                             val cx1 = ((interR - padded.left) * scaleX).toInt().coerceIn(0, crop.width)
@@ -812,7 +830,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 try {
                     // Recycle edilmiş bitmap ML Kit'e gidemez; güvenli kopya alınır.
                     val safeOcrBitmap = if (ocrBitmap.isRecycled) copyBitmapSafe(ocrBitmap) else ocrBitmap
-                    var result = recognizeWithUpscale(safeOcrBitmap, sourceLang)
+                    var result = ocrEngine.recognize(safeOcrBitmap, sourceLang)
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
                         result = secondPass(safeOcrBitmap, sourceLang, result)
                     }
@@ -896,10 +914,16 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         // Metinsiz (boş dilim kenarı şeritleri dahil) veya yalnızca noktalama/tepki
         // ("...", "...?", "!!") içeren otomatik kutular elenir; manuel kutular korunur.
-        if (!candidate.isManual &&
-            (cleaned.isBlank() || DetectionPolicy.isPunctuationOnly(cleaned))
-        ) {
-            return null
+        // Sayfa sınırındaki güçlü BUBBLE yarımı metinsiz de tutulur: stitchChapter
+        // birleşim şeridinde bütün okur, hiçbir dikişe girmezse temizlenir.
+        if (!candidate.isManual) {
+            if (DetectionPolicy.isPunctuationOnly(cleaned)) return null
+            if (cleaned.isBlank()) {
+                val edgeHalfBubble = (candidate.touchesTop || candidate.touchesBottom) &&
+                    candidate.effectiveType == BubbleType.BUBBLE &&
+                    candidate.score >= DetectionPolicy.PRIMARY_CONFIDENCE
+                if (!edgeHalfBubble) return null
+            }
         }
 
         // SFX kararı öncesi görüntü kanıtı: bölge doğrulanamadıysa ve kutu metin/
@@ -1032,19 +1056,6 @@ class ChapterAnalysisRepository @Inject constructor(
             ) != null
         } finally {
             recycleOwned(crop)
-        }
-    }
-
-    /** Küçük kırpımları 2x büyütüp OCR'a verir; ML Kit ince çizgi roman gövdesini daha iyi ayırır. */
-    private suspend fun recognizeWithUpscale(bitmap: Bitmap, sourceLang: SourceLang): OcrResult {
-        val minSide = minOf(bitmap.width, bitmap.height)
-        val maxSide = maxOf(bitmap.width, bitmap.height)
-        if (minSide !in 16..200 || maxSide > 450) return ocrEngine.recognize(bitmap, sourceLang)
-        val scaled = Bitmap.createScaledBitmap(bitmap, bitmap.width * 2, bitmap.height * 2, true)
-        return try {
-            ocrEngine.recognize(scaled, sourceLang)
-        } finally {
-            if (scaled !== bitmap) recycleOwned(scaled)
         }
     }
 
@@ -1357,6 +1368,242 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
             }
         }
+        discoverSeamStripStitches(chapterId)
+        // Eşleşmeyen boş otomatik kutular (stitch bulamayan sayfa sınırı
+        // yarım baloncukları) DB'de kalmaz.
+        val stitchGroups = stitchDao.getByChapter(chapterId)
+        val stitchedPartIds = stitchGroups
+            .flatMap { entity -> decodeStitchParts(entity).map { it.bubbleId } }
+            .toSet()
+        for (bubble in bubbleDao.getByChapter(chapterId).map { it.toDomain() }) {
+            if (!bubble.isManual && bubble.ocrText.isNullOrBlank() && bubble.id !in stitchedPartIds) {
+                bubbleDao.deleteById(bubble.id)
+            }
+        }
+    }
+
+    /**
+     * Gerçek sayfa sınırı birleşim şeridi: ardışık iki sayfanın son/ilk
+     * [SEAM_STRIP_BAND_PX] pikseli tek dikey bitmap'te birleştirilip ONNX + OCR
+     * doğrudan bütün, kesilmemiş şeritte çalıştırılır; sınır çizgisini kesen
+     * baloncuklar iki sayfaya dikişlenir.
+     */
+    private suspend fun discoverSeamStripStitches(chapterId: Long) {
+        if (!onnxDetector.isModelAvailable() || detectionSettings.useFallbackDetectorNow()) return
+        val pages = pageDao.getByChapter(chapterId).sortedBy { it.index }
+        if (pages.size < 2) return
+        val sourceLang = runCatching { resolveSourceLang() }.getOrDefault(SourceLang.AUTO)
+        val allBubbles = bubbleDao.getByChapter(chapterId).map { it.toDomain() }.toMutableList()
+        val existingStitches = stitchDao.getByChapter(chapterId)
+            .map { entity -> entity to decodeStitchParts(entity) }
+        val stripBand = SEAM_STRIP_BAND_PX
+        for (pagePos in 0 until pages.size - 1) {
+            currentCoroutineContext().ensureActive()
+            val lowerPage = pages[pagePos]
+            val upperPage = pages[pagePos + 1]
+            val (lowerW, lowerH) = resolveDimensions(
+                lowerPage.originalPath, lowerPage.width, lowerPage.height,
+            )
+            val (upperW, upperH) = resolveDimensions(
+                upperPage.originalPath, upperPage.width, upperPage.height,
+            )
+            val lowerBand = minOf(stripBand, lowerH)
+            val upperBand = minOf(stripBand, upperH)
+            if (lowerBand <= 0 || upperBand <= 0) continue
+            val lowerCrop = sliceProcessor.crop(
+                lowerPage.originalPath,
+                com.example.panelceviri.domain.analysis.BubbleBox(
+                    0, lowerH - lowerBand, lowerW, lowerH,
+                ),
+            ) ?: continue
+            val upperCrop = try {
+                sliceProcessor.crop(
+                    upperPage.originalPath,
+                    com.example.panelceviri.domain.analysis.BubbleBox(0, 0, upperW, upperBand),
+                )
+            } catch (throwable: Throwable) {
+                recycleOwned(lowerCrop)
+                if (throwable is CancellationException) throw throwable
+                null
+            } ?: run {
+                recycleOwned(lowerCrop)
+                continue
+            }
+            val seamStrip = Bitmap.createBitmap(
+                maxOf(lowerCrop.width, upperCrop.width),
+                lowerCrop.height + upperCrop.height,
+                Bitmap.Config.ARGB_8888,
+            )
+            try {
+                val canvas = Canvas(seamStrip)
+                canvas.drawBitmap(lowerCrop, 0f, 0f, null)
+                canvas.drawBitmap(upperCrop, 0f, lowerCrop.height.toFloat(), null)
+                val seamY = lowerCrop.height
+                val stripH = seamStrip.height
+                val rawCrossers = onnxDetector.detect(seamStrip)
+                    .filter { raw ->
+                        raw.type == BubbleType.BUBBLE &&
+                            raw.score >= DetectionPolicy.PRIMARY_CONFIDENCE &&
+                            raw.box.top < seamY - 8 &&
+                            raw.box.bottom > seamY + 8
+                    }
+                    .sortedWith(
+                        compareByDescending<RawDetection> { it.onnxClassIndex == 1 }
+                            .thenByDescending { it.score },
+                    )
+                val crossers = mutableListOf<RawDetection>()
+                for (raw in rawCrossers) {
+                    if (crossers.none { kept -> kept.box.iouWith(raw.box) >= 0.50f }) {
+                        crossers += raw
+                    }
+                }
+                for (raw in crossers) {
+                    val stripBox = raw.box
+                    val lowerBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                        (stripBox.left * lowerW / lowerCrop.width.coerceAtLeast(1)).toInt(),
+                        (lowerH - lowerBand +
+                            stripBox.top.coerceAtLeast(0) * lowerBand / lowerCrop.height.coerceAtLeast(1)),
+                        (stripBox.right * lowerW / lowerCrop.width.coerceAtLeast(1)).toInt(),
+                        lowerH,
+                    ).clampTo(lowerW, lowerH)
+                    val upperBox = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                        (stripBox.left * upperW / upperCrop.width.coerceAtLeast(1)).toInt(),
+                        0,
+                        (stripBox.right * upperW / upperCrop.width.coerceAtLeast(1)).toInt(),
+                        ((stripBox.bottom.coerceAtMost(stripH) - seamY) *
+                            upperBand / upperCrop.height.coerceAtLeast(1)),
+                    ).clampTo(upperW, upperH)
+                    if (lowerBox.width <= 0 || lowerBox.height <= 0 ||
+                        upperBox.width <= 0 || upperBox.height <= 0
+                    ) continue
+                    if (alreadyStitched(existingStitches, lowerPage.originalPath, lowerBox) ||
+                        alreadyStitched(existingStitches, upperPage.originalPath, upperBox)
+                    ) continue
+                    // Bütün şeritten OCR: kesilmemiş metin tek parça okunur.
+                    val pad = 4
+                    val ocrLeft = (stripBox.left.toInt() - pad).coerceIn(0, seamStrip.width - 1)
+                    val ocrTop = (stripBox.top.toInt() - pad).coerceIn(0, seamStrip.height - 1)
+                    val ocrRight = (stripBox.right.toInt() + pad).coerceIn(ocrLeft + 1, seamStrip.width)
+                    val ocrBottom = (stripBox.bottom.toInt() + pad).coerceIn(ocrTop + 1, seamStrip.height)
+                    val ocrCrop = Bitmap.createBitmap(
+                        seamStrip, ocrLeft, ocrTop, ocrRight - ocrLeft, ocrBottom - ocrTop,
+                    )
+                    val rawText: String
+                    val cleanedText: String
+                    try {
+                        val ocr = ocrEngine.recognize(ocrCrop, sourceLang)
+                        rawText = ocr.text
+                        cleanedText = OcrTextCleaner.clean(rawText)
+                    } finally {
+                        if (ocrCrop !== seamStrip) recycleOwned(ocrCrop)
+                    }
+                    if (cleanedText.isBlank() || DetectionPolicy.isPunctuationOnly(cleanedText)) continue
+                    val lowerBubble = findOrCreateSeamHalf(
+                        allBubbles, chapterId, lowerPage, lowerBox, lowerH, lowerBox.bottom >= lowerH, raw.score,
+                    )
+                    val upperBubble = findOrCreateSeamHalf(
+                        allBubbles, chapterId, upperPage, upperBox, upperH, false, raw.score,
+                    )
+                    val parts = listOf(
+                        StitchPartDto(
+                            bubbleId = lowerBubble.id,
+                            pageIndex = lowerPage.index,
+                            pagePath = lowerPage.originalPath,
+                            left = lowerBox.left,
+                            top = lowerBox.top,
+                            right = lowerBox.right,
+                            bottom = lowerBox.bottom,
+                        ),
+                        StitchPartDto(
+                            bubbleId = upperBubble.id,
+                            pageIndex = upperPage.index,
+                            pagePath = upperPage.originalPath,
+                            left = upperBox.left,
+                            top = upperBox.top,
+                            right = upperBox.right,
+                            bottom = upperBox.bottom,
+                        ),
+                    )
+                    val existing = stitchDao.getByChapter(chapterId).any { entity ->
+                        decodeStitchParts(entity).any { part ->
+                            part.bubbleId == lowerBubble.id || part.bubbleId == upperBubble.id
+                        }
+                    }
+                    if (existing) continue
+                    stitchDao.upsert(
+                        StitchedBubbleEntity(
+                            groupId = stitchGroupId(lowerBubble.id, upperBubble.id),
+                            chapterId = chapterId,
+                            partsJson = json.encodeToString(parts),
+                            combinedOcrText = cleanedText,
+                            ocrRawText = rawText.ifBlank { cleanedText },
+                            isApproved = false,
+                            isManual = false,
+                        ),
+                    )
+                }
+            } finally {
+                recycleOwned(lowerCrop)
+                recycleOwned(upperCrop)
+                recycleOwned(seamStrip)
+            }
+        }
+    }
+
+    private fun alreadyStitched(
+        existingStitches: List<Pair<StitchedBubbleEntity, List<StitchPart>>>,
+        pagePath: String,
+        box: com.example.panelceviri.domain.analysis.BubbleBox,
+    ): Boolean = existingStitches.any { (_, parts) ->
+        parts.any { part ->
+            part.pagePath == pagePath &&
+                (part.box.iouWith(box) >= 0.25f ||
+                    part.box.intersectionOverSmallerArea(box) >= 0.35f)
+        }
+    }
+
+    /** Sınır yarımı için örtüşen mevcut kutuyu bulur (pasife alır) ya da yenisini kaydeder. */
+    private suspend fun findOrCreateSeamHalf(
+        allBubbles: MutableList<DetectedBubble>,
+        chapterId: Long,
+        page: com.example.panelceviri.data.local.entity.PageEntity,
+        box: com.example.panelceviri.domain.analysis.BubbleBox,
+        pageHeight: Int,
+        touchesBottom: Boolean,
+        score: Float,
+    ): DetectedBubble {
+        val existing = allBubbles.firstOrNull { bubble ->
+            bubble.pagePath == page.originalPath &&
+                !bubble.isManual &&
+                (bubble.box.iouWith(box) >= 0.25f ||
+                    bubble.box.intersectionOverSmallerArea(box) >= 0.35f)
+        }
+        if (existing != null) {
+            if (!existing.isIgnored) {
+                val ignored = existing.copy(isIgnored = true)
+                bubbleDao.update(DetectedBubbleEntity.fromDomain(ignored))
+                allBubbles[allBubbles.indexOf(existing)] = ignored
+                return ignored
+            }
+            return existing
+        }
+        val created = DetectedBubble(
+            id = BubbleId.stableId(page.originalPath, box),
+            chapterId = chapterId,
+            pagePath = page.originalPath,
+            pageIndex = page.index,
+            box = box,
+            type = BubbleType.BUBBLE,
+            detectionSource = DetectionSource.ONNX,
+            score = score,
+            touchesTop = box.top <= EDGE_TOLERANCE_PX,
+            touchesBottom = touchesBottom,
+            hasBubbleRegion = true,
+            isIgnored = true,
+        )
+        bubbleDao.upsert(DetectedBubbleEntity.fromDomain(created))
+        allBubbles += created
+        return created
     }
 
     private fun stitchGroupId(lowerId: String, upperId: String): String {
@@ -1479,6 +1726,7 @@ class ChapterAnalysisRepository @Inject constructor(
     companion object {
         private const val TAG = "ChapterAnalysis"
         private const val SFX_TAG = "Sfx"
+        private const val SEAM_STRIP_BAND_PX = 450
 
         const val STAGE_ANALYZING = "Analiz ediliyor"
         const val STAGE_DONE = "Analiz tamamlandı"

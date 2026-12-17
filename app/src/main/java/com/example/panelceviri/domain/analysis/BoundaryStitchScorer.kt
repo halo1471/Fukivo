@@ -43,12 +43,15 @@ object BoundaryStitchScorer {
 
         val baseLowerTol = max(4, (lowerPageHeight * 0.02f).toInt())
         val baseUpperTol = max(4, (upperPageHeight * 0.02f).toInt())
-        val lowerTolerance = if (lower.detectionSource == DetectionSource.ONNX_TEXT) {
+        val isOnnxTight = { src: DetectionSource ->
+            src == DetectionSource.ONNX_TEXT || src == DetectionSource.ONNX
+        }
+        val lowerTolerance = if (isOnnxTight(lower.detectionSource)) {
             max(65, (lowerPageHeight * 0.05f).toInt())
         } else {
             baseLowerTol
         }
-        val upperTolerance = if (upper.detectionSource == DetectionSource.ONNX_TEXT) {
+        val upperTolerance = if (isOnnxTight(upper.detectionSource)) {
             max(65, (upperPageHeight * 0.05f).toInt())
         } else {
             baseUpperTol

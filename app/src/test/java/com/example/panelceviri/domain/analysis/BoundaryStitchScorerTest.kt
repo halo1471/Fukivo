@@ -193,10 +193,28 @@ class BoundaryStitchScorerTest {
         )
         assertNotNull(BoundaryStitchScorer.score(lowerTight, upperTight, 1000, 1000))
 
-        // Aynı mesafe normal ONNX kutusunda reddedilir (tolerans yalnız ONNX_TEXT).
+        // ONNX sınıf-0 (sıkı) kutu da 65 px toleransıyla eşleşir; tolerans dışı kalır.
         val lowerNormal = lowerTight.copy(detectionSource = DetectionSource.ONNX)
         val upperNormal = upperTight.copy(detectionSource = DetectionSource.ONNX)
-        assertNull(BoundaryStitchScorer.score(lowerNormal, upperNormal, 1000, 1000))
+        assertNotNull(BoundaryStitchScorer.score(lowerNormal, upperNormal, 1000, 1000))
+
+        // %5 = 50 px, 65 px tabanı kazanır; 66 px aşım iki kaynakta da reddedilir.
+        val lowerBeyond = bubble(
+            "lowerBeyond", 1, BubbleBox(100, 900, 300, 934),
+            source = DetectionSource.ONNX_TEXT,
+        )
+        val upperBeyond = bubble(
+            "upperBeyond", 2, BubbleBox(100, 67, 300, 120),
+            source = DetectionSource.ONNX_TEXT,
+        )
+        assertNull(BoundaryStitchScorer.score(lowerBeyond, upperBeyond, 1000, 1000))
+    }
+
+    @Test
+    fun `ONNX sinif-0 kutulari 65px toleransla eslesir`() {
+        val lowerOnnx = bubble("lowerOnnx", 1, BubbleBox(100, 900, 300, 960), source = DetectionSource.ONNX)
+        val upperOnnx = bubble("upperOnnx", 2, BubbleBox(100, 40, 300, 120), source = DetectionSource.ONNX)
+        assertNotNull(BoundaryStitchScorer.score(lowerOnnx, upperOnnx, 1000, 1000))
     }
 
     @Test
