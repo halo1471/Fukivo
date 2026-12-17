@@ -87,6 +87,7 @@ class DiagnosticReplayTest {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val detailedPages = setOf(2, 3, 4, 5, 6, 13, 14, 17, 18, 26, 29, 30, 34, 52, 59, 60)
+    private val focusPages = setOf(4, 5, 6, 13, 14, 18, 26, 29, 52, 59, 60)
 
     @Before
     fun setUp() = runBlocking {
@@ -205,6 +206,44 @@ class DiagnosticReplayTest {
         }
         db.pageDao().insertAll(entities)
         return createdChapterId
+    }
+
+    // ------------------------------------------------------------------ Test 3 (ADIM 3A odak)
+
+    /**
+     * Hızlı odak replay: yalnız 11 odak sayfa analiz + çeviri edilir (~1 dk).
+     * Kanıt karşılaştırması için aynı trace biçimi (overlay/rendered PNG dahil) üretilir.
+     */
+    @Test
+    fun replayFocusPages() = runBlocking {
+        val runId = "run-adim3a-" + System.currentTimeMillis()
+        val traceRoot = File(context.filesDir, "debug_trace")
+        analysisTrace.withTraceEnabled(
+            runId = runId,
+            batchId = "focus",
+            detailedPages = focusPages,
+            rootDir = traceRoot,
+        ) { session ->
+            val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
+            for (pageNumber in focusPages.sorted()) {
+                val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
+                repository.analyzePage(chapterId, page.originalPath, page.index, page.width, page.height)
+            }
+            for (pageNumber in focusPages.sorted()) {
+                val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
+                translateUseCase.translatePage(
+                    chapterId = chapterId,
+                    pagePath = page.originalPath,
+                    settings = TranslationSettings.DEFAULTS,
+                    pageIndexHint = page.index,
+                )
+                writeOverlayPng(session, page.index, page.originalPath)
+                writeRenderedPng(session, page.index, page.originalPath)
+            }
+            session.event(0, "focus_replay_end", fields = mapOf("pages" to focusPages))
+        }
+        assertTrue(File(traceRoot, runId).isDirectory)
+        assertTrue(File(traceRoot, "$runId.zip").isFile)
     }
 
     // ------------------------------------------------------------------ Test 1

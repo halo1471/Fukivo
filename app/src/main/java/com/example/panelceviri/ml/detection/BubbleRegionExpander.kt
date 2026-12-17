@@ -113,8 +113,16 @@ class BubbleRegionExpander @Inject constructor() {
                 mat.release()
             }
         } finally {
-            crop.recycle()
+            recycleDerivedCrop(crop, bitmap)
         }
+    }
+
+    /**
+     * Yalnız bu fonksiyonun türettiği kırpımı bırakır; çağıranın sahip olduğu
+     * [source] asla recycle edilmez (Android tam bölgede aynı örneği döndürebilir).
+     */
+    internal fun recycleDerivedCrop(crop: Bitmap?, source: Bitmap) {
+        if (crop != null && crop !== source && !crop.isRecycled) crop.recycle()
     }
 
     private fun bestContour(

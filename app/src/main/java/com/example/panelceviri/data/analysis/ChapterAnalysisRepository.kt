@@ -2518,6 +2518,9 @@ class ChapterAnalysisRepository @Inject constructor(
         /**
          * Recycle edilmiş bitmap için güvenli kopya üretir. Kaynak zaten
          * recycle edilmişse içerik kurtarılamaz; boş beyaz bitmap döner.
+         *
+         * `Bitmap.createBitmap(source)` immutable kaynakta kaynağın KENDİSİNİ
+         * döndürebilir; bu yüzden her zaman bağımsız ve mutable bir kopya üretilir.
          */
         internal fun copyBitmapSafe(source: Bitmap): Bitmap {
             if (source.isRecycled) {
@@ -2527,7 +2530,12 @@ class ChapterAnalysisRepository @Inject constructor(
                     Bitmap.Config.ARGB_8888,
                 )
             }
-            return Bitmap.createBitmap(source)
+            return source.copy(Bitmap.Config.ARGB_8888, true)
+                ?: Bitmap.createBitmap(
+                    source.width.coerceAtLeast(1),
+                    source.height.coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888,
+                )
         }
     }
 }

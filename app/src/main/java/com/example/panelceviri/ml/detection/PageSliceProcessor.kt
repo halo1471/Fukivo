@@ -60,9 +60,20 @@ class PageSliceProcessor @Inject constructor() {
                 val options = BitmapFactory.Options().apply {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.ARGB_8888
+                    // Mutable zorunlu: Canvas/setPixels ve createBitmap kopya garantisi buna bağlı.
+                    inMutable = true
                 }
-                runCatching { decoder.decodeRegion(Rect(box.left, box.top, box.right, box.bottom), options) }
-                    .getOrNull()
+                val decoded = runCatching {
+                    decoder.decodeRegion(Rect(box.left, box.top, box.right, box.bottom), options)
+                }.getOrNull()
+                // Bazı Android sürümleri inMutable'a rağmen immutable döndürür: güvenli kopya.
+                if (decoded != null && !decoded.isMutable) {
+                    val copy = decoded.copy(Bitmap.Config.ARGB_8888, true)
+                    decoded.recycle()
+                    copy
+                } else {
+                    decoded
+                }
             } finally {
                 decoder.recycle()
             }
