@@ -304,6 +304,10 @@ class DiagnosticReplayTest {
     @Test
     fun replayPaddleSmoke() = runBlocking { quickReplay("run-adim4b-smoke", setOf(4, 29)) }
 
+    /** ADIM 4C final: varsayılan ML_KIT ile temizlenen sayfalar (4, 5, 13, 14, 18). */
+    @Test
+    fun replayFinalPages() = runBlocking { quickReplay("run-final", setOf(4, 5, 13, 14, 18)) }
+
     // ------------------------------------------------------------------ Test 1
 
     @Test

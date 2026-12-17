@@ -14,6 +14,20 @@ import org.junit.Test
 class DetectionPolicyTest {
 
     @Test
+    fun `cop OCR metni sembol uydurmasini yakalar kisa gercek tepkileri korur`() {
+        assertTrue(DetectionPolicy.isGarbageOcrText("3]\" 二I ▲hIA-I"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("OK!"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("NO?"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("...M-ME??"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("I DIDN'T MEAN"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("I"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("A?"))
+        assertFalse(DetectionPolicy.isGarbageOcrText("에ATTER"))
+        assertFalse(DetectionPolicy.isGarbageOcrText(""))
+        assertFalse(DetectionPolicy.isGarbageOcrText(null))
+    }
+
+    @Test
     fun `yedek dedektor zorlama anahtari varsayilan false`() {
         assertFalse(DetectionSettingsStore.DEFAULT_USE_FALLBACK)
     }

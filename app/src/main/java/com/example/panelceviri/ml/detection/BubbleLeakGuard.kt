@@ -23,11 +23,16 @@ object BubbleLeakGuard {
         pageWidth: Int,
         pageHeight: Int,
         paddingFraction: Float = PADDING_FRACTION,
+        minPadPx: Int = 4,
     ): BubbleBox {
-        var left = target.left - (target.width * paddingFraction).roundToInt()
-        var top = target.top - (target.height * paddingFraction).roundToInt()
-        var right = target.right + (target.width * paddingFraction).roundToInt()
-        var bottom = target.bottom + (target.height * paddingFraction).roundToInt()
+        // Küçük kutularda oran çok küçük kalır; en az 4 px taban payı korunur
+        // (komşu sınırı yine keser, hedef kutu her zaman tam kapsanır).
+        val padX = max(minPadPx, (target.width * paddingFraction).roundToInt())
+        val padY = max(minPadPx, (target.height * paddingFraction).roundToInt())
+        var left = target.left - padX
+        var top = target.top - padY
+        var right = target.right + padX
+        var bottom = target.bottom + padY
 
         for (neighbor in neighbors) {
             if (neighbor == target) continue

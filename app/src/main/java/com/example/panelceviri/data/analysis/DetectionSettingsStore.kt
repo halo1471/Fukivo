@@ -1,4 +1,4 @@
-package com.example.panelceviri.data.analysis
+﻿package com.example.panelceviri.data.analysis
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -68,13 +68,13 @@ class DetectionSettingsStore @Inject constructor(
     }
 
     /**
-     * OCR motoru seçimi: "PADDLE_ONNX" (varsayılan) veya "ML_KIT".
+     * OCR motoru seçimi: "ML_KIT" (varsayılan) veya "PADDLE_ONNX" (deneysel).
      * Model asset'te yoksa DelegatingOcrEngine otomatik ML Kit'e düşer.
      */
     val ocrEngineMode: Flow<String> = context.detectionSettingsDataStore.data
         .catch { emit(emptyPreferences()) }
-        .map { preferences -> preferences[OCR_ENGINE_MODE] ?: OCR_MODE_PADDLE }
-        .catch { emit(OCR_MODE_PADDLE) }
+        .map { preferences -> preferences[OCR_ENGINE_MODE] ?: DEFAULT_OCR_MODE }
+        .catch { emit(DEFAULT_OCR_MODE) }
 
     suspend fun ocrEngineModeNow(): String = ocrEngineMode.first()
 
@@ -88,5 +88,8 @@ class DetectionSettingsStore @Inject constructor(
         const val DEFAULT_USE_FALLBACK = false
         const val OCR_MODE_PADDLE = "PADDLE_ONNX"
         const val OCR_MODE_ML_KIT = "ML_KIT"
+
+        /** ADIM 4B kanıtı: PaddleOCR İngilizce modeli ML Kit'ten daha kötü → varsayılan ML Kit. */
+        const val DEFAULT_OCR_MODE = OCR_MODE_ML_KIT
     }
 }

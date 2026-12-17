@@ -7,6 +7,18 @@ import org.junit.Test
 class DelegatingOcrEngineTest {
 
     @Test
+    fun `varsayilan OCR modu ml kit`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(
+                SourceLang.AUTO,
+                paddleAvailable = true,
+                mode = com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_OCR_MODE,
+            ),
+        )
+    }
+
+    @Test
     fun `paddle ayari ve model varsa paddle secilir`() {
         assertEquals(
             OcrRoute.PADDLE,

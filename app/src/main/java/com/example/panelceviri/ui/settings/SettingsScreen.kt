@@ -222,7 +222,7 @@ fun SettingsScreen(
                     onClick = { viewModel.setOcrEngineMode(
                         com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_PADDLE,
                     ) },
-                    label = { Text("PaddleOCR (ONNX)") },
+                    label = { Text("PaddleOCR (ONNX - Deneysel)") },
                 )
                 FilterChip(
                     selected = ocrEngineMode ==

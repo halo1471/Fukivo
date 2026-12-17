@@ -848,7 +848,7 @@ class ChapterAnalysisRepository @Inject constructor(
             val ocrPadding = if (candidate.detectionSource == DetectionSource.ONNX_TEXT ||
                 candidate.detectionSource == DetectionSource.ONNX
             ) {
-                0.02f
+                0.03f
             } else {
                 BubbleLeakGuard.PADDING_FRACTION
             }
@@ -988,6 +988,25 @@ class ChapterAnalysisRepository @Inject constructor(
                                     "ioa" to neighborIoa,
                                     "applied" to false,
                                     "reason" to "no_padded_intersection",
+                                ),
+                            )
+                            continue
+                        }
+                        // Dikey üst-yay çakışması: komşu, aday genişliğinin %70+'ını
+                        // yatayda kaplıyorsa bu ayrı bir sütun değil, üstteki yaydır;
+                        // maskeleme adayın tepesini keser (I DIDN'T MEAN → LVIWNVIEAN).
+                        val horizontalShare = (interR - interL).toFloat() /
+                            candidate.box.width.coerceAtLeast(1)
+                        if (horizontalShare >= 0.70f) {
+                            traceEvent(
+                                "neighbor_mask",
+                                mapOf(
+                                    "neighbor" to neighbor,
+                                    "iou" to neighborIou,
+                                    "ioa" to neighborIoa,
+                                    "applied" to false,
+                                    "reason" to "vertical_arc_overlap_ge_70",
+                                    "horizontalShare" to horizontalShare,
                                 ),
                             )
                             continue
@@ -1271,6 +1290,10 @@ class ChapterAnalysisRepository @Inject constructor(
         if (!candidate.isManual) {
             if (DetectionPolicy.isPunctuationOnly(cleaned)) {
                 traceEvent("candidate_rejected", mapOf("reason" to "punctuation_only", "cleaned" to cleaned))
+                return null
+            }
+            if (DetectionPolicy.isGarbageOcrText(cleaned)) {
+                traceEvent("candidate_rejected", mapOf("reason" to "garbage_ocr_text", "cleaned" to cleaned))
                 return null
             }
             if (cleaned.isBlank()) {

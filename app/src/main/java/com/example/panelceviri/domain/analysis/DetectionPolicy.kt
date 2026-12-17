@@ -171,6 +171,35 @@ object DetectionPolicy {
         priorityRank(bubble.detectionSource, bubble.effectiveType, bubble.isManual, bubble.manualType)
 
     /**
+     * Çöp OCR metni: baloncuk metni değil, sembol/karışık-script uydurması
+     * (ör. `3]" 二I ▲hIA-I`). Kısa gerçek tepkiler ("OK!", "NO?", "...M-ME??")
+     * asla çöp sayılmaz.
+     */
+    fun isGarbageOcrText(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val nonSpace = text.filterNot { it.isWhitespace() }
+        if (nonSpace.length < 4) return false
+        val letters = nonSpace.count { it.isLetter() }
+        val letterRatio = letters.toFloat() / nonSpace.length.toFloat()
+        val hasLatinWord = Regex("[A-Za-z]{3,}").containsMatchIn(text)
+        val hasCjk = nonSpace.any { it.isCjkLike() }
+        val hasLatin = nonSpace.any { it in 'A'..'Z' || it in 'a'..'z' }
+        // Yalnız harf ve tipik baloncuk noktalaması: çöp değil.
+        val punctuationLike = nonSpace.all { it.isLetter() || it in ".,!?'-’\"" }
+        if (!punctuationLike && letterRatio < 0.45f && !hasLatinWord) return true
+        if (hasCjk && hasLatin && letterRatio < 0.60f && !hasLatinWord) return true
+        // Karışık script + sembol çöpü (ör. 3]\" 二I ▲hIA-I).
+        if (hasCjk && hasLatin && nonSpace.any { !it.isLetterOrDigit() && it !in ".,!?'-’\"" }) {
+            return true
+        }
+        return false
+    }
+
+    private fun Char.isCjkLike(): Boolean =
+        code in 0x1100..0x11FF || code in 0x3040..0x30FF || code in 0x3130..0x318F ||
+            code in 0x3400..0x9FFF || code in 0xAC00..0xD7AF
+
+    /**
      * Arka plan dekoratif/tabela yazısı kararı (#50): kapalı baloncuk konturu
      * yoksa ve zemin gerçekten dokulu/renkli çizimse ya da küçük gürültü kutusu ise
      * yazı yok sayılır.
