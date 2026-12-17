@@ -75,4 +75,23 @@ class AiModelManagerTest {
     fun `model yoksa isReady false`() {
         assertFalse(manager().isReady())
     }
+
+    @Test
+    fun `baberu paketi tanimi tutarli ve toplam boyut dogru`() {
+        val files = AiModelManager.BABERU_FILES
+        assertEquals(4, files.size)
+        assertEquals(files.size, files.map { it.relativePath }.toSet().size)
+        for (spec in files) {
+            assertTrue(spec.relativePath, spec.bytes > 0)
+            assertEquals(spec.relativePath, 64, spec.sha256.length)
+            assertTrue(spec.relativePath, spec.sha256.all { it in "0123456789abcdef" })
+            assertTrue(spec.relativePath, spec.url.endsWith(spec.relativePath))
+        }
+        assertEquals(122_273_309L, AiModelManager.BABERU_TOTAL_BYTES)
+    }
+
+    @Test
+    fun `baberu modeli yoksa isBaberuReady false`() {
+        assertFalse(manager().isBaberuReady())
+    }
 }

@@ -76,6 +76,7 @@ fun SettingsScreen(
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
     val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
+    val baberuModelState by viewModel.baberuModelState.collectAsStateWithLifecycle()
     val latestTraceZip by viewModel.latestTraceZip.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
@@ -234,12 +235,45 @@ fun SettingsScreen(
                     ) },
                     label = { Text("ML Kit") },
                 )
+                FilterChip(
+                    selected = ocrEngineMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_BABERU,
+                    onClick = { viewModel.setOcrEngineMode(
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_BABERU,
+                    ) },
+                    label = { Text("Baberu OCR (ONNX)") },
+                )
             }
             Text(
-                text = "PaddleOCR modeli yoksa veya Korece/Japonca/Çince seçiliyse ML Kit kullanılır.",
+                text = "PaddleOCR/Baberu modeli yoksa veya Korece seçiliyse ML Kit kullanılır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = when (val state = baberuModelState) {
+                    is com.example.panelceviri.data.render.AiModelState.Downloading ->
+                        "Baberu indiriliyor: %${(state.progress * 100).toInt()}"
+                    is com.example.panelceviri.data.render.AiModelState.Ready -> "Baberu OCR modeli hazır."
+                    is com.example.panelceviri.data.render.AiModelState.Error -> "Baberu hatası: ${state.message}"
+                    com.example.panelceviri.data.render.AiModelState.NotDownloaded ->
+                        "Baberu OCR modeli indirilmedi (~122 MB). İndirilmezse ML Kit kullanılır."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val baberuReady = baberuModelState is com.example.panelceviri.data.render.AiModelState.Ready
+                if (!baberuReady) {
+                    OutlinedButton(onClick = viewModel::downloadBaberuModel) {
+                        Text("Baberu OCR Modelini İndir (~122 MB)")
+                    }
+                }
+                if (baberuReady) {
+                    OutlinedButton(onClick = viewModel::deleteBaberuModel) {
+                        Text("Baberu Modelini Sil")
+                    }
+                }
+            }
             HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),

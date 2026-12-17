@@ -7,12 +7,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /** OCR yönlendirme kararı (saf; JVM'de test edilir). */
-enum class OcrRoute { PADDLE, ML_KIT }
+enum class OcrRoute { PADDLE, ML_KIT, BABERU }
 
 /**
  * Ayar anahtarına göre OCR motorunu seçer:
- * - `ocr_engine_mode = PADDLE_ONNX` (varsayılan) ve model asset'te varsa PaddleOCR,
- * - `ML_KIT`, model yoksa veya Korece/Japonca/Çince seçiliyse ML Kit.
+ * - `ocr_engine_mode = PADDLE_ONNX` ve model asset'te varsa PaddleOCR,
+ * - `BABERU_ONNX` ve model indirildiyse Baberu OCR (Korece hariç),
+ * - `ML_KIT`, model yoksa veya Korece seçiliyse ML Kit.
  *
  * AUTO modda Paddle sonucu boş/çok düşük güvenliyse ML Kit'e de sorulur ve en iyi
  * aday seçilir. [useEngineForTest] ADIM 4B A/B kıyaslaması için geçici motor
@@ -22,6 +23,7 @@ enum class OcrRoute { PADDLE, ML_KIT }
 class DelegatingOcrEngine @Inject constructor(
     private val detectionSettings: DetectionSettingsStore,
     private val paddle: PaddleOcrEngine,
+    private val baberu: BaberuOcrEngine,
     private val mlKit: MlKitOcrEngine,
 ) : OcrEngine {
 
@@ -44,10 +46,12 @@ class DelegatingOcrEngine @Inject constructor(
         }
         val mode = runCatching { detectionSettings.ocrEngineModeNow() }.getOrDefault(MODE_PADDLE)
         val paddleAvailable = runCatching { paddle.isAvailable() }.getOrDefault(false)
-        val route = decideRoute(sourceLang, paddleAvailable, mode)
+        val baberuAvailable = runCatching { baberu.isAvailable() }.getOrDefault(false)
+        val route = decideRoute(sourceLang, paddleAvailable, mode, baberuAvailable)
         lastRoute = route
         return when (route) {
             OcrRoute.ML_KIT -> mlKit.recognize(bitmap, sourceLang)
+            OcrRoute.BABERU -> baberu.recognize(bitmap, sourceLang)
             OcrRoute.PADDLE -> {
                 val result = paddle.recognize(bitmap, sourceLang)
                 if (sourceLang == SourceLang.AUTO && result.isEffectivelyEmpty) {
@@ -63,12 +67,16 @@ class DelegatingOcrEngine @Inject constructor(
     companion object {
         const val MODE_PADDLE = "PADDLE_ONNX"
         const val MODE_ML_KIT = "ML_KIT"
+        const val MODE_BABERU = "BABERU_ONNX"
 
         fun decideRoute(
             sourceLang: SourceLang,
             paddleAvailable: Boolean,
             mode: String,
+            baberuAvailable: Boolean = false,
         ): OcrRoute = when {
+            mode == MODE_BABERU ->
+                if (!baberuAvailable || sourceLang == SourceLang.KOREAN) OcrRoute.ML_KIT else OcrRoute.BABERU
             mode != MODE_PADDLE -> OcrRoute.ML_KIT
             !paddleAvailable -> OcrRoute.ML_KIT
             sourceLang == SourceLang.KOREAN ||

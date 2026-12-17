@@ -106,6 +106,7 @@ class DetectionSettingsStore @Inject constructor(
         const val DEFAULT_USE_FALLBACK = false
         const val OCR_MODE_PADDLE = "PADDLE_ONNX"
         const val OCR_MODE_ML_KIT = "ML_KIT"
+        const val OCR_MODE_BABERU = "BABERU_ONNX"
 
         /** ADIM 4B kanıtı: PaddleOCR İngilizce modeli ML Kit'ten daha kötü → varsayılan ML Kit. */
         const val DEFAULT_OCR_MODE = OCR_MODE_ML_KIT

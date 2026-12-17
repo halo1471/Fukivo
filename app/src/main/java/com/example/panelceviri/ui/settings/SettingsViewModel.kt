@@ -185,6 +185,20 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) { runCatching { aiModelManager.delete() } }
     }
 
+    // ---------------------------------------------------------------- Baberu OCR
+
+    /** Baberu OCR model paketi durumu (indiriliyor / hazır / hata). */
+    val baberuModelState: StateFlow<com.example.panelceviri.data.render.AiModelState> =
+        aiModelManager.baberuState
+
+    fun downloadBaberuModel() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { aiModelManager.downloadBaberu() } }
+    }
+
+    fun deleteBaberuModel() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { aiModelManager.deleteBaberu() } }
+    }
+
     private val _detectorInfo = MutableStateFlow<com.example.panelceviri.ml.detection.DetectorInfo?>(null)
     val detectorInfo: StateFlow<com.example.panelceviri.ml.detection.DetectorInfo?> =
         _detectorInfo.asStateFlow()

@@ -55,4 +55,45 @@ class DelegatingOcrEngineTest {
             )
         }
     }
+
+    @Test
+    fun `baberu ayari ve model varsa baberu secilir`() {
+        for (lang in listOf(SourceLang.AUTO, SourceLang.LATIN, SourceLang.JAPANESE, SourceLang.CHINESE)) {
+            assertEquals(
+                OcrRoute.BABERU,
+                DelegatingOcrEngine.decideRoute(
+                    lang,
+                    paddleAvailable = true,
+                    mode = "BABERU_ONNX",
+                    baberuAvailable = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `baberu modeli yoksa ml kite dusulur`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(
+                SourceLang.AUTO,
+                paddleAvailable = true,
+                mode = "BABERU_ONNX",
+                baberuAvailable = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `baberu korece secilince ml kite duser`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(
+                SourceLang.KOREAN,
+                paddleAvailable = true,
+                mode = "BABERU_ONNX",
+                baberuAvailable = true,
+            ),
+        )
+    }
 }

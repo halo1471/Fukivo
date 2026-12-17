@@ -102,6 +102,7 @@ class DiagnosticReplayTest {
 
     private lateinit var delegatingOcr: DelegatingOcrEngine
     private lateinit var recordingOcr: RecordingOcrEngine
+    private lateinit var baberuEngine: com.example.panelceviri.ml.ocr.BaberuOcrEngine
 
     @Before
     fun setUp() = runBlocking {
@@ -119,7 +120,11 @@ class DiagnosticReplayTest {
         val patchCache = RenderPatchCacheManager(File(context.cacheDir, RenderPatchCacheManager.DIR_NAME))
         val mlKit = MlKitOcrEngine()
         val paddle = PaddleOcrEngine(context, mlKit)
-        delegatingOcr = DelegatingOcrEngine(detectionSettings, paddle, mlKit)
+        baberuEngine = com.example.panelceviri.ml.ocr.BaberuOcrEngine(
+            com.example.panelceviri.data.render.AiModelManager(context, okhttp3.OkHttpClient()),
+            mlKit,
+        )
+        delegatingOcr = DelegatingOcrEngine(detectionSettings, paddle, baberuEngine, mlKit)
         recordingOcr = RecordingOcrEngine(delegatingOcr, traceScope)
         repository = ChapterAnalysisRepository(
             chapterDao = db.chapterDao(),
@@ -361,6 +366,54 @@ class DiagnosticReplayTest {
             runPrefix = "run-faz-a3",
             pagesToReplay = setOf(4, 5, 6, 18, 52),
             settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+    }
+
+    /** FAZ B1: ML Kit vs Baberu OCR canlı A/B (9 odak sayfası, gerçek üretim hattı). */
+    @Test
+    fun replayBaberuFocusPages() = runBlocking {
+        assertTrue("Baberu modeli cihazda hazır değil", baberuEngine.isAvailable())
+        detectionSettings.setOcrEngineMode(DelegatingOcrEngine.MODE_BABERU)
+        try {
+            recordingOcr.records.clear()
+            quickReplay(
+                runPrefix = "run-faz-b1",
+                pagesToReplay = setOf(4, 5, 6, 13, 14, 18, 29, 52, 60),
+                settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+            )
+            val records = recordingOcr.records.toList()
+            assertTrue("Hiç OCR çağrısı kaydedilmedi", records.isNotEmpty())
+            val routes = records.groupingBy { it.route?.name ?: "OVERRIDE" }.eachCount()
+            assertTrue("Baberu yolu beklenirdi: $routes", routes.containsKey(OcrRoute.BABERU.name))
+            val engines = records.groupingBy { it.engine ?: "?" }.eachCount()
+            val averageMs = records.map { it.durationMs }.average()
+            val maxMs = records.maxOf { it.durationMs }
+            println(
+                "FAZ B1 OCR kayit=${records.size} ortalamaMs=%.1f maksMs=%d motorlar=%s".format(
+                    averageMs, maxMs, engines,
+                ),
+            )
+        } finally {
+            detectionSettings.setOcrEngineMode(DelegatingOcrEngine.MODE_ML_KIT)
+        }
+    }
+
+    /** FAZ B1 A/B tabanı: aynı 9 sayfa ML Kit ile (Baberu ile yan yana kıyas). */
+    @Test
+    fun replayMlKitFocusPages() = runBlocking {
+        recordingOcr.records.clear()
+        quickReplay(
+            runPrefix = "run-faz-b1-mlkit",
+            pagesToReplay = setOf(4, 5, 6, 13, 14, 18, 29, 52, 60),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+        val records = recordingOcr.records.toList()
+        assertTrue("Hiç OCR çağrısı kaydedilmedi", records.isNotEmpty())
+        val engines = records.groupingBy { it.engine ?: "?" }.eachCount()
+        println(
+            "FAZ B1 ML Kit kayit=${records.size} ortalamaMs=%.1f motorlar=%s".format(
+                records.map { it.durationMs }.average(), engines,
+            ),
         )
     }
 
