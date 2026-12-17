@@ -22,4 +22,15 @@ class OcrSecondPassSelectorTest {
         assertEquals(true, OcrTextCleaner.hasSuspiciousDigitNoise("YoU BE 60 SURE THAT TRAITOR I5 ME!?"))
         assertEquals(false, OcrTextCleaner.hasSuspiciousDigitNoise("YOU BE SO SURE THAT TRAITOR IS ME!?"))
     }
+
+    @Test
+    fun `karisik latin ve hangul tokeni cezalandirilir`() {
+        val clean = OcrResult("HATTER", 0.8f)
+        val mixed = OcrResult("에ATTER", 0.8f)
+
+        assertTrue(OcrSecondPassSelector.hasMixedScriptToken(mixed.text))
+        assertTrue(!OcrSecondPassSelector.hasMixedScriptToken(clean.text))
+        assertTrue(OcrSecondPassSelector.score(clean) > OcrSecondPassSelector.score(mixed))
+        assertSame(clean, OcrSecondPassSelector.chooseBest(listOf(mixed, clean)))
+    }
 }

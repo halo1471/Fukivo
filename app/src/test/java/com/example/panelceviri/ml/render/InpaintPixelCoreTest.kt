@@ -68,6 +68,65 @@ class InpaintPixelCoreTest {
     }
 
     /**
+     * ADIM 3C regresyonu (p19-673fbf9af0): enclosed=true + leaked=true iken
+     * sızmış beyaz pikseller gerçek dış alan sayılmamalı; harfler silinmeli,
+     * siyah çerçeve korunmalı.
+     */
+    @Test
+    fun `kapali bolgede sizinti varsa sizmis beyaz dis alan harfleri duvar yapmaz`() {
+        val w = 120
+        val h = 120
+        val dark = 0xFF646464.toInt()
+        val pixels = canvas(w, h, white)
+        // Dış arka plan: koyu gri; üstte dar bir aydınlık koridor (sızıntı).
+        for (y in 0 until h) for (x in 0 until w) {
+            val d = sqrt((x - 60).toDouble().pow(2) + (y - 60).toDouble().pow(2))
+            if (d > 45) put(pixels, w, x, y, dark)
+        }
+        for (y in 0..30) {
+            val value = (100 + (y * 135f / 30f)).toInt().coerceIn(0, 255)
+            val color = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
+            for (x in 57..63) put(pixels, w, x, y, color)
+        }
+        // Kapalı siyah çerçeve (üstte koridor için boşluk).
+        val frame = mutableSetOf<Int>()
+        for (y in 0 until h) for (x in 0 until w) {
+            val d = sqrt((x - 60).toDouble().pow(2) + (y - 60).toDouble().pow(2))
+            if (d in 44.0..45.5 && !(y < 18 && x in 57..63)) {
+                put(pixels, w, x, y, black)
+                frame += y * w + x
+            }
+        }
+        // İç harfler: büyük blok (>= %2 interior) + küçük blok.
+        val letters = mutableSetOf<Int>()
+        for (block in listOf(BubbleBox(45, 30, 75, 40), BubbleBox(45, 50, 65, 56))) {
+            fillRect(pixels, w, block, black)
+            for (y in block.top until block.bottom) for (x in block.left until block.right) letters += y * w + x
+        }
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(
+                bubbleRect = BubbleBox(15, 15, 105, 105),
+                contourVerified = true,
+                isBubbleType = true,
+            ),
+        )
+
+        assertTrue("maskCount > 0 olmalı", result.maskCount > 0)
+        val maskedFrame = frame.count { result.mask[it] }
+        assertTrue(
+            "çerçeve korunmalı: maskelenen=$maskedFrame/${frame.size}",
+            maskedFrame <= frame.size * 0.05,
+        )
+        val maskedLetters = letters.count { result.mask[it] }
+        assertTrue(
+            "harfler silinmeli: maskelenen=$maskedLetters/${letters.size}",
+            maskedLetters >= letters.size * 0.95,
+        )
+    }
+
+    /**
      * ADIM 3B regresyonu: ONNX_TEXT konuşma baloncuğu (onnxBubble=false,
      * contourVerified=false) ama isBubbleType=true → gri/renkli dış arka plana
      * komşu kavisli siyah çerçeve korunmalı, iç harfler silinmeli.

@@ -279,6 +279,7 @@ object InpaintPixelCore {
             ignoreRectExterior = leakedIntoRect && !effectiveEnclosed,
             enclosedRegion = effectiveEnclosed,
             isBubbleType = params.isBubbleType,
+            leakedIntoRect = leakedIntoRect,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
@@ -990,15 +991,18 @@ object InpaintPixelCore {
         enclosedRegion: Boolean = false,
         /** Kutu bir konuşma baloncuğu: kavisli/dikenli çerçeve koruması. */
         isBubbleType: Boolean = frameLike,
+        /** Teşhis: exterior kutu içindeki baskın zemine sızdı. */
+        leakedIntoRect: Boolean = ignoreRectExterior,
     ): Pair<BooleanArray, BooleanArray> {
         // Sızıntıda kutu (+ yarıçap) içindeki exterior komşular duvar kanıtı
         // sayılmaz; gerçek çerçeve kutu dışında exterior'a komşu kalmaya
         // devam eder ve duvar sayılmayı sürdürür.
         fun isTrueExterior(idx: Int): Boolean {
             if (interior[idx]) return false
-            if (!ignoreRectExterior) return true
-            // Sızıntıda yalnızca baskın renkle aynı (sızmış beyaz/zemin) pikseller
-            // yok sayılır; gri/renkli gerçek dış arka plan her zaman gerçek dış alandır.
+            if (!ignoreRectExterior && !leakedIntoRect) return true
+            // Kapalı bölgede bile sızıntı varsa baskın renge yakın sızmış beyaz
+            // pikseller ASLA gerçek dış alan sayılmaz; yalnızca gri/renkli/koyu
+            // dış arka plan gerçek dış alandır.
             return colorDistance(pixels[idx], dominantBg) > BG_TOLERANCE
         }
 

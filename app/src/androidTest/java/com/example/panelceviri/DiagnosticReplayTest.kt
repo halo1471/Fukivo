@@ -252,6 +252,10 @@ class DiagnosticReplayTest {
     @Test
     fun replayInpaintPages() = runBlocking { quickReplay("run-adim3b", setOf(5, 18)) }
 
+    /** ADIM 3C: Sayfa 5, 18, 19 (p19 mask=0 sızıntı bug'ı). */
+    @Test
+    fun replayAdim3cPages() = runBlocking { quickReplay("run-adim3c", setOf(5, 18, 19)) }
+
     // ------------------------------------------------------------------ Test 1
 
     @Test

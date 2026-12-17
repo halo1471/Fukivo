@@ -49,6 +49,15 @@ object ScriptDetector {
 /** İkinci geçiş OCR aday seçimi: metin uzunluğu + harf oranı + güven. */
 object OcrSecondPassSelector {
 
+    /** Tek token içinde Latin + CJK/Hangul karışımı: script halüsinasyonu (ör. 에ATTER). */
+    private val CJK_TOKEN = Regex("[\\u1100-\\u11FF\\u3040-\\u30FF\\u3130-\\u318F\\u3400-\\u9FFF\\uAC00-\\uD7AF]")
+    private val LATIN_TOKEN = Regex("[A-Za-z]")
+
+    fun hasMixedScriptToken(text: String): Boolean =
+        text.split(Regex("\\s+")).any { token ->
+            CJK_TOKEN.containsMatchIn(token) && LATIN_TOKEN.containsMatchIn(token)
+        }
+
     fun score(result: OcrResult): Float {
         val letterRatio = com.example.panelceviri.domain.analysis.DetectionPolicy.letterRatio(result.text)
         val length = result.text.trim().length.toFloat()
@@ -56,7 +65,9 @@ object OcrSecondPassSelector {
         // Rakam gürültülü aday (örn. "BE 60 SURE", "I5") uzun olsa bile
         // temiz adayın gerisinde kalır.
         val digitNoisePenalty = if (OcrTextCleaner.hasSuspiciousDigitNoise(result.text)) 0.60f else 1f
-        return length * letterRatio * (0.5f + confidence) * digitNoisePenalty
+        // Aynı token içinde Latin + CJK karışımı bariz halüsinasyondur.
+        val mixedScriptPenalty = if (hasMixedScriptToken(result.text)) 0.35f else 1f
+        return length * letterRatio * (0.5f + confidence) * digitNoisePenalty * mixedScriptPenalty
     }
 
     fun chooseBest(candidates: List<OcrResult>): OcrResult? =
