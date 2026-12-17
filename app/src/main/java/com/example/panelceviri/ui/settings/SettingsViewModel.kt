@@ -41,6 +41,7 @@ class SettingsViewModel @Inject constructor(
     private val downloadSettingsStore: DownloadSettingsStore,
     private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
     private val analysisTrace: com.example.panelceviri.data.analysis.AnalysisTrace,
+    private val aiModelManager: com.example.panelceviri.data.render.AiModelManager,
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val themePreferencesStore: ThemePreferencesStore,
     private val settingsBackupManager: SettingsBackupManager,
@@ -162,6 +163,26 @@ class SettingsViewModel @Inject constructor(
             _latestTraceZip.value = null
             _backupMessage.value = "Teşhis kayıtları temizlendi."
         }
+    }
+
+    // ---------------------------------------------------------------- AI onarım
+
+    /** "AI Arka Plan Onarımı (LaMa)" anahtarı; varsayılan true. */
+    val aiInpaintEnabled: StateFlow<Boolean> = detectionSettingsStore.aiInpaintEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setAiInpaintEnabled(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setAiInpaintEnabled(enabled) } }
+    }
+
+    val aiModelState: StateFlow<com.example.panelceviri.data.render.AiModelState> = aiModelManager.state
+
+    fun downloadAiModel() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { aiModelManager.download() } }
+    }
+
+    fun deleteAiModel() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { aiModelManager.delete() } }
     }
 
     private val _detectorInfo = MutableStateFlow<com.example.panelceviri.ml.detection.DetectorInfo?>(null)

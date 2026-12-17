@@ -74,6 +74,8 @@ fun SettingsScreen(
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
     val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
+    val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
+    val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
     val latestTraceZip by viewModel.latestTraceZip.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
@@ -238,6 +240,42 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("AI Arka Plan Onarımı (LaMa)", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = aiInpaintEnabled,
+                    onCheckedChange = viewModel::setAiInpaintEnabled,
+                )
+            }
+            Text(
+                text = when (val state = aiModelState) {
+                    is com.example.panelceviri.data.render.AiModelState.Downloading ->
+                        "Model indiriliyor: %${(state.progress * 100).toInt()}"
+                    is com.example.panelceviri.data.render.AiModelState.Ready -> "LaMa modeli hazır."
+                    is com.example.panelceviri.data.render.AiModelState.Error -> "Model hatası: ${state.message}"
+                    com.example.panelceviri.data.render.AiModelState.NotDownloaded ->
+                        "LaMa modeli indirilmedi (~197 MB). İndirilmezse OpenCV TELEA kullanılır."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val ready = aiModelState is com.example.panelceviri.data.render.AiModelState.Ready
+                if (!ready) {
+                    OutlinedButton(onClick = viewModel::downloadAiModel) {
+                        Text("Modeli İndir (~197 MB)")
+                    }
+                }
+                if (ready) {
+                    OutlinedButton(onClick = viewModel::deleteAiModel) {
+                        Text("Modeli Sil")
+                    }
+                }
+            }
             TextButton(onClick = viewModel::clearTraceLogs) {
                 Text("Teşhis kayıtlarını temizle")
             }

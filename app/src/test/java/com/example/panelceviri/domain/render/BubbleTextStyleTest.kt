@@ -32,6 +32,16 @@ class BubbleTextStyleTest {
     }
 
     @Test
+    fun `dokulu zeminde acik zemin de kontrast kontur uretir`() {
+        val bg = argb(245, 240, 230)
+        val (text, stroke) = BubbleTextStyle.analyze(bg, texturedBackground = true)
+        assertEquals(BubbleTextStyle.DARK_TEXT, text)
+        assertEquals(BubbleTextStyle.WHITE, stroke)
+        val (_, plainStroke) = BubbleTextStyle.analyze(bg, texturedBackground = false)
+        assertEquals(null, plainStroke)
+    }
+
+    @Test
     fun `seffaf pikseller baskin rengi kirletemez`() {
         // Kenar halkası şeffaf siyah (0x00000000), içi beyaz: baskın beyaz kalmalı.
         val white = argb(250, 250, 250)

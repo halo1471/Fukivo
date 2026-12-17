@@ -1,6 +1,7 @@
 package com.example.panelceviri.ml.render
 
 import android.graphics.Bitmap
+import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.render.CleanMethod
 import javax.inject.Inject
@@ -19,7 +20,11 @@ import org.opencv.photo.Photo
  * iş `Dispatchers.Default` üzerindedir. OpenCV yoksa TELEA, çekirdek SOLID'e düşer.
  */
 @Singleton
-class OpenCvInpainter @Inject constructor() : Inpainter {
+class OpenCvInpainter @Inject constructor(
+    private val detectionSettings: DetectionSettingsStore,
+    private val lamaInpaintEngine: LamaInpaintEngine,
+    private val dbNetTextMasker: DbNetTextMasker,
+) : Inpainter {
 
     override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
         withContext(Dispatchers.Default) {
@@ -44,10 +49,27 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                     )
                     val filled: IntArray
                     var resolvedMethod = core.method
-                    if (core.method == CleanMethod.TELEA && ensureOpenCv()) {
-                        val telea = inpaintTelea(workCrop, core.mask, w, h)
-                        if (telea != null) {
-                            filled = telea
+                    if (core.method == CleanMethod.TELEA) {
+                        // Dokulu zemin / çizim üstü: önce AI onarım (LaMa), yoksa TELEA.
+                        val aiEnabled = runCatching { detectionSettings.aiInpaintEnabledNow() }
+                            .getOrDefault(false)
+                        val lamaPixels = if (aiEnabled && lamaInpaintEngine.isAvailable()) {
+                            val mask = buildAiMask(workCrop, core, w, h)
+                            lamaInpaintEngine.inpaint(workCrop, mask)
+                        } else {
+                            null
+                        }
+                        if (lamaPixels != null) {
+                            filled = lamaPixels
+                            resolvedMethod = CleanMethod.LAMA
+                        } else if (ensureOpenCv()) {
+                            val telea = inpaintTelea(workCrop, core.mask, w, h)
+                            if (telea != null) {
+                                filled = telea
+                            } else {
+                                filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
+                                resolvedMethod = CleanMethod.SOLID
+                            }
                         } else {
                             filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
                             resolvedMethod = CleanMethod.SOLID
@@ -75,6 +97,26 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                 }
             }.getOrNull()
         }
+
+    /**
+     * LaMa maskesi: mümkünse DBNet harf bölgesi (baloncuk dikdörtgeni + pay ile
+     * kesilir), boşsa çekirdek maskesi; ~4 px genişletilir ama duvar korunur.
+     */
+    private suspend fun buildAiMask(
+        crop: Bitmap,
+        core: InpaintCoreResult,
+        width: Int,
+        height: Int,
+    ): BooleanArray {
+        val dbMask = runCatching { dbNetTextMasker.letterMask(crop) }.getOrNull()
+        val restricted = if (dbMask != null && dbMask.any { it }) {
+            dbNetTextMasker.restrictToBubble(dbMask, width, height, core.bubbleRect)
+        } else {
+            null
+        }
+        val base = if (restricted != null && restricted.any { it }) restricted else core.mask
+        return LamaInpaintEngine.dilateMaskKeepWall(base, core.wallMask, width, height, radius = 4)
+    }
 
     private fun inpaintTelea(crop: Bitmap, mask: BooleanArray, width: Int, height: Int): IntArray? {
         var src: Mat? = null

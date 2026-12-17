@@ -50,6 +50,8 @@ import com.example.panelceviri.ml.ocr.OcrResult
 import com.example.panelceviri.ml.ocr.OcrRoute
 import com.example.panelceviri.ml.ocr.PaddleOcrEngine
 import com.example.panelceviri.domain.analysis.SourceLang
+import com.example.panelceviri.ml.render.DbNetTextMasker
+import com.example.panelceviri.ml.render.LamaInpaintEngine
 import com.example.panelceviri.ml.render.OpenCvInpainter
 import com.example.panelceviri.ml.typeset.AndroidTypesetter
 import java.io.File
@@ -138,7 +140,13 @@ class DiagnosticReplayTest {
             analysisTrace = analysisTrace,
         )
         val generator = RenderPatchGenerator(
-            inpainter = OpenCvInpainter(),
+            inpainter = OpenCvInpainter(
+                detectionSettings = detectionSettings,
+                lamaInpaintEngine = LamaInpaintEngine(
+                    com.example.panelceviri.data.render.AiModelManager(context, okhttp3.OkHttpClient()),
+                ),
+                dbNetTextMasker = DbNetTextMasker(context),
+            ),
             typesetter = AndroidTypesetter(context),
             cacheManager = patchCache,
             patchDao = db.renderPatchDao(),
@@ -230,7 +238,12 @@ class DiagnosticReplayTest {
      * Hızlı odak replay: yalnız verilen sayfalar analiz + çeviri edilir.
      * Kanıt karşılaştırması için aynı trace biçimi (overlay/rendered PNG dahil) üretilir.
      */
-    private suspend fun quickReplay(runPrefix: String, pagesToReplay: Set<Int>) {
+    private suspend fun quickReplay(
+        runPrefix: String,
+        pagesToReplay: Set<Int>,
+        settings: TranslationSettings = TranslationSettings.DEFAULTS,
+        forceCleanMethod: com.example.panelceviri.domain.render.CleanMethod? = null,
+    ) {
         val runId = "$runPrefix-" + System.currentTimeMillis()
         val traceRoot = File(context.filesDir, "debug_trace")
         analysisTrace.withTraceEnabled(
@@ -244,12 +257,33 @@ class DiagnosticReplayTest {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
                 repository.analyzePage(chapterId, page.originalPath, page.index, page.width, page.height)
             }
+            if (forceCleanMethod != null) {
+                for (pageNumber in pagesToReplay.sorted()) {
+                    val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
+                    db.detectedBubbleDao().getByPage(page.originalPath).forEach { entity ->
+                        val bubble = entity.toDomain()
+                        repository.saveBubble(bubble.copy(manualCleanMethod = forceCleanMethod))
+                    }
+                    val after = db.detectedBubbleDao().getByPage(page.originalPath).map {
+                        it.id.take(12) to it.manualCleanMethod
+                    }
+                    session.event(
+                        0,
+                        "forced_clean_update",
+                        fields = mapOf(
+                            "page" to pageNumber,
+                            "requested" to forceCleanMethod.name,
+                            "bubbles" to after,
+                        ),
+                    )
+                }
+            }
             for (pageNumber in pagesToReplay.sorted()) {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
                 translateUseCase.translatePage(
                     chapterId = chapterId,
                     pagePath = page.originalPath,
-                    settings = TranslationSettings.DEFAULTS,
+                    settings = settings,
                     pageIndexHint = page.index,
                 )
                 writeOverlayPng(session, page.index, page.originalPath)
@@ -307,6 +341,17 @@ class DiagnosticReplayTest {
     /** ADIM 4C final: varsayılan ML_KIT ile temizlenen sayfalar (4, 5, 13, 14, 18). */
     @Test
     fun replayFinalPages() = runBlocking { quickReplay("run-final", setOf(4, 5, 13, 14, 18)) }
+
+    /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */
+    @Test
+    fun replayAiInpaintPages() = runBlocking {
+        quickReplay(
+            runPrefix = "run-faz-a1",
+            pagesToReplay = setOf(5, 18, 51, 52),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+            forceCleanMethod = com.example.panelceviri.domain.render.CleanMethod.TELEA,
+        )
+    }
 
     // ------------------------------------------------------------------ Test 1
 

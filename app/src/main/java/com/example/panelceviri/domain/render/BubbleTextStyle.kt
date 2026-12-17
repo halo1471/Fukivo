@@ -70,10 +70,13 @@ object BubbleTextStyle {
     /**
      * Zemin baskın renginden metin + stroke çifti üretir.
      * Açık zeminde stroke null (düz metin); koyu zeminde beyaz metin + siyah stroke.
+     * [texturedBackground] true (TELEA/LaMa ile onarılmış dokulu zemin) ise açık
+     * zeminde bile net kontrastlı dış kontur üretilir: yazı kaybolmaz.
      */
-    fun analyze(dominantBgArgb: Int): Pair<Int, Int?> {
+    fun analyze(dominantBgArgb: Int, texturedBackground: Boolean = false): Pair<Int, Int?> {
         val text = resolveTextColor(dominantBgArgb)
-        val stroke = if (luminance(dominantBgArgb) < DARK_LUMINANCE_THRESHOLD) {
+        val darkBackground = luminance(dominantBgArgb) < DARK_LUMINANCE_THRESHOLD
+        val stroke = if (darkBackground || texturedBackground) {
             strokeColorFor(text)
         } else {
             null

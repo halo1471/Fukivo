@@ -19,6 +19,7 @@ import androidx.datastore.preferences.preferencesDataStore
 private val USE_FALLBACK_DETECTOR = booleanPreferencesKey("use_fallback_detector")
 private val DEBUG_TRACE_ENABLED = booleanPreferencesKey("debug_trace_enabled")
 private val OCR_ENGINE_MODE = stringPreferencesKey("ocr_engine_mode")
+private val AI_INPAINT_ENABLED = booleanPreferencesKey("ai_inpaint_enabled")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -81,6 +82,23 @@ class DetectionSettingsStore @Inject constructor(
     suspend fun setOcrEngineMode(mode: String) {
         context.detectionSettingsDataStore.edit { preferences ->
             preferences[OCR_ENGINE_MODE] = mode
+        }
+    }
+
+    /**
+     * AI arka plan onarımı (LaMa). Varsayılan **true**: model cihazda varsa
+     * kullanılır, yoksa sessizce OpenCV TELEA'ya düşülür.
+     */
+    val aiInpaintEnabled: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[AI_INPAINT_ENABLED] ?: true }
+        .catch { emit(true) }
+
+    suspend fun aiInpaintEnabledNow(): Boolean = aiInpaintEnabled.first()
+
+    suspend fun setAiInpaintEnabled(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[AI_INPAINT_ENABLED] = enabled
         }
     }
 

@@ -100,6 +100,7 @@ class RenderPatchGenerator @Inject constructor(
                 "translateFreeText" to settings.translateFreeText,
                 "eligible" to (ineligibleReason == null),
                 "reason" to ineligibleReason,
+                "manualCleanMethod" to bubble.manualCleanMethod?.name,
             ),
         )
         if (!RenderEligibility.isEligible(
@@ -136,14 +137,17 @@ class RenderPatchGenerator @Inject constructor(
             return it
         }
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
+        val inpaintStartedAt = System.currentTimeMillis()
         val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: run {
             traceEvent("render_inpaint_failed", mapOf("forcedMethod" to forced.name))
             return null
         }
+        val inpaintDurationMs = System.currentTimeMillis() - inpaintStartedAt
         val core = inpainted.core
         traceEvent(
             "inpaint_core_flags",
             mapOf(
+                "durationMs" to inpaintDurationMs,
                 "method" to inpainted.method.name,
                 "dominantBg" to String.format(java.util.Locale.US, "%08X", inpainted.dominantBg),
                 "cropRect" to inpainted.cropRect,
@@ -237,8 +241,12 @@ class RenderPatchGenerator @Inject constructor(
             patchDao.upsert(RenderPatchEntity.fromDomain(patch))
         }
         // Metin rengi şeffaf yama kenarından değil gerçek dominantBg'den çözülür.
+        // Dokulu zemin (TELEA/LaMa) yazıyı yutabildiği için dış kontur zorlanır.
         val (textColor, strokeColor) =
-            com.example.panelceviri.domain.render.BubbleTextStyle.analyze(inpainted.dominantBg)
+            com.example.panelceviri.domain.render.BubbleTextStyle.analyze(
+                inpainted.dominantBg,
+                texturedBackground = inpainted.method != CleanMethod.SOLID,
+            )
         return GeneratedPatch(
             patch = patch,
             patchBitmap = inpainted.patchBitmap,

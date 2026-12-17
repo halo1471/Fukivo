@@ -2,9 +2,9 @@ package com.example.panelceviri.domain.render
 
 import com.example.panelceviri.domain.analysis.BubbleBox
 
-/** Temizleme yöntemi zorlaması: AUTO otomatik karar, SOLID baskın renkle doldurma, TELEA OpenCV inpaint. */
+/** Temizleme yöntemi zorlaması: AUTO otomatik karar, SOLID baskın renkle doldurma, TELEA OpenCV inpaint, LAMA AI onarım. */
 enum class CleanMethod {
-    AUTO, SOLID, TELEA;
+    AUTO, SOLID, TELEA, LAMA;
 
     companion object {
         fun fromStorage(value: String?): CleanMethod =
