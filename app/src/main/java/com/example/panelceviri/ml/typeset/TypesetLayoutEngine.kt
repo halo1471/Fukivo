@@ -239,11 +239,12 @@ object TypesetLayoutEngine {
             return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
         }
 
-        // Son çare öncesi: alt tabanın hemen altında tek kademe küçültme dene
-        // (kelime bölmektense); taban genel olarak korunur.
-        for (factor in listOf(0.75f)) {
-            val reduced = minSp * factor
-            if (reduced < 1f) continue
+        // Kademeli küçültme: minSp sığmıyorsa kademelerle dene; taban 6*pageScale.
+        val floorSize = maxOf(6f * input.pageScale, 1f)
+        var smallest = minSp
+        for (factor in listOf(0.85f, 0.72f, 0.60f, 0.50f)) {
+            val reduced = maxOf(minSp * factor, floorSize)
+            smallest = reduced
             val (rLines, rSpacing, rFits, _) =
                 tryFit(text, textRect, reduced, measurer, allowWordBreak = false)
             if (rFits) {
@@ -251,9 +252,9 @@ object TypesetLayoutEngine {
             }
         }
 
-        // Son çare: alt tabanda karakter bölme (allowWordBreak=true).
-        val (lines, spacing, fits, _) = tryFit(text, textRect, minSp, measurer, allowWordBreak = true)
-        return TypesetResult(minSp, lines, spacing, inner, inner, !fits, true)
+        // Son çare: en küçük kademede karakter bölme (allowWordBreak=true).
+        val (lines, spacing, fits, _) = tryFit(text, textRect, smallest, measurer, allowWordBreak = true)
+        return TypesetResult(smallest, lines, spacing, inner, inner, !fits, true)
     }
 
     private fun effectiveTextRect(
@@ -320,7 +321,11 @@ object TypesetLayoutEngine {
         allowWordBreak: Boolean,
     ): FitAttempt {
         val lines = wrap(text, textRect.width.toFloat(), size, measurer, allowWordBreak)
-        val widthOk = lines.all { measurer.widthPx(it, size) <= textRect.width + 0.5f }
+        // stroke (textSize * 0.18) iki yana taşar: genişlik kapısında güvenlik payı.
+        val strokeSafety = size * 0.25f
+        val widthOk = lines.all {
+            measurer.widthPx(it, size) <= textRect.width - strokeSafety + 0.5f
+        }
         if (!widthOk) {
             return FitAttempt(lines, LINE_SPACING_MIN, false, allowWordBreak)
         }

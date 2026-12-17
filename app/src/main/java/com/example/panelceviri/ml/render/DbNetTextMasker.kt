@@ -206,8 +206,19 @@ class DbNetTextMasker @Inject constructor(
         }.onFailure { Log.w(TAG, "DBNet oturumu kurulamadı", it) }.getOrDefault(false)
     }
 
-    private fun ensureOpenCv(): Boolean = runCatching { org.opencv.android.OpenCVLoader.initDebug() }
-        .getOrDefault(false)
+    @Volatile
+    private var openCvReady: Boolean? = null
+
+    private fun ensureOpenCv(): Boolean {
+        openCvReady?.let { return it }
+        // OpenCV 4.9+: initDebug() kaldırıldı, initLocal() gerekir (geriye dönük emniyetli).
+        val ready = runCatching {
+            org.opencv.android.OpenCVLoader.initLocal() ||
+                org.opencv.android.OpenCVLoader.initDebug()
+        }.getOrDefault(false)
+        openCvReady = ready
+        return ready
+    }
 
     companion object {
         private const val TAG = "DbNetTextMasker"

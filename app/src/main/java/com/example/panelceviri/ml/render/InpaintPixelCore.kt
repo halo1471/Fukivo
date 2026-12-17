@@ -59,6 +59,11 @@ data class InpaintCoreResult(
     val bubbleRect: BubbleBox = BubbleBox(0, 0, 0, 0),
     /** Teşhis: duvar sayılan bileşen maskesi (yalnız gözlem; sahip çağıran). */
     val wallMask: BooleanArray? = null,
+    /** Teşhis: resolveMethod sayaçları (SOLID/TELEA kararı). */
+    val nearCount: Int = 0,
+    val midCount: Int = 0,
+    val flatness: Float? = null,
+    val ringFlatness: Float? = null,
 )
 
 /**
@@ -248,7 +253,10 @@ object InpaintPixelCore {
         val glyph = BooleanArray(n) { i ->
             val x = i % width
             val y = i / width
-            interior[i] && inWork(x, y) && colorDistance(pixels[i], dominantBg) > GLYPH_TOLERANCE
+            // Sızıntıda kutu içi harf kenarları flood yüzünden interior dışına
+            // düşebilir; rect içindeki alan güvenli kabul edilir (harfler silinsin).
+            val safeArea = interior[i] || (leakedIntoRect && inRect(x, y))
+            safeArea && inWork(x, y) && colorDistance(pixels[i], dominantBg) > GLYPH_TOLERANCE
         }
 
         // 5) Erozyon yalnızca bileşen sınıflandırmasında köprü kırıcıdır (kesik kenar
@@ -327,6 +335,7 @@ object InpaintPixelCore {
         }
 
         // 8) Yöntem kararı: arka plan düzse SOLID, değilse TELEA.
+        val methodCounters = MethodCounters()
         val method = resolveMethod(
             forced = params.forcedMethod,
             pixels = pixels,
@@ -335,6 +344,8 @@ object InpaintPixelCore {
             rect = rect,
             dominantBg = dominantBg,
             enclosedRegion = effectiveEnclosed,
+            isBubbleType = params.isBubbleType,
+            counters = methodCounters,
         )
 
         // Düz zeminli (SOLID) baloncuklarda anti-alias ve JPEG hayalet izlerini temizle:
@@ -438,6 +449,10 @@ object InpaintPixelCore {
             frameLike = params.onnxBubble || params.contourVerified,
             bubbleRect = rect,
             wallMask = wallMask,
+            nearCount = methodCounters.near,
+            midCount = methodCounters.mid,
+            flatness = methodCounters.flatness,
+            ringFlatness = methodCounters.ringFlatness,
         )
     }
 
@@ -1219,7 +1234,8 @@ object InpaintPixelCore {
             (adjacentToExterior(component) &&
                 (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-            (isBubbleType && adjacentToStrictExterior(component)) ||
+            (isBubbleType && (outsideRect(component) || touchesRectBand(component)) &&
+                adjacentToStrictExterior(component)) ||
             (frameLike && bandWall(component)) ||
             (protectOutsideRect && outsideRect(component))
 
@@ -1230,7 +1246,8 @@ object InpaintPixelCore {
             (adjacentToExteriorDilated(component) &&
                 (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
-            (isBubbleType && adjacentToStrictExterior(component, radius = 3)) ||
+            (isBubbleType && (outsideRect(component) || touchesRectBand(component)) &&
+                adjacentToStrictExterior(component, radius = 3)) ||
             (frameLike && bandWall(component)) ||
             (protectOutsideRect && outsideRect(component))
 
@@ -1293,7 +1310,8 @@ object InpaintPixelCore {
                             y < rect.top || y >= rect.bottom
                         val nearExt = ((enclosedRegion || frameLike) &&
                             pixelNearExterior(x, y, radius = 3)) ||
-                            (isBubbleType && pixelNearStrictExterior(x, y, radius = 3))
+                            (isBubbleType && (inBand || outside) &&
+                                pixelNearStrictExterior(x, y, radius = 3))
                         if (inBand || outside || nearExt) wallMask[p] = true else letterGlyph[p] = true
                     }
                 } else {
@@ -1370,11 +1388,20 @@ object InpaintPixelCore {
             }
         }
 
-        // ONNX_TEXT konuşma baloncuğu: gerçek dış arka plana komşu kavisli/dikenli
-        // çerçeve BFS harfi taşsa bile korunur; ignoreRectExterior bu kanıtı bastırmaz.
+        // ONNX_TEXT konuşma baloncuğu: yalnız kutu kenar bandındaki/kutu dışındaki
+        // kavisli/dikenli çerçeve korunur; derin iç harf gövdeleri asla duvar olmaz.
         if (isBubbleType) {
             for (p in glyph.indices) {
-                if (letterGlyph[p] && pixelNearStrictExterior(p % width, p / width, radius = 2)) {
+                if (!letterGlyph[p]) continue
+                val x = p % width
+                val y = p / width
+                val inBand = x < rect.left + FRAME_SPLIT_BAND_PX ||
+                    x >= rect.right - FRAME_SPLIT_BAND_PX ||
+                    y < rect.top + FRAME_SPLIT_BAND_PX ||
+                    y >= rect.bottom - FRAME_SPLIT_BAND_PX
+                val outside = x < rect.left || x >= rect.right ||
+                    y < rect.top || y >= rect.bottom
+                if ((inBand || outside) && pixelNearStrictExterior(x, y, radius = 2)) {
                     letterGlyph[p] = false
                     wallMask[p] = true
                 }
@@ -1445,6 +1472,14 @@ object InpaintPixelCore {
         }
     }
 
+    /** resolveMethod sayaçları (teşhis: neden SOLID/TELEA?). */
+    data class MethodCounters(
+        var near: Int = 0,
+        var mid: Int = 0,
+        var ringFlatness: Float? = null,
+        var flatness: Float? = null,
+    )
+
     private fun resolveMethod(
         forced: CleanMethod,
         pixels: IntArray,
@@ -1453,6 +1488,8 @@ object InpaintPixelCore {
         rect: BubbleBox,
         dominantBg: Int,
         enclosedRegion: Boolean = true,
+        isBubbleType: Boolean = true,
+        counters: MethodCounters? = null,
     ): CleanMethod {
         if (forced != CleanMethod.AUTO) return forced
         var near = 0
@@ -1470,14 +1507,18 @@ object InpaintPixelCore {
                 }
             }
         }
+        counters?.near = near
+        counters?.mid = mid
         if (near == 0) return CleanMethod.TELEA
         val flatness = near.toFloat() / (near + mid)
+        counters?.flatness = flatness
         if (flatness < 0.90f) return CleanMethod.TELEA
 
         // Kapalı kontur yoksa (!enclosedRegion): kutu içi harflerden etkilenmemek için
         // kutunun 1..5 px dışındaki çevre halkasını örnekle. Büyük beyaz baloncuk/siyah
         // bantta bu halka tamamen düzdür (SOLID); dokulu çizim üstü FREE_TEXT'te
         // (yastık/arka plan) düzlüğü düşer (TELEA).
+        var ringFlatness: Float? = null
         if (!enclosedRegion) {
             val haloPad = 5
             val hLeft = (left - haloPad).coerceIn(0, width)
@@ -1496,9 +1537,16 @@ object InpaintPixelCore {
                 }
             }
             if (ringTotal >= 16) {
-                val ringFlatness = ringNear.toFloat() / ringTotal.toFloat()
+                ringFlatness = ringNear.toFloat() / ringTotal.toFloat()
+                counters?.ringFlatness = ringFlatness
                 if (ringFlatness < 0.78f) return CleanMethod.TELEA
             }
+        }
+
+        // FREE_TEXT / SFX (kapalı konuşma baloncuğu değil, çizim/yastık üstü):
+        // zemin saf tek renk düz şerit değilse LaMa için TELEA'ya yönlendir.
+        if (!isBubbleType && !enclosedRegion) {
+            if (flatness < 0.96f || (ringFlatness ?: 1f) < 0.92f) return CleanMethod.TELEA
         }
         return CleanMethod.SOLID
     }

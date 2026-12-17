@@ -71,27 +71,31 @@ class LamaInpaintEngine @Inject constructor(
         var imageTensor: OnnxTensor? = null
         var maskTensor: OnnxTensor? = null
         try {
-            scaledCrop = Bitmap.createScaledBitmap(crop, INPUT_SIZE, INPUT_SIZE, true)
+            val (targetWidth, targetHeight) = scaledSize(width, height)
+            scaledCrop = Bitmap.createScaledBitmap(crop, targetWidth, targetHeight, true)
             maskBitmap = maskToBitmap(mask, width, height)
-            scaledMask = Bitmap.createScaledBitmap(maskBitmap, INPUT_SIZE, INPUT_SIZE, true)
+            scaledMask = Bitmap.createScaledBitmap(maskBitmap, targetWidth, targetHeight, true)
             val imageInput = normalizedImage(scaledCrop)
             val maskInput = normalizedMask(scaledMask)
             val active = session ?: return null
             val env = OrtEnvironment.getEnvironment()
             imageTensor = OnnxTensor.createTensor(
                 env, FloatBuffer.wrap(imageInput),
-                longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong()),
+                longArrayOf(1, 3, targetHeight.toLong(), targetWidth.toLong()),
             )
             maskTensor = OnnxTensor.createTensor(
                 env, FloatBuffer.wrap(maskInput),
-                longArrayOf(1, 1, INPUT_SIZE.toLong(), INPUT_SIZE.toLong()),
+                longArrayOf(1, 1, targetHeight.toLong(), targetWidth.toLong()),
             )
             active.run(mapOf(imageInputName to imageTensor, maskInputName to maskTensor)).use { result ->
                 val value = result[0] as? OnnxTensor ?: return null
+                val shape = value.info.shape
+                val outHeight = shape[shape.size - 2].toInt()
+                val outWidth = shape[shape.size - 1].toInt()
                 val buffer = value.floatBuffer
                 val pixels = FloatArray(buffer.remaining())
                 buffer.get(pixels)
-                outputBitmap = outputToBitmap(pixels, INPUT_SIZE, INPUT_SIZE)
+                outputBitmap = outputToBitmap(pixels, outWidth, outHeight)
                 scaledOutput = Bitmap.createScaledBitmap(outputBitmap, width, height, true)
                 val original = IntArray(width * height)
                 crop.getPixels(original, 0, width, 0, 0, width, height)
@@ -172,8 +176,23 @@ class LamaInpaintEngine @Inject constructor(
 
     companion object {
         private const val TAG = "LamaInpaintEngine"
-        const val INPUT_SIZE = 512
+
+        /** Dinamik ONNX: en uzun kenar bu boyuta ölçeklenir (8'in katı, min 64). */
+        const val MAX_DYNAMIC_SIDE = 384
+        const val MIN_DYNAMIC_SIDE = 64
         const val SESSION_THREADS = 4
+
+        /** Oran koruyarak en uzun kenarı [MAX_DYNAMIC_SIDE] yapar; 8'in katına yuvarlar. */
+        fun scaledSize(width: Int, height: Int): Pair<Int, Int> {
+            if (width <= 0 || height <= 0) return MIN_DYNAMIC_SIDE to MIN_DYNAMIC_SIDE
+            val longest = maxOf(width, height)
+            val scale = minOf(1f, MAX_DYNAMIC_SIDE.toFloat() / longest.toFloat())
+            fun round(value: Int): Int {
+                val scaled = (value * scale).toInt().coerceAtLeast(MIN_DYNAMIC_SIDE)
+                return ((scaled + 7) / 8) * 8
+            }
+            return round(width) to round(height)
+        }
 
         /**
          * Yalnız maskeli pikselleri LaMa'dan alır; maske dışı orijinalle birebir

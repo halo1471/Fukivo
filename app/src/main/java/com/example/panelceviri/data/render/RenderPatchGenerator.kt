@@ -247,6 +247,20 @@ class RenderPatchGenerator @Inject constructor(
                 inpainted.dominantBg,
                 texturedBackground = inpainted.method != CleanMethod.SOLID,
             )
+        typeset?.let { t ->
+            traceEvent(
+                "render_typeset",
+                mapOf(
+                    "fontSizeSp" to t.fontSizeSp,
+                    "lines" to t.lines,
+                    "innerBox" to t.innerBox,
+                    "clipRect" to t.clipRect,
+                    "isOverflow" to t.isOverflow,
+                    "lineSpacing" to t.lineSpacing,
+                    "usedWordBreak" to t.usedWordBreak,
+                ),
+            )
+        }
         return GeneratedPatch(
             patch = patch,
             patchBitmap = inpainted.patchBitmap,

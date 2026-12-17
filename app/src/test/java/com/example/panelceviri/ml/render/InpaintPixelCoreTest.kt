@@ -754,6 +754,56 @@ class InpaintPixelCoreTest {
         assertFixtureMasked(fixture, result, "BEYAZ BALONCUK")
     }
 
+    /**
+     * FAZ A2 regresyonu: sızıntılı (leakedIntoRect=true) beyaz baloncukta koyu
+     * siyah harfler %98+ maskelenir, dış siyah çerçeve %95+ korunur.
+     */
+    @Test
+    fun `sizintili beyaz baloncukta harfler maskelenir cerceve korunur`() {
+        val w = 120
+        val h = 120
+        val dark = 0xFF3C3C3C.toInt()
+        val pixels = canvas(w, h, dark)
+        fillRect(pixels, w, BubbleBox(22, 22, 98, 98), white)
+        ring(pixels, w, BubbleBox(20, 20, 100, 100), black, thickness = 2)
+        for (y in 0..30) {
+            val value = (60 + y * 175f / 30f).toInt().coerceIn(0, 255)
+            val color = (0xFF shl 24) or (value shl 16) or (value shl 8) or value
+            for (x in 58..62) put(pixels, w, x, y, color)
+        }
+        val letters = mutableSetOf<Int>()
+        for (block in listOf(BubbleBox(35, 40, 55, 60), BubbleBox(65, 40, 85, 60))) {
+            fillRect(pixels, w, block, black)
+            for (y in block.top until block.bottom) for (x in block.left until block.right) letters += y * w + x
+        }
+        val frame = mutableSetOf<Int>()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val onRing = x in 20..21 || x in 98..99 || y in 20..21 || y in 98..99
+                val inRing = x in 20..99 && y in 20..99
+                val corridor = x in 58..62 && y <= 30
+                if (onRing && inRing && !corridor && pixels[y * w + x] == black) frame += y * w + x
+            }
+        }
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(25, 25, 95, 95), isBubbleType = true),
+        )
+
+        assertTrue("sızıntı senaryosu üretilemedi", result.leakedIntoRect)
+        val maskedLetters = letters.count { result.mask[it] }
+        assertTrue(
+            "harfler maskelenmeli: $maskedLetters/${letters.size}",
+            maskedLetters >= letters.size * 0.98,
+        )
+        val maskedFrame = frame.count { result.mask[it] }
+        assertTrue(
+            "çerçeve korunmalı: maskelenen=$maskedFrame/${frame.size}",
+            maskedFrame <= frame.size * 0.05,
+        )
+    }
+
     @Test
     fun `siyah bant icinde dominant siyah kalir acik harfler temizlenir`() {
         val fixture = RenderCleanFixtures.blackBand()

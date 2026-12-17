@@ -187,7 +187,11 @@ class BubbleRegionExpander @Inject constructor() {
 
         fun ensureOpenCv(): Boolean {
             openCvReady?.let { return it }
-            val ready = runCatching { OpenCVLoader.initDebug() }.getOrDefault(false)
+            // OpenCV 4.9+: initDebug() kaldırıldı, initLocal() gerekir (geriye dönük emniyetli).
+            val ready = runCatching {
+                org.opencv.android.OpenCVLoader.initLocal() ||
+                    org.opencv.android.OpenCVLoader.initDebug()
+            }.getOrDefault(false)
             openCvReady = ready
             return ready
         }

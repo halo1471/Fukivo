@@ -146,6 +146,7 @@ class DiagnosticReplayTest {
                     com.example.panelceviri.data.render.AiModelManager(context, okhttp3.OkHttpClient()),
                 ),
                 dbNetTextMasker = DbNetTextMasker(context),
+                traceScope = traceScope,
             ),
             typesetter = AndroidTypesetter(context),
             cacheManager = patchCache,
@@ -341,6 +342,16 @@ class DiagnosticReplayTest {
     /** ADIM 4C final: varsayılan ML_KIT ile temizlenen sayfalar (4, 5, 13, 14, 18). */
     @Test
     fun replayFinalPages() = runBlocking { quickReplay("run-final", setOf(4, 5, 13, 14, 18)) }
+
+    /** FAZ A2: S5, S6, S18, S52 (translateFreeText) canlı doğrulama. */
+    @Test
+    fun replayFazA2Pages() = runBlocking {
+        quickReplay(
+            runPrefix = "run-faz-a2",
+            pagesToReplay = setOf(5, 6, 18, 52),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+    }
 
     /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */
     @Test

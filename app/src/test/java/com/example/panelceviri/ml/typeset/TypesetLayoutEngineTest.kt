@@ -53,6 +53,25 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `minSp sigmadiginda kademeli kucultme ile tasma bildirilmez`() {
+        val pageScale = TypesetLayoutEngine.pageScaleFor(1280)
+        val minSp = 11f * pageScale
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text = "Yemek yapmayı yeni bitirdim!",
+                box = BubbleBox(0, 0, 140, 200),
+                minFontSizeSp = minSp,
+                maxFontSizeSp = 25f * pageScale,
+                applyEllipseShrink = false,
+                pageScale = pageScale,
+            ),
+            measurer,
+        )
+        assertFalse(result.isOverflow)
+        assertTrue(result.fontSizeSp < minSp)
+    }
+
+    @Test
     fun `elips koseler yExtreme ile dogrulanir`() {
         val box = BubbleBox(0, 0, 100, 100)
         val cx = 50f
@@ -99,7 +118,9 @@ class TypesetLayoutEngineTest {
             ),
             measurer,
         )
-        assertEquals(12f, tiny.fontSizeSp, 0.001f)
+        // FAZ A2: minSp sığmazsa kademeli küçültme 6*pageScale tabanına kadar inebilir.
+        assertTrue("minSp aşılmamalı: ${tiny.fontSizeSp}", tiny.fontSizeSp <= 12f + 0.001f)
+        assertTrue("taban korunmalı: ${tiny.fontSizeSp}", tiny.fontSizeSp >= 6f - 0.001f)
 
         val roomy = TypesetLayoutEngine.layout(
             TypesetInput(

@@ -2,6 +2,8 @@ package com.example.panelceviri.ml.render
 
 import android.graphics.Bitmap
 import com.example.panelceviri.data.analysis.DetectionSettingsStore
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.render.CleanMethod
 import javax.inject.Inject
@@ -24,6 +26,7 @@ class OpenCvInpainter @Inject constructor(
     private val detectionSettings: DetectionSettingsStore,
     private val lamaInpaintEngine: LamaInpaintEngine,
     private val dbNetTextMasker: DbNetTextMasker,
+    private val traceScope: com.example.panelceviri.data.analysis.TraceScope,
 ) : Inpainter {
 
     override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
@@ -49,27 +52,27 @@ class OpenCvInpainter @Inject constructor(
                     )
                     val filled: IntArray
                     var resolvedMethod = core.method
-                    if (core.method == CleanMethod.TELEA) {
-                        // Dokulu zemin / çizim üstü: önce AI onarım (LaMa), yoksa TELEA.
-                        val aiEnabled = runCatching { detectionSettings.aiInpaintEnabledNow() }
-                            .getOrDefault(false)
-                        val lamaPixels = if (aiEnabled && lamaInpaintEngine.isAvailable()) {
-                            val mask = buildAiMask(workCrop, core, w, h)
-                            lamaInpaintEngine.inpaint(workCrop, mask)
-                        } else {
-                            null
-                        }
-                        if (lamaPixels != null) {
-                            filled = lamaPixels
-                            resolvedMethod = CleanMethod.LAMA
-                        } else if (ensureOpenCv()) {
-                            val telea = inpaintTelea(workCrop, core.mask, w, h)
-                            if (telea != null) {
-                                filled = telea
-                            } else {
-                                filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
-                                resolvedMethod = CleanMethod.SOLID
-                            }
+                    var usedMask = core.mask
+                    val isFreeTextOrSfx = bubble.effectiveType == BubbleType.FREE_TEXT ||
+                        bubble.effectiveType == BubbleType.SFX
+                    val aiEnabled = runCatching { detectionSettings.aiInpaintEnabledNow() }
+                        .getOrDefault(false)
+                    // TELEA seçildiyse veya FREE_TEXT/SFX kapalı bölge değilse AI onarım denenir.
+                    val aiEligible = core.method == CleanMethod.TELEA ||
+                        (isFreeTextOrSfx && !core.enclosedRegion)
+                    val lamaPixels = if (aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
+                        val mask = buildAiMask(workCrop, core, w, h, isFreeTextOrSfx)
+                        lamaInpaintEngine.inpaint(workCrop, mask)?.also { usedMask = mask }
+                    } else {
+                        null
+                    }
+                    if (lamaPixels != null) {
+                        filled = lamaPixels
+                        resolvedMethod = CleanMethod.LAMA
+                    } else if (core.method == CleanMethod.TELEA && ensureOpenCv()) {
+                        val telea = inpaintTelea(workCrop, core.mask, w, h)
+                        if (telea != null) {
+                            filled = telea
                         } else {
                             filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
                             resolvedMethod = CleanMethod.SOLID
@@ -79,7 +82,10 @@ class OpenCvInpainter @Inject constructor(
                         resolvedMethod = CleanMethod.SOLID
                     }
                     CropBitmaps.logMaskDiagnostics(bubble, core, resolvedMethod)
-                    val (patch, maskBitmap) = CropBitmaps.buildResult(filled, core.mask, w, h)
+                    // KRİTİK: LaMa geniş maskeyle onardıysa yama o maskeyle kurulmalı;
+                    // dar core.mask yamayı şeffaf bırakır.
+                    val (patch, maskBitmap) = CropBitmaps.buildResult(filled, usedMask, w, h)
+                    traceInpaint(bubble, core, workCrop, workRect, usedMask, resolvedMethod)
                     InpaintResult(
                         patchBitmap = patch,
                         maskBitmap = maskBitmap,
@@ -99,14 +105,67 @@ class OpenCvInpainter @Inject constructor(
         }
 
     /**
+     * A2.5: detaylı sayfada inpaint kaynağı, nihai maske ve resolveMethod
+     * sayaçları trace'e yazılır (yalnız gözlem; davranışa etkisi yok).
+     */
+    private fun traceInpaint(
+        bubble: DetectedBubble,
+        core: InpaintCoreResult,
+        workCrop: Bitmap,
+        workRect: BubbleBox,
+        finalMask: BooleanArray,
+        resolvedMethod: CleanMethod,
+    ) {
+        val session = traceScope.current ?: return
+        if (!session.enabled) return
+        val pageNumber = bubble.pageIndex + 1
+        if (!session.isDetailed(pageNumber)) return
+        val traceId = "p$pageNumber-" + bubble.id.take(10)
+        session.saveBitmap(pageNumber, traceId, "inpaint_src", workCrop, force = true)
+        val width = workCrop.width
+        val height = workCrop.height
+        val maskPixels = IntArray(width * height) { index ->
+            if (finalMask[index]) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        }
+        val maskBitmap = Bitmap.createBitmap(maskPixels, width, height, Bitmap.Config.ARGB_8888)
+        try {
+            session.saveBitmap(pageNumber, traceId, "inpaint_final_mask", maskBitmap, force = true)
+        } finally {
+            maskBitmap.recycle()
+        }
+        session.event(
+            pageNumber,
+            "inpaint_resolve",
+            traceId = traceId,
+            fields = mapOf(
+                "near" to core.nearCount,
+                "mid" to core.midCount,
+                "flatness" to core.flatness,
+                "ringFlatness" to core.ringFlatness,
+                "coreMethod" to core.method.name,
+                "resolvedMethod" to resolvedMethod.name,
+                "bubbleBox" to bubble.box,
+                "cropRect" to workRect,
+                "bubbleRect" to core.bubbleRect,
+                "targetRect" to core.targetRect,
+                "coreMaskCount" to core.maskCount,
+                "finalMaskCount" to finalMask.count { it },
+                "wallCount" to core.wallCount,
+            ),
+        )
+    }
+
+    /**
      * LaMa maskesi: mümkünse DBNet harf bölgesi (baloncuk dikdörtgeni + pay ile
-     * kesilir), boşsa çekirdek maskesi; ~4 px genişletilir ama duvar korunur.
+     * kesilir), boşsa çekirdek maskesi; FREE_TEXT/SFX'te kapalı bölge yoksa
+     * DBNet ile çekirdek maskesi birleştirilir. ~4 px genişletilir ama duvar korunur.
      */
     private suspend fun buildAiMask(
         crop: Bitmap,
         core: InpaintCoreResult,
         width: Int,
         height: Int,
+        isFreeTextOrSfx: Boolean,
     ): BooleanArray {
         val dbMask = runCatching { dbNetTextMasker.letterMask(crop) }.getOrNull()
         val restricted = if (dbMask != null && dbMask.any { it }) {
@@ -114,8 +173,16 @@ class OpenCvInpainter @Inject constructor(
         } else {
             null
         }
-        val base = if (restricted != null && restricted.any { it }) restricted else core.mask
-        return LamaInpaintEngine.dilateMaskKeepWall(base, core.wallMask, width, height, radius = 4)
+        val hasRestricted = restricted != null && restricted.any { it }
+        val base = when {
+            !core.enclosedRegion && isFreeTextOrSfx && hasRestricted ->
+                BooleanArray(width * height) { restricted!![it] || core.mask[it] }
+            hasRestricted -> restricted!!
+            else -> core.mask
+        }
+        // Çekirdek hiç harf bulamadıysa duvar maskesi harfleri engellemesin.
+        val wall = if (core.maskCount == 0 && hasRestricted) null else core.wallMask
+        return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = 4)
     }
 
     private fun inpaintTelea(crop: Bitmap, mask: BooleanArray, width: Int, height: Int): IntArray? {
@@ -156,7 +223,10 @@ class OpenCvInpainter @Inject constructor(
 
         fun ensureOpenCv(): Boolean {
             openCvReady?.let { return it }
-            val ready = runCatching { OpenCVLoader.initDebug() }.getOrDefault(false)
+            // OpenCV 4.9+: initDebug() kaldırıldı, initLocal() gerekir (geriye dönük emniyetli).
+            val ready = runCatching {
+                OpenCVLoader.initLocal() || OpenCVLoader.initDebug()
+            }.getOrDefault(false)
             openCvReady = ready
             return ready
         }
