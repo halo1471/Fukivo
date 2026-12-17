@@ -28,11 +28,14 @@ object DbNetPostProcessor {
     ): List<TextBox> {
         if (width <= 0 || height <= 0 || prob.size < width * height) return emptyList()
         val mat = org.opencv.core.Mat(height, width, org.opencv.core.CvType.CV_32FC1)
+        val u8 = org.opencv.core.Mat()
         val binary = org.opencv.core.Mat()
         try {
             mat.put(0, 0, prob.copyOf(width * height))
+            // findContours yalnız 8U derinliği destekler: 0..1 olasılık önce 0..255'e ölçeklenir.
+            mat.convertTo(u8, org.opencv.core.CvType.CV_8UC1, 255.0, 0.0)
             org.opencv.imgproc.Imgproc.threshold(
-                mat, binary, threshold.toDouble(), 255.0,
+                u8, binary, (threshold * 255f).toDouble(), 255.0,
                 org.opencv.imgproc.Imgproc.THRESH_BINARY,
             )
             val contours = ArrayList<org.opencv.core.MatOfPoint>()
@@ -60,6 +63,7 @@ object DbNetPostProcessor {
             }
         } finally {
             binary.release()
+            u8.release()
             mat.release()
         }
     }

@@ -28,15 +28,25 @@ class DelegatingOcrEngine @Inject constructor(
     @Volatile
     private var overrideForTest: OcrEngine? = null
 
+    /** Son yönlendirme kararı (teşhis/benchmark için; davranışa etkisi yok). */
+    @Volatile
+    var lastRoute: OcrRoute? = null
+        private set
+
     fun useEngineForTest(engine: OcrEngine?) {
         overrideForTest = engine
     }
 
     override suspend fun recognize(bitmap: Bitmap, sourceLang: SourceLang): OcrResult {
-        overrideForTest?.let { return it.recognize(bitmap, sourceLang) }
+        overrideForTest?.let {
+            lastRoute = null
+            return it.recognize(bitmap, sourceLang)
+        }
         val mode = runCatching { detectionSettings.ocrEngineModeNow() }.getOrDefault(MODE_PADDLE)
         val paddleAvailable = runCatching { paddle.isAvailable() }.getOrDefault(false)
-        return when (decideRoute(sourceLang, paddleAvailable, mode)) {
+        val route = decideRoute(sourceLang, paddleAvailable, mode)
+        lastRoute = route
+        return when (route) {
             OcrRoute.ML_KIT -> mlKit.recognize(bitmap, sourceLang)
             OcrRoute.PADDLE -> {
                 val result = paddle.recognize(bitmap, sourceLang)

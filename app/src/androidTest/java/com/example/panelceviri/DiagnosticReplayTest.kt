@@ -43,7 +43,13 @@ import com.example.panelceviri.domain.translation.Translator
 import com.example.panelceviri.ml.detection.BubbleRegionExpander
 import com.example.panelceviri.ml.detection.OnnxBubbleDetector
 import com.example.panelceviri.ml.detection.PageSliceProcessor
+import com.example.panelceviri.ml.ocr.DelegatingOcrEngine
 import com.example.panelceviri.ml.ocr.MlKitOcrEngine
+import com.example.panelceviri.ml.ocr.OcrEngine
+import com.example.panelceviri.ml.ocr.OcrResult
+import com.example.panelceviri.ml.ocr.OcrRoute
+import com.example.panelceviri.ml.ocr.PaddleOcrEngine
+import com.example.panelceviri.domain.analysis.SourceLang
 import com.example.panelceviri.ml.render.OpenCvInpainter
 import com.example.panelceviri.ml.typeset.AndroidTypesetter
 import java.io.File
@@ -89,6 +95,12 @@ class DiagnosticReplayTest {
     private val detailedPages = setOf(2, 3, 4, 5, 6, 13, 14, 17, 18, 26, 29, 30, 34, 52, 59, 60)
     private val focusPages = setOf(4, 5, 6, 13, 14, 18, 26, 29, 52, 59, 60)
 
+    /** ADIM 4B: PaddleOCR odak sayfaları (AI Studio listesi). */
+    private val paddleFocusPages = setOf(4, 5, 6, 13, 14, 18, 29, 52, 59, 60)
+
+    private lateinit var delegatingOcr: DelegatingOcrEngine
+    private lateinit var recordingOcr: RecordingOcrEngine
+
     @Before
     fun setUp() = runBlocking {
         context = ApplicationProvider.getApplicationContext()
@@ -103,6 +115,10 @@ class DiagnosticReplayTest {
         analysisTrace = AnalysisTrace(context, detectionSettings, traceScope)
         val sliceProcessor = PageSliceProcessor()
         val patchCache = RenderPatchCacheManager(File(context.cacheDir, RenderPatchCacheManager.DIR_NAME))
+        val mlKit = MlKitOcrEngine()
+        val paddle = PaddleOcrEngine(context, mlKit)
+        delegatingOcr = DelegatingOcrEngine(detectionSettings, paddle, mlKit)
+        recordingOcr = RecordingOcrEngine(delegatingOcr, traceScope)
         repository = ChapterAnalysisRepository(
             chapterDao = db.chapterDao(),
             pageDao = db.pageDao(),
@@ -110,7 +126,7 @@ class DiagnosticReplayTest {
             stitchDao = db.stitchedBubbleDao(),
             pageReviewDao = db.pageReviewDao(),
             onnxDetector = OnnxBubbleDetector(context),
-            ocrEngine = MlKitOcrEngine(),
+            ocrEngine = recordingOcr,
             sliceProcessor = sliceProcessor,
             regionExpander = BubbleRegionExpander(),
             detectionSettings = detectionSettings,
@@ -255,6 +271,38 @@ class DiagnosticReplayTest {
     /** ADIM 3C: Sayfa 5, 18, 19 (p19 mask=0 sızıntı bug'ı). */
     @Test
     fun replayAdim3cPages() = runBlocking { quickReplay("run-adim3c", setOf(5, 18, 19)) }
+
+    /**
+     * ADIM 4B: PaddleOCR (ONNX) odak replay'i + motor/süre kaydı.
+     * Varsayılan ayar PADDLE_ONNX ve modeller asset'te olduğu için OCR yolu
+     * gerçekten Paddle olmalı; sessiz ML Kit düşüşü olmamalı.
+     */
+    @Test
+    fun replayPaddleFocusPages() = runBlocking {
+        assertTrue("Paddle modelleri asset'te bulunamadı", paddleAvailable())
+        recordingOcr.records.clear()
+        quickReplay("run-adim4b", paddleFocusPages)
+        val records = recordingOcr.records.toList()
+        assertTrue("Hiç OCR çağrısı kaydedilmedi", records.isNotEmpty())
+        val routes = records.groupingBy { it.route?.name ?: "OVERRIDE" }.eachCount()
+        assertEquals("OCR yönlendirmesi Paddle olmalı: $routes", 1, routes.size)
+        assertTrue("Paddle yolu beklenirdi: $routes", routes.containsKey(OcrRoute.PADDLE.name))
+        val engines = records.groupingBy { it.engine ?: "?" }.eachCount()
+        val averageMs = records.map { it.durationMs }.average()
+        println(
+            "ADIM4B OCR kayit=${records.size} ortalamaMs=%.1f motorlar=%s".format(averageMs, engines),
+        )
+    }
+
+    private fun paddleAvailable(): Boolean = runCatching {
+        context.assets.open(PaddleOcrEngine.DET_ASSET).close()
+        context.assets.open(PaddleOcrEngine.REC_ASSET).close()
+        true
+    }.getOrDefault(false)
+
+    /** ADIM 4B hata ayıklama: Paddle hattını 2 sayfada hızlı dene. */
+    @Test
+    fun replayPaddleSmoke() = runBlocking { quickReplay("run-adim4b-smoke", setOf(4, 29)) }
 
     // ------------------------------------------------------------------ Test 1
 
@@ -479,6 +527,41 @@ class DiagnosticReplayTest {
 
     private fun DetectedBubble.signature(): String =
         "$box|${type.name}|${effectiveType.name}|${ocrText ?: "-"}|${ocrRawText ?: "-"}|$isIgnored"
+
+    /** OCR çağrılarını süre/motor/yönlendirme ile kaydeder (ADIM 4B benchmark). */
+    private class RecordingOcrEngine(
+        private val delegate: DelegatingOcrEngine,
+        private val traceScope: TraceScope,
+    ) : OcrEngine {
+        data class Record(
+            val engine: String?,
+            val route: OcrRoute?,
+            val durationMs: Long,
+            val textLength: Int,
+        )
+
+        val records: MutableList<Record> = java.util.Collections.synchronizedList(mutableListOf())
+
+        override suspend fun recognize(bitmap: Bitmap, sourceLang: SourceLang): OcrResult {
+            val start = System.nanoTime()
+            val result = delegate.recognize(bitmap, sourceLang)
+            val durationMs = (System.nanoTime() - start) / 1_000_000
+            val route = delegate.lastRoute
+            records += Record(result.engine, route, durationMs, result.text.length)
+            traceScope.current?.event(
+                0,
+                "ocr_timing",
+                fields = mapOf(
+                    "engine" to result.engine,
+                    "route" to route?.name,
+                    "durationMs" to durationMs,
+                    "textLength" to result.text.length,
+                    "sourceLang" to sourceLang.name,
+                ),
+            )
+            return result
+        }
+    }
 
     /** Gerçek TranslatePageUseCase için deterministik, ağsız motor. */
     private class EchoFakeTranslator(private val traceScope: TraceScope) : Translator {

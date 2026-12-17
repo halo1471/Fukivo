@@ -88,6 +88,9 @@ class PaddleOcrEngine @Inject constructor(
                     return@withPermit OcrResult(text = "", confidence = null, engine = ENGINE_NAME)
                 }
                 runCatching { runPipeline(bitmap) }
+                    .onFailure { throwable ->
+                        android.util.Log.w(ENGINE_NAME, "PaddleOCR hattı başarısız", throwable)
+                    }
                     .getOrDefault(OcrResult(text = "", confidence = null, engine = ENGINE_NAME))
             }
         }
@@ -277,6 +280,8 @@ class PaddleOcrEngine @Inject constructor(
             detSession = det
             recSession = rec
             true
+        }.onFailure { throwable ->
+            android.util.Log.w(ENGINE_NAME, "PaddleOCR oturumu kurulamadı", throwable)
         }.getOrDefault(false)
     }
 
