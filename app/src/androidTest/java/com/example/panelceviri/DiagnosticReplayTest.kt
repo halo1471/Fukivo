@@ -353,6 +353,17 @@ class DiagnosticReplayTest {
         )
     }
 
+    /** FAZ A3: S4, S5, S6, S18, S52 — LaMa 0..1 + deoverlap clip eşitleme + SOLID/LaMa yönlendirme. */
+    @Test
+    fun replayFazA3Pages() = runBlocking {
+        detectionSettings.setAiInpaintEnabled(true)
+        quickReplay(
+            runPrefix = "run-faz-a3",
+            pagesToReplay = setOf(4, 5, 6, 18, 52),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+    }
+
     /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */
     @Test
     fun replayAiInpaintPages() = runBlocking {

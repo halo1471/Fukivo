@@ -1480,7 +1480,7 @@ object InpaintPixelCore {
         var flatness: Float? = null,
     )
 
-    private fun resolveMethod(
+    internal fun resolveMethod(
         forced: CleanMethod,
         pixels: IntArray,
         width: Int,
@@ -1513,6 +1513,14 @@ object InpaintPixelCore {
         val flatness = near.toFloat() / (near + mid)
         counters?.flatness = flatness
         if (flatness < 0.90f) return CleanMethod.TELEA
+        // İçi temiz ve baskın renk oranı yüksek kapalı/düz konuşma baloncukları dış
+        // köşeler griye değse bile hızlı SOLID kalır (gereksiz LaMa'ya gitmez).
+        val totalPixels = (right - left) * (bottom - top)
+        if (isBubbleType && totalPixels > 0 && flatness >= 0.93f &&
+            (near.toFloat() / totalPixels.toFloat()) >= 0.82f
+        ) {
+            return CleanMethod.SOLID
+        }
 
         // Kapalı kontur yoksa (!enclosedRegion): kutu içi harflerden etkilenmemek için
         // kutunun 1..5 px dışındaki çevre halkasını örnekle. Büyük beyaz baloncuk/siyah

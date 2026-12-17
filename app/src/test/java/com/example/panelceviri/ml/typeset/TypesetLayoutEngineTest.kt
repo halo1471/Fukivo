@@ -192,6 +192,28 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `alignDeoverlappedBoxes clip merkezi kaydirilan inner merkezini takip eder`() {
+        val cropRect = BubbleBox(624, 907, 1086, 1165)
+        val origInner = BubbleBox(711, 930, 991, 1101)
+        val shiftedInner = BubbleBox(711, 981, 991, 1152)
+        val (inner, clip) = TypesetLayoutEngine.alignDeoverlappedBoxes(origInner, shiftedInner, origInner, cropRect)
+        assertEquals(inner.centerY, clip.centerY, 0.01f)
+        assertEquals(981, inner.top)
+        assertEquals(981, clip.top)
+        assertTrue(inner.top >= cropRect.top && inner.bottom <= cropRect.bottom)
+        assertTrue(clip.left >= cropRect.left && clip.right <= cropRect.right)
+    }
+
+    @Test
+    fun `alignDeoverlappedBoxes kayma yoksa kutular degismez`() {
+        val cropRect = BubbleBox(0, 0, 200, 200)
+        val orig = BubbleBox(20, 20, 120, 120)
+        val (inner, clip) = TypesetLayoutEngine.alignDeoverlappedBoxes(orig, orig, orig, cropRect)
+        assertEquals(orig, inner)
+        assertEquals(orig, clip)
+    }
+
+    @Test
     fun `turkce glif dogrulayici eksikleri listeler`() {
         val hasGlyph: (Char) -> Boolean = { ch -> ch !in setOf('ğ', 'Ğ', 'ı', 'İ') }
         assertFalse(TurkishGlyphValidator.supports("ağır", hasGlyph))

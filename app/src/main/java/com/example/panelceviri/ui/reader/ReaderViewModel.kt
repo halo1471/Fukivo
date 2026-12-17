@@ -578,13 +578,21 @@ class ReaderViewModel @Inject constructor(
             generated.map { it.patch.innerBox },
         )
         return generated.mapIndexed { index, gen ->
-            val inner = adjustedInners.getOrElse(index) { gen.patch.innerBox }
+            val origInner = gen.patch.innerBox
+            val shiftedInner = adjustedInners.getOrElse(index) { origInner }
+            val baseClip = gen.typeset?.clipRect ?: origInner
+            val (finalInner, finalClip) = TypesetLayoutEngine.alignDeoverlappedBoxes(
+                origInner = origInner,
+                shiftedInner = shiftedInner,
+                origClip = baseClip,
+                cropRect = gen.cropRect,
+            )
             TranslationRenderItem(
                 patchKey = gen.patch.patchKey,
                 patchBitmap = gen.patchBitmap,
                 cropRect = gen.cropRect,
-                innerRect = inner,
-                clipRect = gen.typeset?.clipRect ?: inner,
+                innerRect = finalInner,
+                clipRect = finalClip,
                 lines = gen.typeset?.lines ?: emptyList(),
                 fontSizeSp = gen.typeset?.fontSizeSp ?: gen.patch.fontSizeSp,
                 lineSpacing = gen.typeset?.lineSpacing ?: 1f,

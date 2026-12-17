@@ -1146,4 +1146,48 @@ class InpaintPixelCoreTest {
         assertFalse("sol cerceve maskelenmemeli", masked(result, w, 14, 34))
         assertFalse("alt cerceve maskelenmemeli", masked(result, w, 60, 69))
     }
+
+    @Test
+    fun `resolveMethod gri cevreli temiz baloncuk SOLID dokulu serbest metin TELEA`() {
+        val w = 120
+        val h = 120
+        // Temiz beyaz konuşma baloncuğu: kutu içi tamamen beyaz, dış çevre gri.
+        // Halka düzlüğü 0 olurdu; yeni kural içi temiz baloncuğu SOLID'te tutar.
+        val bubblePixels = canvas(w, h, lightGray)
+        for (y in 10 until 110) {
+            for (x in 10 until 110) put(bubblePixels, w, x, y, white)
+        }
+        val bubble = InpaintPixelCore.resolveMethod(
+            forced = CleanMethod.AUTO,
+            pixels = bubblePixels,
+            width = w,
+            height = h,
+            rect = BubbleBox(10, 10, 110, 110),
+            dominantBg = white,
+            enclosedRegion = false,
+            isBubbleType = true,
+        )
+        assertEquals(CleanMethod.SOLID, bubble)
+
+        // Dokulu arka planlı serbest metin: kutu içi beyaz + açık gri dama deseni,
+        // flatness 0.5 -> TELEA (LaMa yönlendirmesi).
+        val midtone = 0xFFE1E1E1.toInt() // colorDistance(beyaz, ~52) -> mid bandı
+        val freePixels = canvas(w, h, white)
+        for (y in 10 until 110) {
+            for (x in 10 until 110) {
+                if ((x + y) % 2 == 0) put(freePixels, w, x, y, midtone)
+            }
+        }
+        val free = InpaintPixelCore.resolveMethod(
+            forced = CleanMethod.AUTO,
+            pixels = freePixels,
+            width = w,
+            height = h,
+            rect = BubbleBox(10, 10, 110, 110),
+            dominantBg = white,
+            enclosedRegion = false,
+            isBubbleType = false,
+        )
+        assertEquals(CleanMethod.TELEA, free)
+    }
 }

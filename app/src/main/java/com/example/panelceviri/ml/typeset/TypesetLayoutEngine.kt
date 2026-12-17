@@ -110,6 +110,37 @@ object TypesetLayoutEngine {
         return result
     }
 
+    /**
+     * `deoverlapInnerRects` kaydırmasını hem `innerRect` hem `clipRect` üzerine
+     * aynı `(dx, dy)` farkıyla uygular ve her ikisini `cropRect` içine kenetler;
+     * böylece metin merkezi ile kırpma kutusu asla ayrılmaz.
+     */
+    fun alignDeoverlappedBoxes(
+        origInner: BubbleBox,
+        shiftedInner: BubbleBox,
+        origClip: BubbleBox,
+        cropRect: BubbleBox,
+    ): Pair<BubbleBox, BubbleBox> {
+        fun clampInside(box: BubbleBox, bounds: BubbleBox): BubbleBox {
+            if (bounds.width <= 0 || bounds.height <= 0) return box
+            val w = min(box.width, bounds.width)
+            val h = min(box.height, bounds.height)
+            val left = box.left.coerceIn(bounds.left, max(bounds.left, bounds.right - w))
+            val top = box.top.coerceIn(bounds.top, max(bounds.top, bounds.bottom - h))
+            return BubbleBox(left, top, left + w, top + h)
+        }
+        val clampedInner = clampInside(shiftedInner, cropRect)
+        val dx = clampedInner.left - origInner.left
+        val dy = clampedInner.top - origInner.top
+        val shiftedClip = BubbleBox(
+            origClip.left + dx,
+            origClip.top + dy,
+            origClip.right + dx,
+            origClip.bottom + dy,
+        )
+        return clampedInner to clampInside(shiftedClip, cropRect)
+    }
+
     /** Elips köşe doğrulaması: dikdörtgenin dört köşesi de elips içinde mi (yExtreme). */
     fun cornersInsideEllipse(rect: BubbleBox, centerX: Float, centerY: Float, radiusX: Float, radiusY: Float): Boolean {
         if (radiusX <= 0f || radiusY <= 0f) return false

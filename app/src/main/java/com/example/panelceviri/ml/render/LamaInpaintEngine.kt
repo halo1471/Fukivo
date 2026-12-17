@@ -10,6 +10,7 @@ import com.example.panelceviri.data.render.AiModelManager
 import java.nio.FloatBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -21,9 +22,9 @@ import kotlinx.coroutines.withContext
  * LaMa (manga fine-tune) ONNX temizleyici.
  *
  * Model: `ogkalu/lama-manga-onnx-dynamic` (Apache-2.0), `AiModelManager` ile indirilir.
- * Giriş: `image` [1,3,H,W] float32 (RGB, 0..255), `mask` [1,1,H,W] float32 (0/1);
- * çıkış `inpainted` [1,3,H,W] float32 (0..255). Boyutlar dinamiktir; burada
- * 512x512'ye ölçeklenip sonuç orijinal kırpıma geri getirilir ve YALNIZ maskeli
+ * Giriş: `image` [1,3,H,W] float32 (RGB, 0..1f), `mask` [1,1,H,W] float32 (0/1);
+ * çıkış `inpainted` [1,3,H,W] float32 (0..1f). Boyutlar dinamiktir; burada
+ * en uzun kenar 384 px'e ölçeklenip sonuç orijinal kırpıma geri getirilir ve YALNIZ maskeli
  * pikseller LaMa çıktısından alınır (maske dışı orijinalle birebir aynı).
  *
  * Oturum tembel + thread-safe kurulur, çıkarım [Semaphore] ile tek seferde
@@ -111,24 +112,7 @@ class LamaInpaintEngine @Inject constructor(
         }
     }
 
-    /** RGB 0..255, [1,3,512,512] düz dizi. */
-    private fun normalizedImage(bitmap: Bitmap): FloatArray {
-        val width = bitmap.width
-        val height = bitmap.height
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val plane = width * height
-        val out = FloatArray(3 * plane)
-        for (i in pixels.indices) {
-            val pixel = pixels[i]
-            out[i] = ((pixel shr 16) and 0xFF).toFloat()
-            out[plane + i] = ((pixel shr 8) and 0xFF).toFloat()
-            out[2 * plane + i] = (pixel and 0xFF).toFloat()
-        }
-        return out
-    }
-
-    /** Maske 0/1, [1,1,512,512] düz dizi (128 eşiği). */
+    /** Maske 0/1, [1,1,H,W] düz dizi (128 eşiği). */
     private fun normalizedMask(bitmap: Bitmap): FloatArray {
         val width = bitmap.width
         val height = bitmap.height
@@ -142,17 +126,6 @@ class LamaInpaintEngine @Inject constructor(
     private fun maskToBitmap(mask: BooleanArray, width: Int, height: Int): Bitmap {
         val pixels = IntArray(width * height) { index ->
             if (mask[index]) Color.WHITE else Color.BLACK
-        }
-        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-    }
-
-    private fun outputToBitmap(values: FloatArray, width: Int, height: Int): Bitmap {
-        val plane = width * height
-        val pixels = IntArray(plane) { index ->
-            val r = values[index].toInt().coerceIn(0, 255)
-            val g = values[plane + index].toInt().coerceIn(0, 255)
-            val b = values[2 * plane + index].toInt().coerceIn(0, 255)
-            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
@@ -192,6 +165,35 @@ class LamaInpaintEngine @Inject constructor(
                 return ((scaled + 7) / 8) * 8
             }
             return round(width) to round(height)
+        }
+
+        /** RGB 0..1f, [1,3,H,W] düz dizi (model 0..1f giriş bekler). */
+        internal fun normalizedImage(bitmap: Bitmap): FloatArray {
+            val width = bitmap.width
+            val height = bitmap.height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val plane = width * height
+            val out = FloatArray(3 * plane)
+            for (i in pixels.indices) {
+                val pixel = pixels[i]
+                out[i] = ((pixel shr 16) and 0xFF) / 255.0f
+                out[plane + i] = ((pixel shr 8) and 0xFF) / 255.0f
+                out[2 * plane + i] = (pixel and 0xFF) / 255.0f
+            }
+            return out
+        }
+
+        /** Model çıktısı 0..1f; piksel başına *255f ile 0..255 ARGB'ye çevrilir. */
+        internal fun outputToBitmap(values: FloatArray, width: Int, height: Int): Bitmap {
+            val plane = width * height
+            val pixels = IntArray(plane) { index ->
+                val r = (values[index] * 255f).roundToInt().coerceIn(0, 255)
+                val g = (values[plane + index] * 255f).roundToInt().coerceIn(0, 255)
+                val b = (values[2 * plane + index] * 255f).roundToInt().coerceIn(0, 255)
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
         }
 
         /**
