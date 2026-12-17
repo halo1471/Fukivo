@@ -1,7 +1,9 @@
-package com.example.panelceviri.data.render
+﻿package com.example.panelceviri.data.render
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.example.panelceviri.data.analysis.TraceScope
+import com.example.panelceviri.data.analysis.TraceSession
 import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.domain.analysis.DetectedBubble
@@ -47,6 +49,7 @@ class RenderPatchGenerator @Inject constructor(
     private val typesetter: Typesetter,
     private val cacheManager: RenderPatchCacheManager,
     private val patchDao: RenderPatchDao,
+    private val traceScope: TraceScope,
 ) {
 
     suspend fun generate(
@@ -72,6 +75,33 @@ class RenderPatchGenerator @Inject constructor(
         typesetWidthOverride: Int? = null,
         fixedFontSizePx: Float? = null,
     ): GeneratedPatch? {
+        val trace = traceScope.current ?: TraceSession.NOOP
+        val pageNumber = bubble.pageIndex + 1
+        val traceId = if (trace.enabled) "p$pageNumber-" + bubble.id.take(10) else ""
+        fun traceEvent(type: String, fields: Map<String, Any?>) {
+            if (trace.enabled) trace.event(pageNumber, type, traceId = traceId, fields = fields)
+        }
+        val ineligibleReason = RenderEligibility.ineligibilityReason(
+            bubble,
+            settings.translateSfx,
+            settings.replaceSfx,
+            settings.translateFreeText,
+        )
+        traceEvent(
+            "render_eligibility",
+            mapOf(
+                "bubbleId" to bubble.id,
+                "box" to bubble.box,
+                "effectiveType" to bubble.effectiveType.name,
+                "storedType" to bubble.type.name,
+                "isIgnored" to bubble.isIgnored,
+                "translateSfx" to settings.translateSfx,
+                "replaceSfx" to settings.replaceSfx,
+                "translateFreeText" to settings.translateFreeText,
+                "eligible" to (ineligibleReason == null),
+                "reason" to ineligibleReason,
+            ),
+        )
         if (!RenderEligibility.isEligible(
                 bubble,
                 settings.translateSfx,
@@ -82,15 +112,77 @@ class RenderPatchGenerator @Inject constructor(
             return null
         }
         val text = textOverride ?: RenderEligibility.displayText(bubble)
+        traceEvent(
+            "render_display_text",
+            mapOf(
+                "textOverride" to textOverride,
+                "translateOverride" to bubble.translateOverride,
+                "translatedText" to bubble.translatedText,
+                "ocrText" to bubble.ocrText,
+                "ocrRawText" to bubble.ocrRawText,
+                "displayText" to text,
+                "hasDisplayText" to RenderEligibility.hasDisplayText(bubble),
+                "isTranslationManual" to bubble.isTranslationManual,
+            ),
+        )
         val patchKey = if (stitchGroupId != null) {
             RenderPatch.stitchKey(stitchGroupId, bubble.pageIndex)
         } else {
             RenderPatch.bubbleKey(bubble.id)
         }
         // Hash'i güncel disk yaması varsa inpaint atlanır (kaydırma akıcılığı).
-        tryDiskPatch(bubble, settings, text, patchKey)?.let { return it }
+        tryDiskPatch(bubble, settings, text, patchKey)?.let {
+            traceEvent("render_disk_cache_hit", mapOf("patchKey" to patchKey, "inputHash" to it.patch.inputHash))
+            return it
+        }
         val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
-        val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: return null
+        val inpainted = inpainter.inpaint(bubble.pagePath, bubble, forced) ?: run {
+            traceEvent("render_inpaint_failed", mapOf("forcedMethod" to forced.name))
+            return null
+        }
+        val core = inpainted.core
+        traceEvent(
+            "inpaint_core_flags",
+            mapOf(
+                "method" to inpainted.method.name,
+                "dominantBg" to String.format(java.util.Locale.US, "%08X", inpainted.dominantBg),
+                "cropRect" to inpainted.cropRect,
+                "targetRect" to inpainted.targetRect,
+                "shape" to inpainted.shape.name,
+                "carvedCorner" to inpainted.carvedCorner,
+                "enclosedRegion" to core?.enclosedRegion,
+                "effectiveEnclosed" to core?.effectiveEnclosed,
+                "floodActive" to core?.floodActive,
+                "leakedIntoRect" to core?.leakedIntoRect,
+                "ignoreRectExterior" to core?.ignoreRectExterior,
+                "frameLike" to core?.frameLike,
+                "bubbleRect" to core?.bubbleRect,
+                "glyphCount" to core?.glyphCount,
+                "wallCount" to core?.wallCount,
+                "maskCount" to core?.maskCount,
+            ),
+        )
+        if (trace.enabled) {
+            trace.saveBitmap(pageNumber, traceId, "patch", inpainted.patchBitmap)
+            trace.saveBitmap(pageNumber, traceId, "clean_mask", inpainted.maskBitmap)
+            val wall = core?.wallMask
+            if (wall != null) {
+                val w = inpainted.patchBitmap.width
+                val h = inpainted.patchBitmap.height
+                if (wall.size == w * h) {
+                    val wallBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    try {
+                        val pixels = IntArray(w * h) { index ->
+                            if (wall[index]) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+                        }
+                        wallBitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+                        trace.saveBitmap(pageNumber, traceId, "wall_mask", wallBitmap)
+                    } finally {
+                        wallBitmap.recycle()
+                    }
+                }
+            }
+        }
         val typeset = if (!text.isNullOrBlank()) {
             val pageScale = pageScaleFor(bubble.pagePath)
             typesetter.layout(

@@ -59,14 +59,25 @@ object BubbleLeakGuard {
 
     fun edgeBandPx(pageHeight: Int): Int = max(4, (pageHeight * 0.005f).roundToInt())
 
+    /** Salt-okuma sızıntı teşhisi; varsayılan null. */
+    fun interface LeakTraceObserver {
+        fun onLeakTrace(bubble: DetectedBubble, bandPx: Int, eliminated: Boolean)
+    }
+
     /**
      * Dilim kenar bandına sızan ince şeritleri eler: iç dilim kenarına değen
      * ve bant yüksekliğinden ince kutular kesilmiş parça artığı sayılır.
      */
-    fun filterEdgeBandLeaks(boxes: List<DetectedBubble>, pageHeight: Int): List<DetectedBubble> {
+    fun filterEdgeBandLeaks(
+        boxes: List<DetectedBubble>,
+        pageHeight: Int,
+        observer: LeakTraceObserver? = null,
+    ): List<DetectedBubble> {
         val band = edgeBandPx(pageHeight)
         return boxes.filter { bubble ->
-            !(bubble.touchesInternalEdge && bubble.box.height <= band)
+            val leak = bubble.touchesInternalEdge && bubble.box.height <= band
+            observer?.onLeakTrace(bubble, band, leak)
+            !leak
         }
     }
 

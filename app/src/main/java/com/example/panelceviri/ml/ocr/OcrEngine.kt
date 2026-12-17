@@ -9,6 +9,8 @@ data class OcrResult(
     val confidence: Float?,
     val maxLineAngleDeg: Float = 0f,
     val maxLineHeightPx: Int = 0,
+    /** AUTO modda seçilen script (teşhis için; davranışa etkisi yok). */
+    val script: String? = null,
 ) {
     val isLowConfidence: Boolean get() = confidence != null && confidence < LOW_CONFIDENCE_THRESHOLD
     val isEffectivelyEmpty: Boolean get() = text.isBlank() || (confidence != null && confidence < 0.35f)

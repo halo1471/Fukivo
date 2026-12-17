@@ -20,16 +20,27 @@ object RenderEligibility {
         translateSfx: Boolean,
         replaceSfx: Boolean,
         translateFreeText: Boolean = false,
-    ): Boolean {
-        if (bubble.isIgnored) return false
+    ): Boolean = ineligibilityReason(bubble, translateSfx, replaceSfx, translateFreeText) == null
+
+    /**
+     * [isEligible] ile aynı kararın ret nedeni (teşhis için; davranışı değiştirmez).
+     * null = uygun.
+     */
+    fun ineligibilityReason(
+        bubble: DetectedBubble,
+        translateSfx: Boolean,
+        replaceSfx: Boolean,
+        translateFreeText: Boolean = false,
+    ): String? {
+        if (bubble.isIgnored) return "ignored"
         if (bubble.effectiveType == BubbleType.SFX && !(translateSfx && replaceSfx)) {
-            return false
+            return "sfx_disabled"
         }
         // Baloncuk dışı serbest yazı: varsayılan kapalı.
         if (bubble.effectiveType == BubbleType.FREE_TEXT && !translateFreeText) {
-            return false
+            return "free_text_disabled"
         }
-        return true
+        return null
     }
 
     /** Metin içermeyen kutu da temizlenebilir; yerleştirme metni yoksa yalnızca temizleme yapılır. */

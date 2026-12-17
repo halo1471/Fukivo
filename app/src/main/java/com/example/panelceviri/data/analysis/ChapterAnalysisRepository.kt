@@ -1,4 +1,4 @@
-package com.example.panelceviri.data.analysis
+﻿package com.example.panelceviri.data.analysis
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -21,6 +21,7 @@ import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
 import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.domain.analysis.AnalysisProgress
 import com.example.panelceviri.domain.analysis.BoundaryStitchScorer
+import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
 import com.example.panelceviri.domain.analysis.BubbleId
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
@@ -120,6 +121,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val renderPatchDao: RenderPatchDao,
     private val renderPatchCache: RenderPatchCacheManager,
     private val translationCacheStore: com.example.panelceviri.data.translation.TranslationCacheStore,
+    private val analysisTrace: AnalysisTrace,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -282,6 +284,7 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZING)
         var completedPages = 0
+        val trace = analysisTrace.startRun(batchId = "chapter-$chapterId")
         try {
             onProgress(AnalysisProgress(chapterId, STAGE_ANALYZING, 0, 0, pages.size))
             val resolvedHeights = mutableMapOf<Int, Int>()
@@ -295,6 +298,7 @@ class ChapterAnalysisRepository @Inject constructor(
                     pageIndex = page.index,
                     pageWidthInput = page.width,
                     pageHeightInput = resolvedH,
+                    trace = trace,
                 )
                 completedPages += 1
                 val percent = (completedPages * 100 / pages.size).coerceIn(0, 100)
@@ -302,7 +306,7 @@ class ChapterAnalysisRepository @Inject constructor(
                     AnalysisProgress(chapterId, STAGE_ANALYZING, percent, completedPages, pages.size),
                 )
             }
-            stitchChapter(chapterId, resolvedHeights)
+            stitchChapter(chapterId, resolvedHeights, trace = trace)
             chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
             onProgress(
                 AnalysisProgress(chapterId, STAGE_DONE, 100, pages.size, pages.size),
@@ -326,6 +330,8 @@ class ChapterAnalysisRepository @Inject constructor(
                 ),
             )
             throw throwable
+        } finally {
+            withContext(NonCancellable) { analysisTrace.endRun(trace) }
         }
     }
 
@@ -336,15 +342,20 @@ class ChapterAnalysisRepository @Inject constructor(
         pageWidth: Int,
         pageHeight: Int,
     ): PageAnalysisResult {
-        val result = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight)
-        if (chapterId != null) {
-            val resolvedHeights = pageDao.getByChapter(chapterId).associate { page ->
-                val (_, height) = resolveDimensions(page.originalPath, page.width, page.height)
-                page.index to height
+        val trace = analysisTrace.startRun(batchId = "page-$pageIndex")
+        try {
+            val result = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight, trace)
+            if (chapterId != null) {
+                val resolvedHeights = pageDao.getByChapter(chapterId).associate { page ->
+                    val (_, height) = resolveDimensions(page.originalPath, page.width, page.height)
+                    page.index to height
+                }
+                stitchChapter(chapterId, resolvedHeights, trace = trace)
             }
-            stitchChapter(chapterId, resolvedHeights)
+            return result
+        } finally {
+            withContext(NonCancellable) { analysisTrace.endRun(trace) }
         }
-        return result
     }
 
     private suspend fun analyzePageInternal(
@@ -353,7 +364,9 @@ class ChapterAnalysisRepository @Inject constructor(
         pageIndex: Int,
         pageWidthInput: Int,
         pageHeightInput: Int,
+        trace: TraceSession = TraceSession.NOOP,
     ): PageAnalysisResult = withContext(Dispatchers.Default) {
+        val pageNumber = pageIndex + 1
         val startedAt = System.currentTimeMillis()
         val (pageWidth, pageHeight) = resolveDimensions(pagePath, pageWidthInput, pageHeightInput)
 
@@ -460,13 +473,37 @@ class ChapterAnalysisRepository @Inject constructor(
         // Sınıf-1 kutuları ONNX_TEXT olarak işaretlenir (Room şeması değişmez).
         val preferred = DetectionPostProcessor.preferTextBubbleRegions(
             collected.map { (bubble, raw) -> bubble to raw },
+            observer = detectionObserver(trace, pageNumber),
         ) { raw -> raw.onnxClassIndex }
 
         // Aynı sayfa içi dilim dikişi: üst üste binen dilimlerdeki aynı kutu
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
-        val merged = mergeSliceDuplicates(preferred.map { it.first }, pageHeight)
-        val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(merged, pageHeight)
-        val postProcessed = DetectionPostProcessor.postProcess(withoutLeaks, pageWidth, pageHeight)
+        val merged = mergeSliceDuplicates(preferred.map { it.first }, pageHeight, trace, pageNumber)
+        val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(
+            merged,
+            pageHeight,
+            observer = BubbleLeakGuard.LeakTraceObserver { bubble, band, eliminated ->
+                trace.event(
+                    pageNumber,
+                    "edge_band_leak",
+                    traceId = bubble.traceIdFor(pageNumber),
+                    fields = mapOf(
+                        "bubbleId" to bubble.id,
+                        "box" to bubble.box,
+                        "bandPx" to band,
+                        "touchesInternalEdge" to bubble.touchesInternalEdge,
+                        "eliminated" to eliminated,
+                        "reason" to if (eliminated) "internal_edge_thin_strip" else null,
+                    ),
+                )
+            },
+        )
+        val postProcessed = DetectionPostProcessor.postProcess(
+            withoutLeaks,
+            pageWidth,
+            pageHeight,
+            observer = detectionObserver(trace, pageNumber),
+        )
 
         val withoutManualOverlaps = postProcessed.filter { candidate ->
             manualPreserved.none { manual ->
@@ -519,6 +556,27 @@ class ChapterAnalysisRepository @Inject constructor(
         >()
         val lobeParents = mutableListOf<Pair<DetectedBubble, List<DetectedBubble>>>()
         for (candidate in withoutManualOverlaps) {
+            val candidateTraceId = candidate.traceIdFor(pageNumber)
+            if (trace.enabled) {
+                // hintsInside kararı: her ipucu için kapsama ve eşik sonucu.
+                for ((hintBox, raw) in rescueHints) {
+                    trace.event(
+                        pageNumber,
+                        "hints_inside",
+                        traceId = candidateTraceId,
+                        fields = mapOf(
+                            "candidateId" to candidate.id,
+                            "candidateBox" to candidate.box,
+                            "candidateSource" to candidate.detectionSource.name,
+                            "hintBox" to hintBox,
+                            "coverageBy" to hintBox.coverageBy(candidate.box),
+                            "threshold" to 0.65f,
+                            "inside" to (hintBox.coverageBy(candidate.box) >= 0.65f),
+                            "hintText" to raw.textHint,
+                        ),
+                    )
+                }
+            }
             if (candidate.detectionSource == DetectionSource.ONNX_TEXT) {
                 expanded += candidate
                 val hints = hintsInside(candidate.box)
@@ -536,15 +594,37 @@ class ChapterAnalysisRepository @Inject constructor(
                 expanded += candidate
                 continue
             }
-            val unions = DetectionPolicy.groupHintBoxes(hints.map { it.first })
+            val unions = DetectionPolicy.groupHintBoxes(
+                hints.map { it.first },
+                observer = hintGroupObserver(trace, pageNumber, candidateTraceId),
+            )
             val byUnion = unions.map { union ->
                 union to hints.filter { it.first.coverageBy(union) >= 0.9f }
             }
+            trace.event(
+                pageNumber, "lobe_split_input", traceId = candidateTraceId,
+                fields = mapOf(
+                    "candidateId" to candidate.id, "candidateBox" to candidate.box,
+                    "unionCount" to unions.size,
+                    "unions" to unions,
+                    "hints" to hints.map { it.first },
+                ),
+            )
             if (byUnion.size >= 2) {
                 val subs = byUnion.map { (union, _) -> candidate.copy(box = tightBox(union, candidate.box)) }
                 subs.forEachIndexed { index, sub -> hintsByExpandedBox[sub.box] = byUnion[index].second }
                 expanded += subs
                 lobeParents += candidate to subs
+                trace.event(
+                    pageNumber, "lobe_split_output", traceId = candidateTraceId,
+                    fields = mapOf(
+                        "candidateId" to candidate.id,
+                        "lobes" to subs.mapIndexed { index, sub ->
+                            mapOf("box" to sub.box, "hints" to byUnion[index].second.map { it.first })
+                        },
+                        "decision" to "multi_lobe",
+                    ),
+                )
             } else {
                 val union = unions.first()
                 // shortcut: ipucu birleşimi kutunun <%25'i ise ML Kit metni kaçırmış olabilir; daraltma.
@@ -555,6 +635,15 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
                 expanded += candidate.copy(box = tight)
                 hintsByExpandedBox[tight] = byUnion[0].second
+                trace.event(
+                    pageNumber, "lobe_split_output", traceId = candidateTraceId,
+                    fields = mapOf(
+                        "candidateId" to candidate.id,
+                        "tightBox" to tight,
+                        "unionAreaRatio" to (union.area.toFloat() / candidate.box.area.coerceAtLeast(1).toFloat()),
+                        "decision" to if (tight == candidate.box) "keep_parent" else "tighten",
+                    ),
+                )
             }
         }
 
@@ -577,6 +666,8 @@ class ChapterAnalysisRepository @Inject constructor(
                     allBoxes = expanded.map { it.box },
                     withinBudget = System.currentTimeMillis() < deadline,
                     insideHints = hintsByExpandedBox[candidate.box].orEmpty(),
+                    trace = trace,
+                    pageNumber = pageNumber,
                 )
             }
             if (finished == null) continue // kurtarma metni yetersiz/OCR hatası: kutu atılır
@@ -652,7 +743,35 @@ class ChapterAnalysisRepository @Inject constructor(
         allBoxes: List<com.example.panelceviri.domain.analysis.BubbleBox>,
         withinBudget: Boolean,
         insideHints: List<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>> = emptyList(),
+        trace: TraceSession = TraceSession.NOOP,
+        pageNumber: Int = 0,
     ): DetectedBubble? {
+        val traceId = if (trace.enabled) {
+            trace.traceId(pageNumber, BubbleId.stableId(pagePath, candidate.box))
+        } else {
+            ""
+        }
+        fun traceEvent(type: String, fields: Map<String, Any?>) {
+            if (trace.enabled) trace.event(pageNumber, type, traceId = traceId, fields = fields)
+        }
+        traceEvent(
+            "ocr_candidate_input",
+            mapOf(
+                "bubbleId" to candidate.id,
+                "box" to candidate.box,
+                "type" to candidate.type.name,
+                "effectiveType" to candidate.effectiveType.name,
+                "detectionSource" to candidate.detectionSource.name,
+                "score" to candidate.score,
+                "touchesTop" to candidate.touchesTop,
+                "touchesBottom" to candidate.touchesBottom,
+                "touchesInternalEdge" to candidate.touchesInternalEdge,
+                "hasBubbleRegion" to candidate.hasBubbleRegion,
+                "hintText" to hint?.textHint,
+                "hintBox" to hint?.box,
+                "insideHints" to insideHints.map { it.first },
+            ),
+        )
         var rawText: String
         val confidence: Float?
         var maxAngle = hint?.maxLineAngleDeg ?: 0f
@@ -680,6 +799,16 @@ class ChapterAnalysisRepository @Inject constructor(
             rawText = hint.textHint
             confidence = null
             regionPoints = null
+            traceEvent(
+                "ocr_path",
+                mapOf(
+                    "path" to "fast_hint",
+                    "hintText" to hint.textHint,
+                    "reason" to "fallback_hint_without_digit_suspicion",
+                    "padding" to null,
+                    "cropSize" to null,
+                ),
+            )
         } else {
             val ocrPadding = if (candidate.detectionSource == DetectionSource.ONNX_TEXT ||
                 candidate.detectionSource == DetectionSource.ONNX
@@ -691,11 +820,44 @@ class ChapterAnalysisRepository @Inject constructor(
             val padded = BubbleLeakGuard.clampPaddingAgainstNeighbors(
                 candidate.box, allBoxes, pageWidth, pageHeight, paddingFraction = ocrPadding,
             )
+            traceEvent(
+                "ocr_path",
+                mapOf(
+                    "path" to "crop",
+                    "padding" to ocrPadding,
+                    "paddedBox" to padded,
+                    "reason" to when {
+                        hint?.textHint == null -> "no_hint_text"
+                        hintSuspicious -> "hint_digit_suspicious"
+                        else -> "onnx_source"
+                    },
+                ),
+            )
+            // Ham aday kırpımı ve padding'li kırpım (yalnız detaylı sayfalarda dosyaya yazılır).
+            if (trace.enabled && trace.isDetailed(pageNumber)) {
+                sliceProcessor.crop(pagePath, candidate.box)?.let { rawCrop ->
+                    try {
+                        trace.saveBitmap(pageNumber, traceId, "raw_crop", rawCrop)
+                    } finally {
+                        recycleOwned(rawCrop)
+                    }
+                }
+            }
             val crop = sliceProcessor.crop(pagePath, padded) ?: Bitmap.createBitmap(
                 padded.width.coerceAtLeast(32),
                 padded.height.coerceAtLeast(32),
                 Bitmap.Config.ARGB_8888,
             )
+            traceEvent(
+                "ocr_crop",
+                mapOf(
+                    "cropWidth" to crop.width,
+                    "cropHeight" to crop.height,
+                    "paddedWidth" to padded.width,
+                    "paddedHeight" to padded.height,
+                ),
+            )
+            trace.saveBitmap(pageNumber, traceId, "padded", crop)
             var plainCopy: Bitmap? = null
             try {
                 val scaleX = if (padded.width > 0) crop.width.toFloat() / padded.width else 1f
@@ -757,9 +919,21 @@ class ChapterAnalysisRepository @Inject constructor(
                     val whitePaint = Paint().apply { color = Color.WHITE }
                     for (neighbor in allBoxes) {
                         if (neighbor == candidate.box) continue
-                        if (candidate.box.iouWith(neighbor) >= 0.50f ||
-                            candidate.box.intersectionOverSmallerArea(neighbor) >= 0.70f
-                        ) continue
+                        val neighborIou = candidate.box.iouWith(neighbor)
+                        val neighborIoa = candidate.box.intersectionOverSmallerArea(neighbor)
+                        if (neighborIou >= 0.50f || neighborIoa >= 0.70f) {
+                            traceEvent(
+                                "neighbor_mask",
+                                mapOf(
+                                    "neighbor" to neighbor,
+                                    "iou" to neighborIou,
+                                    "ioa" to neighborIoa,
+                                    "applied" to false,
+                                    "reason" to "iou_050_or_ioa_070_exempt",
+                                ),
+                            )
+                            continue
+                        }
                         val expandedNeighbor = neighbor.copy(
                             left = neighbor.left - 2,
                             top = neighbor.top - 2,
@@ -770,10 +944,24 @@ class ChapterAnalysisRepository @Inject constructor(
                         val interT = maxOf(padded.top, expandedNeighbor.top)
                         val interR = minOf(padded.right, expandedNeighbor.right)
                         val interB = minOf(padded.bottom, expandedNeighbor.bottom)
-                        if (interR <= interL || interB <= interT) continue
+                        if (interR <= interL || interB <= interT) {
+                            traceEvent(
+                                "neighbor_mask",
+                                mapOf(
+                                    "neighbor" to neighbor,
+                                    "iou" to neighborIou,
+                                    "ioa" to neighborIoa,
+                                    "applied" to false,
+                                    "reason" to "no_padded_intersection",
+                                ),
+                            )
+                            continue
+                        }
                         val originalOverlap = candidate.box.intersectionAreaWith(neighbor) > 0L
                         val interArea = (interR - interL).toFloat() * (interB - interT).toFloat()
                         val neighArea = neighbor.area.coerceAtLeast(1).toFloat()
+                        var applied = false
+                        var skipReason: String? = null
                         if (!originalOverlap || interArea / neighArea > interArea / candArea) {
                             val cx0 = ((interL - padded.left) * scaleX).toInt().coerceIn(0, crop.width)
                             val cy0 = ((interT - padded.top) * scaleY).toInt().coerceIn(0, crop.height)
@@ -782,10 +970,28 @@ class ChapterAnalysisRepository @Inject constructor(
                             if (cx1 > cx0 && cy1 > cy0) {
                                 val c = maskCanvas ?: Canvas(crop).also { maskCanvas = it }
                                 c.drawRect(cx0.toFloat(), cy0.toFloat(), cx1.toFloat(), cy1.toFloat(), whitePaint)
+                                applied = true
+                            } else {
+                                skipReason = "empty_local_rect"
                             }
+                        } else {
+                            skipReason = "neighbor_share_not_larger"
                         }
+                        traceEvent(
+                            "neighbor_mask",
+                            mapOf(
+                                "neighbor" to neighbor,
+                                "iou" to neighborIou,
+                                "ioa" to neighborIoa,
+                                "originalOverlap" to originalOverlap,
+                                "applied" to applied,
+                                "reason" to skipReason,
+                                "intersectionPx" to (interR - interL) * (interB - interT),
+                            ),
+                        )
                     }
                 }
+                trace.saveBitmap(pageNumber, traceId, "neighbor_masked", crop)
 
                 // Kenar maskesi izole: hata OCR'ı engellemez. Maske yalnız hedef
                 // dikdörtgeninin DIŞINDA boyanır; kenara değen harf silinmez.
@@ -795,6 +1001,7 @@ class ChapterAnalysisRepository @Inject constructor(
                         Log.w(TAG, "Kenar maskesi atlandı (kırpım OCR'ı engellenmez)", throwable)
                     }
                 plainCopy = copyBitmapSafe(crop)
+                trace.saveBitmap(pageNumber, traceId, "plain_copy", crop)
 
                 var regionPagePoints: List<Pair<Int, Int>>? = null
                 if (candidate.effectiveType == BubbleType.BUBBLE) {
@@ -811,6 +1018,22 @@ class ChapterAnalysisRepository @Inject constructor(
                                 (padded.top + if (scaleY > 0f) y / scaleY else y.toFloat()).toInt()
                         }
                     }
+                    traceEvent(
+                        "region_expand",
+                        mapOf(
+                            "attempted" to true,
+                            "regionFound" to (region != null),
+                            "hasWhiteOutline" to region?.hasWhiteOutline,
+                            "pointCount" to region?.points?.size,
+                            "reason" to if (region == null) "contour_rejected_or_edge" else null,
+                        ),
+                    )
+                } else {
+                    traceEvent(
+                        "region_expand",
+                        mapOf("attempted" to false, "reason" to "not_bubble_type",
+                            "effectiveType" to candidate.effectiveType.name),
+                    )
                 }
                 regionPoints = regionPagePoints
 
@@ -824,25 +1047,64 @@ class ChapterAnalysisRepository @Inject constructor(
                             Log.w(TAG, "Kontur maskesi atlandı (kırpım OCR engellenmez)", throwable)
                         }
                         .getOrDefault(crop)
+                        .also { masked ->
+                            traceEvent(
+                                "contour_mask",
+                                mapOf("applied" to true, "sameBitmap" to (masked === crop)),
+                            )
+                            trace.saveBitmap(pageNumber, traceId, "contour_masked", masked)
+                        }
                 } else {
+                    traceEvent(
+                        "contour_mask",
+                        mapOf("applied" to false, "reason" to "no_region_points"),
+                    )
                     crop
                 }
                 try {
                     // Recycle edilmiş bitmap ML Kit'e gidemez; güvenli kopya alınır.
                     val safeOcrBitmap = if (ocrBitmap.isRecycled) copyBitmapSafe(ocrBitmap) else ocrBitmap
+                    trace.saveBitmap(pageNumber, traceId, "final_to_mlkit", safeOcrBitmap)
                     var result = ocrEngine.recognize(safeOcrBitmap, sourceLang)
+                    traceEvent(
+                        "ocr_first_pass",
+                        mapOf(
+                            "text" to result.text,
+                            "confidence" to result.confidence,
+                            "lowConfidence" to result.isLowConfidence,
+                            "effectivelyEmpty" to result.isEffectivelyEmpty,
+                            "script" to result.script,
+                            "maxLineAngleDeg" to result.maxLineAngleDeg,
+                            "maxLineHeightPx" to result.maxLineHeightPx,
+                        ),
+                    )
                     if ((OcrSecondPassSelector.needsSecondPass(result) || hintSuspicious) && withinBudget) {
-                        result = secondPass(safeOcrBitmap, sourceLang, result)
+                        result = secondPass(safeOcrBitmap, sourceLang, result, trace, traceId, pageNumber)
+                        traceEvent(
+                            "ocr_second_pass_selected",
+                            mapOf("text" to result.text, "confidence" to result.confidence, "script" to result.script),
+                        )
+                    } else {
+                        traceEvent(
+                            "ocr_second_pass_skipped",
+                            mapOf(
+                                "needsSecondPass" to OcrSecondPassSelector.needsSecondPass(result),
+                                "hintSuspicious" to hintSuspicious,
+                                "withinBudget" to withinBudget,
+                            ),
+                        )
                     }
                     // Kontur maskesi metni yuttuysa maskesiz düz kırpımda tek hızlı
                     // yedek geçiş (bütçeye takılmaz). Düşük güvende çalışmaz: sızmış
                     // komşu metni temiz kontur sonucunu ezmesin.
                     if (result.isEffectivelyEmpty) {
                         plainCopy?.takeIf { !it.isRecycled }?.let { plain ->
+                            trace.saveBitmap(pageNumber, traceId, "empty_fallback_plain", plain)
                             var fallback = ocrEngine.recognize(plain, sourceLang)
                             if (fallback.isEffectivelyEmpty) {
                                 val paddedPlain = OcrVariants.paddedWhite(plain, 24)
                                 try {
+                                    trace.saveBitmap(pageNumber, traceId, "empty_fallback_padded", paddedPlain)
                                     val paddedResult = ocrEngine.recognize(paddedPlain, sourceLang)
                                     fallback = OcrSecondPassSelector.chooseBest(listOf(fallback, paddedResult))
                                         ?: fallback
@@ -851,18 +1113,49 @@ class ChapterAnalysisRepository @Inject constructor(
                                 }
                             }
                             if (fallback.isEffectivelyEmpty && withinBudget) {
-                                fallback = secondPass(plain, sourceLang, fallback)
+                                fallback = secondPass(plain, sourceLang, fallback, trace, traceId, pageNumber)
                             }
                             result = OcrSecondPassSelector.chooseBest(listOf(result, fallback)) ?: result
+                            traceEvent(
+                                "ocr_empty_fallback_selected",
+                                mapOf(
+                                    "fallbackText" to fallback.text,
+                                    "fallbackConfidence" to fallback.confidence,
+                                    "chosenText" to result.text,
+                                    "chosenConfidence" to result.confidence,
+                                ),
+                            )
                         }
                     }
                     // Eğik yazı (kartvizit/tabela): -açı kadar döndürüp tekrar oku.
                     if (kotlin.math.abs(result.maxLineAngleDeg) >= 10f && withinBudget) {
                         val deskewSource = plainCopy?.takeIf { !it.isRecycled } ?: safeOcrBitmap
-                        val deskewed = recognizeDeskewed(deskewSource, sourceLang, result.maxLineAngleDeg)
+                        val deskewed = recognizeDeskewed(
+                            deskewSource, sourceLang, result.maxLineAngleDeg, trace, traceId, pageNumber,
+                        )
                         if (deskewed != null) {
+                            val before = result
                             result = OcrSecondPassSelector.chooseBest(listOf(result, deskewed)) ?: result
+                            traceEvent(
+                                "ocr_deskew_selected",
+                                mapOf(
+                                    "angleDeg" to before.maxLineAngleDeg,
+                                    "deskewedText" to deskewed.text,
+                                    "deskewedConfidence" to deskewed.confidence,
+                                    "chosenText" to result.text,
+                                    "chosenConfidence" to result.confidence,
+                                ),
+                            )
                         }
+                    } else {
+                        traceEvent(
+                            "ocr_deskew_skipped",
+                            mapOf(
+                                "angleDeg" to result.maxLineAngleDeg,
+                                "withinBudget" to withinBudget,
+                                "reason" to if (withinBudget) "angle_below_10" else "budget",
+                            ),
+                        )
                     }
                     rawText = result.text
                     confidence = result.confidence
@@ -878,6 +1171,16 @@ class ChapterAnalysisRepository @Inject constructor(
         }
 
         var cleaned = OcrTextCleaner.clean(rawText)
+        traceEvent(
+            "ocr_text_cleaned",
+            mapOf(
+                "rawText" to rawText,
+                "cleaned" to cleaned,
+                "changed" to (cleaned != rawText),
+                "rawLength" to rawText.length,
+                "cleanedLength" to cleaned.length,
+            ),
+        )
         // OCR hâlâ boşsa baloncuk içindeki ML Kit bloğu metni yedektir.
         // Önce örtüşen dilim ipuçları geometrik NMS ile tekilleştirilir (yarım dilim
         // bloğu tam bloğun yanına eklenip aynı satırları 2 kez üretmesin).
@@ -900,7 +1203,19 @@ class ChapterAnalysisRepository @Inject constructor(
                 .distinctBy { it.trim().lowercase() }
                 .joinToString("\n")
             val hintCleaned = OcrTextCleaner.clean(hintText)
-            if (DetectionPolicy.isRescueTextPlausible(hintCleaned, sourceLang)) {
+            val plausible = DetectionPolicy.isRescueTextPlausible(hintCleaned, sourceLang)
+            traceEvent(
+                "ocr_hint_rescue",
+                mapOf(
+                    "hintCount" to insideHints.size,
+                    "dedupedCount" to dedupedHints.size,
+                    "hintText" to hintText,
+                    "hintCleaned" to hintCleaned,
+                    "plausible" to plausible,
+                    "used" to plausible,
+                ),
+            )
+            if (plausible) {
                 cleaned = hintCleaned
                 rawText = hintText
                 maxAngle = maxOf(maxAngle, dedupedHints.maxOfOrNull { it.second.maxLineAngleDeg } ?: 0f)
@@ -910,6 +1225,7 @@ class ChapterAnalysisRepository @Inject constructor(
         if (candidate.detectionSource == DetectionSource.MLKIT_RESCUE &&
             !DetectionPolicy.isRescueTextPlausible(cleaned, sourceLang)
         ) {
+            traceEvent("candidate_rejected", mapOf("reason" to "rescue_text_implausible", "cleaned" to cleaned))
             return null
         }
         // Metinsiz (boş dilim kenarı şeritleri dahil) veya yalnızca noktalama/tepki
@@ -917,11 +1233,24 @@ class ChapterAnalysisRepository @Inject constructor(
         // Sayfa sınırındaki güçlü BUBBLE yarımı metinsiz de tutulur: stitchChapter
         // birleşim şeridinde bütün okur, hiçbir dikişe girmezse temizlenir.
         if (!candidate.isManual) {
-            if (DetectionPolicy.isPunctuationOnly(cleaned)) return null
+            if (DetectionPolicy.isPunctuationOnly(cleaned)) {
+                traceEvent("candidate_rejected", mapOf("reason" to "punctuation_only", "cleaned" to cleaned))
+                return null
+            }
             if (cleaned.isBlank()) {
                 val edgeHalfBubble = (candidate.touchesTop || candidate.touchesBottom) &&
                     candidate.effectiveType == BubbleType.BUBBLE &&
                     candidate.score >= DetectionPolicy.PRIMARY_CONFIDENCE
+                traceEvent(
+                    "candidate_blank",
+                    mapOf(
+                        "keptAsEdgeHalfBubble" to edgeHalfBubble,
+                        "touchesTop" to candidate.touchesTop,
+                        "touchesBottom" to candidate.touchesBottom,
+                        "effectiveType" to candidate.effectiveType.name,
+                        "score" to candidate.score,
+                    ),
+                )
                 if (!edgeHalfBubble) return null
             }
         }
@@ -957,6 +1286,19 @@ class ChapterAnalysisRepository @Inject constructor(
         )
         val finalType = SfxClassifier.classify(candidate.effectiveType, evidence)
         val lowConfidence = confidence?.let { it < OcrResult.LOW_CONFIDENCE_THRESHOLD } ?: cleaned.isBlank()
+        traceEvent(
+            "sfx_classify",
+            mapOf(
+                "inputType" to candidate.effectiveType.name,
+                "finalType" to finalType.name,
+                "regionPresent" to regionPresent,
+                "enclosedByBubble" to enclosedByBubble,
+                "sfxCandidate" to sfxCandidate,
+                "maxAngle" to maxAngle,
+                "maxLineHeight" to maxLineHeight,
+                "text" to cleaned,
+            ),
+        )
 
         // Arka plan filtresi: ipucu varlığı tek başına "bölge kanıtı" değildir;
         // yalnız gerçek kontur doğrulaması (adayın kendi bölgesi veya genişletme
@@ -967,13 +1309,89 @@ class ChapterAnalysisRepository @Inject constructor(
             .maxByOrNull { it.second.fgSaturation ?: 0f }?.second
 
         val contactPrint = !candidate.isManual && OcrTextCleaner.containsContactPrint(rawText)
+        val storedType = when {
+            finalType == BubbleType.SFX -> BubbleType.SFX
+            contactPrint -> BubbleType.FREE_TEXT
+            else -> candidate.type
+        }
+        var bgByHint = false
+        var bgByCrop = false
+        val bgIgnored = run {
+            fun ignoredBy(
+                variance: Float?, saturation: Float?, lum: Float?, fgSat: Float?,
+            ) = DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = contourVerified,
+                bgVariance = variance,
+                bgSaturation = saturation,
+                boxWidth = candidate.box.width,
+                boxHeight = candidate.box.height,
+                bgLum = lum,
+                fgSaturation = fgSat,
+                pageWidthPx = pageWidth,
+                maxLineHeightPx = maxLineHeight,
+            )
+            val byHint = statsHint?.let {
+                ignoredBy(it.bgVariance, it.bgSaturation, it.bgLum, it.fgSaturation)
+            } ?: false
+            val byCrop = if (cropBgVariance != null || cropFgSaturation != null) {
+                ignoredBy(
+                    cropBgVariance, cropBgSaturation,
+                    cropInsideLum ?: cropBgLum, cropFgSaturation,
+                )
+            } else {
+                false
+            }
+            bgByHint = byHint
+            bgByCrop = byCrop
+            (byHint || byCrop).also { ignored ->
+                if (ignored && !candidate.isIgnored) {
+                    Log.d(
+                        SFX_TAG,
+                        "bg-dekor elendi: box=${candidate.box} region=$contourVerified " +
+                            "bgLum=${statsHint?.bgLum ?: cropBgLum} " +
+                            "bgVar=${statsHint?.bgVariance ?: cropBgVariance} " +
+                            "bgSat=${statsHint?.bgSaturation ?: cropBgSaturation} " +
+                            "fgSat=${statsHint?.fgSaturation ?: cropFgSaturation} " +
+                            "lineH=$maxLineHeight pageW=$pageWidth",
+                    )
+                }
+            }
+        }
+        val finalIgnored = candidate.isIgnored || bgIgnored
+        traceEvent(
+            "candidate_output",
+            mapOf(
+                "firstType" to candidate.type.name,
+                "effectiveTypeBefore" to candidate.effectiveType.name,
+                "finalType" to finalType.name,
+                "storedType" to storedType.name,
+                "contactPrint" to contactPrint,
+                "contourVerified" to contourVerified,
+                "statsSource" to when {
+                    hint != null -> "hint"
+                    statsHint != null -> "inside_hint"
+                    else -> "crop"
+                },
+                "bgByHint" to bgByHint,
+                "bgByCrop" to bgByCrop,
+                "bgIgnored" to bgIgnored,
+                "candidateWasIgnored" to candidate.isIgnored,
+                "finalIgnored" to finalIgnored,
+                "ignoreReason" to when {
+                    candidate.isIgnored -> "previous_stage"
+                    bgIgnored -> "background_decorative_text"
+                    else -> null
+                },
+                "lowConfidence" to lowConfidence,
+                "confidence" to confidence,
+                "ocrText" to cleaned,
+                "ocrRawText" to rawText,
+                "regionPointsCount" to regionPoints?.size,
+            ),
+        )
         return candidate.copy(
             id = BubbleId.stableId(pagePath, candidate.box),
-            type = when {
-                finalType == BubbleType.SFX -> BubbleType.SFX
-                contactPrint -> BubbleType.FREE_TEXT
-                else -> candidate.type
-            },
+            type = storedType,
             manualType = candidate.manualType,
             ocrText = cleaned.ifBlank { null },
             ocrRawText = rawText.ifBlank { null },
@@ -985,45 +1403,7 @@ class ChapterAnalysisRepository @Inject constructor(
             maxLineHeightPx = maxOf(candidate.maxLineHeightPx, maxLineHeight),
             // Arka plan dekoratif/tabela yazısı: kontursuz + dokulu/renkli zeminde yok say.
             // Hem ipucu hem kırpım istatistiği denenir; biri tabela diyorsa elenir.
-            isIgnored = candidate.isIgnored || run {
-                fun ignoredBy(
-                    variance: Float?, saturation: Float?, lum: Float?, fgSat: Float?,
-                ) = DetectionPolicy.shouldIgnoreBackgroundText(
-                    hasBubbleRegion = contourVerified,
-                    bgVariance = variance,
-                    bgSaturation = saturation,
-                    boxWidth = candidate.box.width,
-                    boxHeight = candidate.box.height,
-                    bgLum = lum,
-                    fgSaturation = fgSat,
-                    pageWidthPx = pageWidth,
-                    maxLineHeightPx = maxLineHeight,
-                )
-                val byHint = statsHint?.let {
-                    ignoredBy(it.bgVariance, it.bgSaturation, it.bgLum, it.fgSaturation)
-                } ?: false
-                val byCrop = if (cropBgVariance != null || cropFgSaturation != null) {
-                    ignoredBy(
-                        cropBgVariance, cropBgSaturation,
-                        cropInsideLum ?: cropBgLum, cropFgSaturation,
-                    )
-                } else {
-                    false
-                }
-                (byHint || byCrop).also { ignored ->
-                    if (ignored && !candidate.isIgnored) {
-                        Log.d(
-                            SFX_TAG,
-                            "bg-dekor elendi: box=${candidate.box} region=$contourVerified " +
-                                "bgLum=${statsHint?.bgLum ?: cropBgLum} " +
-                                "bgVar=${statsHint?.bgVariance ?: cropBgVariance} " +
-                                "bgSat=${statsHint?.bgSaturation ?: cropBgSaturation} " +
-                                "fgSat=${statsHint?.fgSaturation ?: cropFgSaturation} " +
-                                "lineH=$maxLineHeight pageW=$pageWidth",
-                        )
-                    }
-                }
-            },
+            isIgnored = finalIgnored,
         )
     }
 
@@ -1064,42 +1444,87 @@ class ChapterAnalysisRepository @Inject constructor(
         source: Bitmap,
         sourceLang: SourceLang,
         angleDeg: Float,
+        trace: TraceSession = TraceSession.NOOP,
+        traceId: String = "",
+        pageNumber: Int = 0,
     ): OcrResult? {
         val rotated = runCatching {
             val matrix = android.graphics.Matrix().apply { postRotate(-angleDeg) }
             Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
         }.getOrNull() ?: return null
         return try {
-            ocrEngine.recognize(rotated, sourceLang)
+            trace.saveBitmap(pageNumber, traceId, "deskew_rotated", rotated)
+            val result = ocrEngine.recognize(rotated, sourceLang)
+            trace.event(
+                pageNumber, "ocr_deskew_variant", traceId = traceId,
+                fields = mapOf(
+                    "angleDeg" to angleDeg,
+                    "text" to result.text,
+                    "confidence" to result.confidence,
+                    "script" to result.script,
+                ),
+            )
+            result
         } finally {
             if (rotated !== source) recycleOwned(rotated)
         }
     }
 
     /** Beyaz padding + ikili eşik + invert varyantlarıyla ikinci geçiş OCR. */
-    private suspend fun secondPass(        source: Bitmap,
+    private suspend fun secondPass(
+        source: Bitmap,
         sourceLang: SourceLang,
         first: OcrResult,
+        trace: TraceSession = TraceSession.NOOP,
+        traceId: String = "",
+        pageNumber: Int = 0,
     ): OcrResult {
         val candidates = mutableListOf(first)
         val pad = (minOf(source.width, source.height) * 0.18f).toInt().coerceAtLeast(8)
         val padded = OcrVariants.paddedWhite(source, pad)
         val variants = mutableListOf<Bitmap>()
+        val variantNames = mutableListOf<String>()
         try {
             variants += padded
+            variantNames += "padded_white"
             variants += OcrVariants.binaryThreshold(padded)
+            variantNames += "binary_threshold"
             variants += OcrVariants.inverted(variants[1])
+            variantNames += "inverted"
             // #53: koyu kırpımda max(R,G,B) invert varyantı (koyu renkli harfler).
             if (OcrVariants.meanLuminance(source) < 140f) {
                 variants += OcrVariants.invertedMaxChannel(padded)
+                variantNames += "inverted_max_channel"
             }
-            for (variant in variants) {
-                candidates += ocrEngine.recognize(variant, sourceLang)
+            variants.forEachIndexed { index, variant ->
+                val result = ocrEngine.recognize(variant, sourceLang)
+                candidates += result
+                trace.event(
+                    pageNumber, "ocr_second_pass_variant", traceId = traceId,
+                    fields = mapOf(
+                        "variant" to variantNames[index],
+                        "text" to result.text,
+                        "confidence" to result.confidence,
+                        "script" to result.script,
+                        "score" to OcrSecondPassSelector.score(result),
+                    ),
+                )
+                trace.saveBitmap(pageNumber, traceId, "variant_${variantNames[index]}", variant)
             }
         } finally {
             variants.forEach { recycleOwned(it) }
         }
-        return OcrSecondPassSelector.chooseBest(candidates) ?: first
+        val chosen = OcrSecondPassSelector.chooseBest(candidates) ?: first
+        trace.event(
+            pageNumber, "ocr_second_pass_chosen", traceId = traceId,
+            fields = mapOf(
+                "chosenText" to chosen.text,
+                "chosenConfidence" to chosen.confidence,
+                "candidateCount" to candidates.size,
+                "variants" to variantNames,
+            ),
+        )
+        return chosen
     }
 
     // ----------------------------------------------------------- dilim birleştirme
@@ -1112,6 +1537,8 @@ class ChapterAnalysisRepository @Inject constructor(
     private fun mergeSliceDuplicates(
         bubbles: List<DetectedBubble>,
         pageHeight: Int,
+        trace: TraceSession = TraceSession.NOOP,
+        pageNumber: Int = 0,
     ): List<DetectedBubble> {
         val seams = PageSlicePlanner.internalSeams(pageHeight)
         val result = mutableListOf<DetectedBubble>()
@@ -1134,6 +1561,17 @@ class ChapterAnalysisRepository @Inject constructor(
                 // 1) Aynı kutunun örtüşen dilimlerdeki tekrar tespiti.
                 //    BUBBLE ile FREE_TEXT/SFX asla körü körüne birleştirilmez.
                 if (sameType && iou >= 0.50f) {
+                    trace.event(
+                        pageNumber, "slice_merge",
+                        traceId = candidate.traceIdFor(pageNumber),
+                        fields = mapOf(
+                            "candidateId" to candidate.id, "candidateBox" to candidate.box,
+                            "againstId" to existing.id, "againstBox" to existing.box,
+                            "iou" to iou, "ioa" to ioa, "sameType" to sameType,
+                            "decision" to "merged", "reason" to "same_type_iou",
+                            "matchedBySeam" to false,
+                        ),
+                    )
                     matchIndex = i
                     matchedBySeam = false
                     break
@@ -1141,6 +1579,17 @@ class ChapterAnalysisRepository @Inject constructor(
                 if (ioa >= 0.80f &&
                     (sameType || DetectionPolicy.priorityRank(existing) >= DetectionPolicy.priorityRank(candidate))
                 ) {
+                    trace.event(
+                        pageNumber, "slice_merge",
+                        traceId = candidate.traceIdFor(pageNumber),
+                        fields = mapOf(
+                            "candidateId" to candidate.id, "candidateBox" to candidate.box,
+                            "againstId" to existing.id, "againstBox" to existing.box,
+                            "iou" to iou, "ioa" to ioa, "sameType" to sameType,
+                            "decision" to "merged", "reason" to "ioa_080",
+                            "matchedBySeam" to false,
+                        ),
+                    )
                     matchIndex = i
                     matchedBySeam = false
                     break
@@ -1158,6 +1607,18 @@ class ChapterAnalysisRepository @Inject constructor(
                         existing.box.top - candidate.box.bottom,
                     )
                     if (horizOverlap >= 0.55f && verticalGap <= 24) {
+                        trace.event(
+                            pageNumber, "slice_merge",
+                            traceId = candidate.traceIdFor(pageNumber),
+                            fields = mapOf(
+                                "candidateId" to candidate.id, "candidateBox" to candidate.box,
+                                "againstId" to existing.id, "againstBox" to existing.box,
+                                "iou" to iou, "ioa" to ioa, "sameType" to sameType,
+                                "decision" to "merged", "reason" to "cross_seam_half",
+                                "horizOverlap" to horizOverlap, "verticalGap" to verticalGap,
+                                "matchedBySeam" to true,
+                            ),
+                        )
                         matchIndex = i
                         matchedBySeam = true
                         break
@@ -1281,7 +1742,11 @@ class ChapterAnalysisRepository @Inject constructor(
      * yarımlar pasife alınır. Yeniden taramada manuel/onaylı dikişler korunur,
      * diğerleri mükerrerlik temizliğiyle yenilenir.
      */
-    suspend fun stitchChapter(chapterId: Long, pageHeights: Map<Int, Int>) {
+    suspend fun stitchChapter(
+        chapterId: Long,
+        pageHeights: Map<Int, Int>,
+        trace: TraceSession = TraceSession.NOOP,
+    ) {
         val bubbles = bubbleDao.getByChapter(chapterId).map { it.toDomain() }
         val existingStitches = stitchDao.getByChapter(chapterId)
             .map { entity -> entity to decodeStitchParts(entity) }
@@ -1306,7 +1771,11 @@ class ChapterAnalysisRepository @Inject constructor(
             .flatMap { (_, parts) -> parts.map { it.bubbleId } }
             .toSet()
 
-        val candidates = BoundaryStitchScorer.findPairs(bubbles, pageHeights)
+        val candidates = BoundaryStitchScorer.findPairs(
+            bubbles,
+            pageHeights,
+            observer = stitchObserver(trace),
+        )
             .filter { candidate ->
                 candidate.lower.id !in preservedPartIds && candidate.upper.id !in preservedPartIds
             }
@@ -1335,6 +1804,31 @@ class ChapterAnalysisRepository @Inject constructor(
                 sourceLang = stitchSourceLang,
             )
             val rawCombined = stripText?.takeIf { it.isNotBlank() } ?: existingCombined
+            val splitWeights = parts.map { it.box.area.toFloat().coerceAtLeast(1f) }
+            trace.event(
+                candidate.lower.pageIndex + 1,
+                "stitch_pair_persist",
+                fields = mapOf(
+                    "groupId" to groupId,
+                    "lowerId" to candidate.lower.id,
+                    "upperId" to candidate.upper.id,
+                    "lowerPage" to candidate.lower.pageIndex,
+                    "upperPage" to candidate.upper.pageIndex,
+                    "score" to candidate.score,
+                    "lowerBox" to candidate.lower.box,
+                    "upperBox" to candidate.upper.box,
+                    "lowerExtendedBox" to lowerBox,
+                    "upperExtendedBox" to upperBox,
+                    "lowerPageHeight" to lowerHeight,
+                    "upperPageHeight" to upperHeight,
+                    "existingCombined" to existingCombined,
+                    "stripOcrText" to stripText,
+                    "rawCombined" to rawCombined,
+                    "combinedOcrText" to OcrTextCleaner.clean(rawCombined),
+                    "splitterWeights" to splitWeights,
+                    "splitterParts" to BoundaryTextSplitter.split(rawCombined, splitWeights),
+                ),
+            )
             val entity = StitchedBubbleEntity(
                 groupId = groupId,
                 chapterId = chapterId,
@@ -1360,6 +1854,11 @@ class ChapterAnalysisRepository @Inject constructor(
             stitchDao.upsert(entity)
         }
         if (passiveIds.isNotEmpty()) {
+            trace.event(
+                0,
+                "stitch_passive_ids",
+                fields = mapOf("passiveIds" to passiveIds.toList()),
+            )
             val byId = bubbles.associateBy { it.id }
             for (id in passiveIds) {
                 val bubble = byId[id] ?: continue
@@ -1368,7 +1867,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
             }
         }
-        discoverSeamStripStitches(chapterId)
+        discoverSeamStripStitches(chapterId, trace)
         // Eşleşmeyen boş otomatik kutular (stitch bulamayan sayfa sınırı
         // yarım baloncukları) DB'de kalmaz.
         val stitchGroups = stitchDao.getByChapter(chapterId)
@@ -1388,8 +1887,16 @@ class ChapterAnalysisRepository @Inject constructor(
      * doğrudan bütün, kesilmemiş şeritte çalıştırılır; sınır çizgisini kesen
      * baloncuklar iki sayfaya dikişlenir.
      */
-    private suspend fun discoverSeamStripStitches(chapterId: Long) {
-        if (!onnxDetector.isModelAvailable() || detectionSettings.useFallbackDetectorNow()) return
+    private suspend fun discoverSeamStripStitches(
+        chapterId: Long,
+        trace: TraceSession = TraceSession.NOOP,
+    ) {
+        if (!onnxDetector.isModelAvailable() || detectionSettings.useFallbackDetectorNow()) {
+            trace.event(0, "seam_strip_skipped", fields = mapOf(
+                "reason" to if (!onnxDetector.isModelAvailable()) "onnx_unavailable" else "fallback_forced",
+            ))
+            return
+        }
         val pages = pageDao.getByChapter(chapterId).sortedBy { it.index }
         if (pages.size < 2) return
         val sourceLang = runCatching { resolveSourceLang() }.getOrDefault(SourceLang.AUTO)
@@ -1440,7 +1947,22 @@ class ChapterAnalysisRepository @Inject constructor(
                 canvas.drawBitmap(upperCrop, 0f, lowerCrop.height.toFloat(), null)
                 val seamY = lowerCrop.height
                 val stripH = seamStrip.height
-                val rawCrossers = onnxDetector.detect(seamStrip)
+                trace.event(
+                    lowerPage.index + 1,
+                    "seam_strip_pair",
+                    fields = mapOf(
+                        "lowerPage" to lowerPage.index,
+                        "upperPage" to upperPage.index,
+                        "lowerWidth" to lowerW, "lowerHeight" to lowerH,
+                        "upperWidth" to upperW, "upperHeight" to upperH,
+                        "lowerBand" to lowerBand, "upperBand" to upperBand,
+                        "stripWidth" to seamStrip.width,
+                        "stripHeight" to seamStrip.height,
+                        "seamY" to seamY,
+                    ),
+                )
+                val allRaws = onnxDetector.detect(seamStrip)
+                val rawCrossers = allRaws
                     .filter { raw ->
                         raw.type == BubbleType.BUBBLE &&
                             raw.score >= DetectionPolicy.PRIMARY_CONFIDENCE &&
@@ -1451,10 +1973,38 @@ class ChapterAnalysisRepository @Inject constructor(
                         compareByDescending<RawDetection> { it.onnxClassIndex == 1 }
                             .thenByDescending { it.score },
                     )
+                trace.event(
+                    lowerPage.index + 1,
+                    "seam_strip_detections",
+                    fields = mapOf(
+                        "rawDetections" to allRaws.map { raw ->
+                            mapOf(
+                                "box" to raw.box,
+                                "type" to raw.type.name,
+                                "score" to raw.score,
+                                "classIndex" to raw.onnxClassIndex,
+                                "crossesSeam" to (raw.box.top < seamY - 8 && raw.box.bottom > seamY + 8),
+                                "kept" to rawCrossers.contains(raw),
+                            )
+                        },
+                    ),
+                )
                 val crossers = mutableListOf<RawDetection>()
                 for (raw in rawCrossers) {
-                    if (crossers.none { kept -> kept.box.iouWith(raw.box) >= 0.50f }) {
+                    val duplicate = crossers.firstOrNull { kept -> kept.box.iouWith(raw.box) >= 0.50f }
+                    if (duplicate == null) {
                         crossers += raw
+                    } else {
+                        trace.event(
+                            lowerPage.index + 1,
+                            "seam_strip_crosser_rejected",
+                            fields = mapOf(
+                                "box" to raw.box, "score" to raw.score,
+                                "reason" to "iou_dup",
+                                "againstBox" to duplicate.box,
+                                "iou" to duplicate.box.iouWith(raw.box),
+                            ),
+                        )
                     }
                 }
                 for (raw in crossers) {
@@ -1475,10 +2025,28 @@ class ChapterAnalysisRepository @Inject constructor(
                     ).clampTo(upperW, upperH)
                     if (lowerBox.width <= 0 || lowerBox.height <= 0 ||
                         upperBox.width <= 0 || upperBox.height <= 0
-                    ) continue
+                    ) {
+                        trace.event(
+                            lowerPage.index + 1, "seam_strip_crosser_rejected",
+                            fields = mapOf(
+                                "stripBox" to stripBox, "lowerBox" to lowerBox, "upperBox" to upperBox,
+                                "reason" to "degenerate_boxes",
+                            ),
+                        )
+                        continue
+                    }
                     if (alreadyStitched(existingStitches, lowerPage.originalPath, lowerBox) ||
                         alreadyStitched(existingStitches, upperPage.originalPath, upperBox)
-                    ) continue
+                    ) {
+                        trace.event(
+                            lowerPage.index + 1, "seam_strip_crosser_rejected",
+                            fields = mapOf(
+                                "stripBox" to stripBox, "lowerBox" to lowerBox, "upperBox" to upperBox,
+                                "reason" to "already_stitched",
+                            ),
+                        )
+                        continue
+                    }
                     // Bütün şeritten OCR: kesilmemiş metin tek parça okunur.
                     val pad = 4
                     val ocrLeft = (stripBox.left.toInt() - pad).coerceIn(0, seamStrip.width - 1)
@@ -1491,12 +2059,28 @@ class ChapterAnalysisRepository @Inject constructor(
                     val rawText: String
                     val cleanedText: String
                     try {
+                        trace.saveBitmap(
+                            lowerPage.index + 1,
+                            "p${lowerPage.index + 1}-seam-${stripBox.left}-${stripBox.top}",
+                            "seam_strip_ocr_crop",
+                            ocrCrop,
+                            force = true,
+                        )
                         val ocr = ocrEngine.recognize(ocrCrop, sourceLang)
                         rawText = ocr.text
                         cleanedText = OcrTextCleaner.clean(rawText)
                     } finally {
                         if (ocrCrop !== seamStrip) recycleOwned(ocrCrop)
                     }
+                    trace.event(
+                        lowerPage.index + 1, "seam_strip_ocr",
+                        fields = mapOf(
+                            "stripBox" to stripBox,
+                            "rawText" to rawText,
+                            "cleanedText" to cleanedText,
+                            "acceptedAfterOcr" to !(cleanedText.isBlank() || DetectionPolicy.isPunctuationOnly(cleanedText)),
+                        ),
+                    )
                     if (cleanedText.isBlank() || DetectionPolicy.isPunctuationOnly(cleanedText)) continue
                     val lowerBubble = findOrCreateSeamHalf(
                         allBubbles, chapterId, lowerPage, lowerBox, lowerH, lowerBox.bottom >= lowerH, raw.score,
@@ -1529,7 +2113,17 @@ class ChapterAnalysisRepository @Inject constructor(
                             part.bubbleId == lowerBubble.id || part.bubbleId == upperBubble.id
                         }
                     }
-                    if (existing) continue
+                    if (existing) {
+                        trace.event(
+                            lowerPage.index + 1, "seam_strip_crosser_rejected",
+                            fields = mapOf(
+                                "reason" to "part_already_in_stitch",
+                                "lowerBubbleId" to lowerBubble.id,
+                                "upperBubbleId" to upperBubble.id,
+                            ),
+                        )
+                        continue
+                    }
                     stitchDao.upsert(
                         StitchedBubbleEntity(
                             groupId = stitchGroupId(lowerBubble.id, upperBubble.id),
@@ -1539,6 +2133,18 @@ class ChapterAnalysisRepository @Inject constructor(
                             ocrRawText = rawText.ifBlank { cleanedText },
                             isApproved = false,
                             isManual = false,
+                        ),
+                    )
+                    trace.event(
+                        lowerPage.index + 1, "seam_strip_stitch_persisted",
+                        fields = mapOf(
+                            "groupId" to stitchGroupId(lowerBubble.id, upperBubble.id),
+                            "lowerBubbleId" to lowerBubble.id,
+                            "upperBubbleId" to upperBubble.id,
+                            "lowerBox" to lowerBox,
+                            "upperBox" to upperBox,
+                            "rawText" to rawText,
+                            "cleanedText" to cleanedText,
                         ),
                     )
                 }
@@ -1693,6 +2299,97 @@ class ChapterAnalysisRepository @Inject constructor(
             strip?.let { recycleOwned(it) }
             upperCrop?.let { recycleOwned(it) }
             lowerCrop?.let { recycleOwned(it) }
+        }
+    }
+
+    private fun DetectedBubble.traceIdFor(pageNumber: Int): String =
+        "p$pageNumber-" + (id.ifBlank { BubbleId.stableId(pagePath, box) }).take(10)
+
+    /** DetectionPostProcessor kararlarını JSONL'e çeviren salt-okuma adaptörü. */
+    private fun detectionObserver(
+        trace: TraceSession,
+        pageNumber: Int,
+    ): DetectionPostProcessor.StageTraceObserver? {
+        if (!trace.enabled) return null
+        return DetectionPostProcessor.StageTraceObserver { st ->
+            trace.event(
+                pageNumber,
+                "detection_${st.stage}",
+                traceId = st.candidateId.takeIf { it.isNotBlank() }?.let { "p$pageNumber-$it" },
+                fields = mapOf(
+                    "action" to st.action,
+                    "candidateId" to st.candidateId,
+                    "candidateBox" to st.candidateBox,
+                    "againstId" to st.againstId,
+                    "againstBox" to st.againstBox,
+                    "iou" to st.iou,
+                    "ioa" to st.ioa,
+                    "candidatePriority" to st.candidatePriority,
+                    "againstPriority" to st.againstPriority,
+                    "reason" to st.reason,
+                    "extra" to st.extra,
+                ),
+            )
+        }
+    }
+
+    /** groupHintBoxes kararlarını JSONL'e çeviren salt-okuma adaptörü. */
+    private fun hintGroupObserver(
+        trace: TraceSession,
+        pageNumber: Int,
+        traceId: String,
+    ): DetectionPolicy.HintGroupObserver? {
+        if (!trace.enabled) return null
+        return object : DetectionPolicy.HintGroupObserver {
+            override fun onMerge(merge: DetectionPolicy.HintMerge) {
+                trace.event(
+                    pageNumber,
+                    "hint_group_merge",
+                    traceId = traceId,
+                    fields = mapOf(
+                        "incoming" to merge.incoming,
+                        "current" to merge.current,
+                        "gap" to merge.gap,
+                        "threshold" to merge.threshold,
+                        "horizontalOverlap" to merge.horizontalOverlap,
+                        "horizontallyAligned" to merge.horizontallyAligned,
+                        "merged" to merge.merged,
+                    ),
+                )
+            }
+
+            override fun onGroups(
+                input: List<com.example.panelceviri.domain.analysis.BubbleBox>,
+                output: List<com.example.panelceviri.domain.analysis.BubbleBox>,
+            ) {
+                trace.event(
+                    pageNumber,
+                    "hint_group_output",
+                    traceId = traceId,
+                    fields = mapOf("input" to input, "output" to output),
+                )
+            }
+        }
+    }
+
+    /** BoundaryStitchScorer kapı sonuçlarını JSONL'e çeviren salt-okuma adaptörü. */
+    private fun stitchObserver(trace: TraceSession): BoundaryStitchScorer.StitchTraceObserver? {
+        if (!trace.enabled) return null
+        return BoundaryStitchScorer.StitchTraceObserver { st ->
+            trace.event(
+                pageNumber = if (st.lowerPage >= 0) st.lowerPage + 1 else 0,
+                type = "stitch_${st.stage}",
+                fields = mapOf(
+                    "lowerId" to st.lowerId,
+                    "upperId" to st.upperId,
+                    "lowerPage" to st.lowerPage,
+                    "upperPage" to st.upperPage,
+                    "gate" to st.gate,
+                    "passed" to st.passed,
+                    "score" to st.score,
+                    "detail" to st.detail,
+                ),
+            )
         }
     }
 

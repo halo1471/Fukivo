@@ -1,4 +1,4 @@
-package com.example.panelceviri.data.translation
+﻿package com.example.panelceviri.data.translation
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -6,6 +6,8 @@ import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.StitchedBubble
+import com.example.panelceviri.data.analysis.TraceScope
+import com.example.panelceviri.data.analysis.TraceSession
 import com.example.panelceviri.domain.render.RenderEligibility
 import com.example.panelceviri.domain.translation.BubbleImagePolicy
 import com.example.panelceviri.domain.translation.SfxPolicy
@@ -47,6 +49,7 @@ class TranslatePageUseCase @Inject constructor(
     private val cache: TranslationCacheStore,
     private val resolver: TranslatorResolver,
     private val renderer: TranslationRenderer,
+    private val traceScope: TraceScope,
 ) {
 
     /**
@@ -116,14 +119,47 @@ class TranslatePageUseCase @Inject constructor(
         val stitchPartIds = chapterStitches
             .flatMap { stitch -> stitch.parts.map { it.bubbleId } }
             .toSet()
+        val trace = traceScope.current ?: TraceSession.NOOP
         val bubbleTargets = bubbles.filter { bubble ->
-            !bubble.isIgnored &&
+            val eligible = !bubble.isIgnored &&
                 bubble.id !in stitchPartIds &&
                 !bubble.isTranslationManual &&
                 bubble.translateOverride.isNullOrBlank() &&
                 (force || bubble.translatedText.isNullOrBlank()) &&
                 (settings.translateSfx || bubble.effectiveType != BubbleType.SFX) &&
                 (settings.translateFreeText || bubble.effectiveType != BubbleType.FREE_TEXT)
+            if (trace.enabled) {
+                trace.event(
+                    bubble.pageIndex + 1,
+                    "translate_target",
+                    traceId = "p${bubble.pageIndex + 1}-${bubble.id.take(10)}",
+                    fields = mapOf(
+                        "bubbleId" to bubble.id,
+                        "box" to bubble.box,
+                        "effectiveType" to bubble.effectiveType.name,
+                        "isIgnored" to bubble.isIgnored,
+                        "isStitchPart" to (bubble.id in stitchPartIds),
+                        "isTranslationManual" to bubble.isTranslationManual,
+                        "hasTranslateOverride" to !bubble.translateOverride.isNullOrBlank(),
+                        "hasTranslatedText" to !bubble.translatedText.isNullOrBlank(),
+                        "force" to force,
+                        "translateSfx" to settings.translateSfx,
+                        "translateFreeText" to settings.translateFreeText,
+                        "targeted" to eligible,
+                        "reason" to when {
+                            bubble.isIgnored -> "ignored"
+                            bubble.id in stitchPartIds -> "stitch_part"
+                            bubble.isTranslationManual -> "translation_manual"
+                            !bubble.translateOverride.isNullOrBlank() -> "translate_override"
+                            !(force || bubble.translatedText.isNullOrBlank()) -> "already_translated"
+                            !(settings.translateSfx || bubble.effectiveType != BubbleType.SFX) -> "sfx_disabled"
+                            !(settings.translateFreeText || bubble.effectiveType != BubbleType.FREE_TEXT) -> "free_text_disabled"
+                            else -> null
+                        },
+                    ),
+                )
+            }
+            eligible
         }
         val stitchTargets = pageStitches.filter { stitch ->
             !stitch.isTranslationManual &&
@@ -278,15 +314,48 @@ class TranslatePageUseCase @Inject constructor(
         val requestBubbles = mutableListOf<TranslationBubble>()
         val bubbleById = mutableMapOf<Int, DetectedBubble>()
         var id = 0
+        val trace = traceScope.current ?: TraceSession.NOOP
         for (bubble in bubbles) {
-            val raw = bubble.translateOverride ?: bubble.ocrText ?: continue
-            if (raw.isBlank()) continue
+            val raw = bubble.translateOverride ?: bubble.ocrText
+            if (raw.isNullOrBlank()) {
+                if (trace.enabled) {
+                    trace.event(
+                        bubble.pageIndex + 1,
+                        "translation_input_skipped",
+                        traceId = "p${bubble.pageIndex + 1}-${bubble.id.take(10)}",
+                        fields = mapOf("bubbleId" to bubble.id, "reason" to "no_text"),
+                    )
+                }
+                continue
+            }
+            val preprocessed = TranslationInputPreprocessor.preprocess(raw, glossary)
+            val image = croppedImage(bubble, settings, resolved.translator.supportsVision)
+            if (trace.enabled) {
+                trace.event(
+                    bubble.pageIndex + 1,
+                    "translation_input",
+                    traceId = "p${bubble.pageIndex + 1}-${bubble.id.take(10)}",
+                    fields = mapOf(
+                        "bubbleId" to bubble.id,
+                        "ocrText" to bubble.ocrText,
+                        "ocrRawText" to bubble.ocrRawText,
+                        "translateOverride" to bubble.translateOverride,
+                        "rawUsed" to raw,
+                        "preprocessed" to preprocessed,
+                        "changedByPreprocess" to (preprocessed != raw),
+                        "isSfx" to (bubble.effectiveType == BubbleType.SFX),
+                        "effectiveType" to bubble.effectiveType.name,
+                        "ocrConfidence" to bubble.ocrConfidence,
+                        "imageAttached" to (image != null),
+                    ),
+                )
+            }
             requestBubbles += TranslationBubble(
                 id = id,
-                text = TranslationInputPreprocessor.preprocess(raw, glossary),
+                text = preprocessed,
                 isSfx = bubble.effectiveType == BubbleType.SFX,
                 ocrConfidence = bubble.ocrConfidence ?: 1f,
-                croppedImage = croppedImage(bubble, settings, resolved.translator.supportsVision),
+                croppedImage = image,
             )
             bubbleById[id] = bubble
             id += 1
@@ -295,9 +364,24 @@ class TranslatePageUseCase @Inject constructor(
         for (stitch in stitches) {
             val raw = stitch.combinedOcrText ?: continue
             if (raw.isBlank()) continue
+            val preprocessed = TranslationInputPreprocessor.preprocess(raw, glossary)
+            if (trace.enabled) {
+                trace.event(
+                    stitch.parts.firstOrNull()?.pageIndex?.plus(1) ?: 0,
+                    "translation_input_stitch",
+                    fields = mapOf(
+                        "groupId" to stitch.groupId,
+                        "combinedOcrText" to stitch.combinedOcrText,
+                        "ocrRawText" to stitch.ocrRawText,
+                        "translatedText" to stitch.translatedText,
+                        "preprocessed" to preprocessed,
+                        "changedByPreprocess" to (preprocessed != raw),
+                    ),
+                )
+            }
             requestBubbles += TranslationBubble(
                 id = id,
-                text = TranslationInputPreprocessor.preprocess(raw, glossary),
+                text = preprocessed,
                 isSfx = false,
             )
             stitchById[id] = stitch
@@ -334,6 +418,21 @@ class TranslatePageUseCase @Inject constructor(
             }
             stitchById[item.id]?.let { stitch ->
                 if (applyStitchTranslation(stitch.groupId, text)) appliedStitches += 1
+            }
+            if (trace.enabled) {
+                val bubble = bubbleById[item.id]
+                trace.event(
+                    bubble?.pageIndex?.plus(1) ?: 0,
+                    "translation_response",
+                    traceId = bubble?.let { "p${it.pageIndex + 1}-${it.id.take(10)}" },
+                    fields = mapOf(
+                        "requestId" to item.id,
+                        "bubbleId" to bubble?.id,
+                        "stitchGroupId" to stitchById[item.id]?.groupId,
+                        "rawResponse" to item.text,
+                        "cleanedResponse" to text,
+                    ),
+                )
             }
         }
         return appliedBubbles to appliedStitches

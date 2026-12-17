@@ -1,6 +1,7 @@
 package com.example.panelceviri.ml.detection
 
 import com.example.panelceviri.domain.analysis.BubbleNormalizer
+import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionPolicy
 import kotlin.math.abs
@@ -14,6 +15,29 @@ object DetectionPostProcessor {
     const val NMS_IOU_THRESHOLD = 0.5f
     const val NESTED_CONTAINED_IOA = 0.70f
 
+    /**
+     * Salt-okuma teşhis kancası. Varsayılan `null`: hiçbir maliyet yok ve
+     * algoritmanın dönüş değeri gözlemciden etkilenmez.
+     */
+    data class StageTrace(
+        val stage: String,
+        val action: String,
+        val candidateId: String,
+        val candidateBox: BubbleBox,
+        val againstId: String? = null,
+        val againstBox: BubbleBox? = null,
+        val iou: Float? = null,
+        val ioa: Float? = null,
+        val candidatePriority: Int = 0,
+        val againstPriority: Int = 0,
+        val reason: String? = null,
+        val extra: Map<String, Any?> = emptyMap(),
+    )
+
+    fun interface StageTraceObserver {
+        fun onStageTrace(trace: StageTrace)
+    }
+
     private fun sortedByPriority(boxes: List<DetectedBubble>): List<DetectedBubble> =
         boxes.sortedWith(
             compareByDescending<DetectedBubble> { DetectionPolicy.priorityRank(it) }
@@ -23,12 +47,34 @@ object DetectionPostProcessor {
         )
 
     /** Aynı sayfadaki kutular arasında standart NMS. */
-    fun applyNms(boxes: List<DetectedBubble>, iouThreshold: Float = NMS_IOU_THRESHOLD): List<DetectedBubble> {
+    fun applyNms(
+        boxes: List<DetectedBubble>,
+        iouThreshold: Float = NMS_IOU_THRESHOLD,
+        observer: StageTraceObserver? = null,
+    ): List<DetectedBubble> {
         val kept = mutableListOf<DetectedBubble>()
         for (candidate in sortedByPriority(boxes)) {
+            var suppressor: DetectedBubble? = null
             val suppressed = candidate.pageIndex.let { page ->
-                kept.any { it.pageIndex == page && it.box.iouWith(candidate.box) >= iouThreshold }
+                suppressor = kept.firstOrNull {
+                    it.pageIndex == page && it.box.iouWith(candidate.box) >= iouThreshold
+                }
+                suppressor != null
             }
+            observer?.onStageTrace(
+                StageTrace(
+                    stage = "nms",
+                    action = if (suppressed) "eliminated" else "kept",
+                    candidateId = candidate.id,
+                    candidateBox = candidate.box,
+                    againstId = suppressor?.id,
+                    againstBox = suppressor?.box,
+                    iou = suppressor?.let { candidate.box.iouWith(it.box) },
+                    candidatePriority = DetectionPolicy.priorityRank(candidate),
+                    againstPriority = suppressor?.let { DetectionPolicy.priorityRank(it) } ?: 0,
+                    reason = if (suppressed) "nms_iou" else null,
+                ),
+            )
             if (!suppressed) kept += candidate
         }
         return kept
@@ -48,15 +94,23 @@ object DetectionPostProcessor {
         boxes: List<DetectedBubble>,
         pageWidth: Int = 0,
         pageHeight: Int = 0,
+        observer: StageTraceObserver? = null,
     ): List<DetectedBubble> {
         val kept = mutableListOf<DetectedBubble>()
         for (candidate in sortedByPriority(boxes)) {
+            var nestedBy: DetectedBubble? = null
+            var nestedReason: String? = null
+            var nestedIoa = 0f
+            var giantExempt = false
             val nested = kept.any { keeper ->
                 if (keeper.pageIndex != candidate.pageIndex) return@any false
                 if (pageWidth > 0 && pageHeight > 0 &&
                     (isGiantFrame(keeper.box, pageWidth, pageHeight) ||
                         isGiantFrame(candidate.box, pageWidth, pageHeight))
                 ) {
+                    if (keeper.box.intersectionOverSmallerArea(candidate.box) >= NESTED_CONTAINED_IOA) {
+                        giantExempt = true
+                    }
                     return@any false
                 }
                 val ioa = keeper.box.intersectionOverSmallerArea(candidate.box)
@@ -65,8 +119,36 @@ object DetectionPostProcessor {
                 val keeperBlank = keeper.ocrText.isNullOrBlank()
                 val candidateBlank = candidate.ocrText.isNullOrBlank()
                 if (keeperBlank && !candidateBlank) return@any false
-                textsMatch || candidateBlank
+                val matched = textsMatch || candidateBlank
+                if (matched) {
+                    nestedBy = keeper
+                    nestedIoa = ioa
+                    nestedReason = if (textsMatch) "nested_texts_match" else "nested_candidate_blank"
+                }
+                matched
             }
+            observer?.onStageTrace(
+                StageTrace(
+                    stage = "nested",
+                    action = if (nested) "eliminated" else "kept",
+                    candidateId = candidate.id,
+                    candidateBox = candidate.box,
+                    againstId = nestedBy?.id,
+                    againstBox = nestedBy?.box,
+                    ioa = nestedBy?.let { nestedIoa },
+                    candidatePriority = DetectionPolicy.priorityRank(candidate),
+                    againstPriority = nestedBy?.let { DetectionPolicy.priorityRank(it) } ?: 0,
+                    reason = when {
+                        nested -> nestedReason
+                        giantExempt -> "giant_frame_exempt"
+                        else -> null
+                    },
+                    extra = mapOf(
+                        "candidateText" to candidate.ocrText,
+                        "keeperText" to nestedBy?.ocrText,
+                    ),
+                ),
+            )
             if (!nested) kept += candidate
         }
         return kept
@@ -76,8 +158,29 @@ object DetectionPostProcessor {
         boxes: List<DetectedBubble>,
         pageWidth: Int = 0,
         pageHeight: Int = 0,
+        observer: StageTraceObserver? = null,
     ): List<DetectedBubble> =
-        assignReadingOrder(eliminateNested(applyNms(boxes), pageWidth, pageHeight))
+        assignReadingOrder(eliminateNested(applyNms(boxes, observer = observer), pageWidth, pageHeight, observer))
+            .also { ordered ->
+                observer?.onStageTrace(
+                    StageTrace(
+                        stage = "reading_order",
+                        action = "output",
+                        candidateId = "",
+                        candidateBox = BubbleBox(0, 0, 0, 0),
+                        extra = mapOf(
+                            "order" to ordered.map { bubble ->
+                                mapOf(
+                                    "id" to bubble.id,
+                                    "readingOrder" to bubble.readingOrder,
+                                    "box" to bubble.box,
+                                    "type" to bubble.effectiveType.name,
+                                )
+                            },
+                        ),
+                    ),
+                )
+            }
 
     /**
      * ONNX sınıf tercihi: sınıf-0 (bubble) kutusu içinde bir veya daha fazla
@@ -92,6 +195,7 @@ object DetectionPostProcessor {
      */
     fun <T> preferTextBubbleRegions(
         candidates: List<Pair<DetectedBubble, T>>,
+        observer: StageTraceObserver? = null,
         classIndexOf: (T) -> Int?,
     ): List<Pair<DetectedBubble, T>> {
         val class0Parents = candidates
@@ -109,6 +213,29 @@ object DetectionPostProcessor {
             val inside = indexedClass1.filter { (idx, pair) ->
                 idx !in consumedClass1 &&
                     parent.box.intersectionOverSmallerArea(pair.first.box) >= NESTED_CONTAINED_IOA
+            }
+            if (inside.isNotEmpty()) {
+                observer?.onStageTrace(
+                    StageTrace(
+                        stage = "prefer_text_regions",
+                        action = "class0_considered",
+                        candidateId = parent.id,
+                        candidateBox = parent.box,
+                        candidatePriority = DetectionPolicy.priorityRank(parent),
+                        reason = if (inside.size < 2) "inside_class1_below_merge_min" else null,
+                        extra = mapOf(
+                            "class0Score" to parent.score,
+                            "insideClass1" to inside.map { (_, pair) ->
+                                mapOf(
+                                    "id" to pair.first.id,
+                                    "box" to pair.first.box,
+                                    "ioa" to parent.box.intersectionOverSmallerArea(pair.first.box),
+                                    "score" to pair.first.score,
+                                )
+                            },
+                        ),
+                    ),
+                )
             }
             if (inside.size < 2) continue
 
@@ -173,6 +300,24 @@ object DetectionPostProcessor {
                         score = bestScore,
                         hasBubbleRegion = true,
                     ) to best.second
+                    observer?.onStageTrace(
+                        StageTrace(
+                            stage = "prefer_text_regions",
+                            action = "class1_cluster_merged",
+                            candidateId = best.first.id,
+                            candidateBox = combinedBox,
+                            againstId = parent.id,
+                            againstBox = parent.box,
+                            candidatePriority = DetectionPolicy.priorityRank(best.first),
+                            againstPriority = DetectionPolicy.priorityRank(parent),
+                            reason = "horizontally_aligned_cluster",
+                            extra = mapOf(
+                                "memberIds" to uniqueFragments.map { it.first.id },
+                                "memberBoxes" to uniqueFragments.map { it.first.box },
+                                "mergedScore" to bestScore,
+                            ),
+                        ),
+                    )
                     cluster.forEach { consumedClass1 += it.index }
                 }
             }
@@ -187,6 +332,24 @@ object DetectionPostProcessor {
                     bubble.box.intersectionOverSmallerArea(inner.box) >= NESTED_CONTAINED_IOA
                 }
             ) {
+                val inner = textBubbles.first {
+                    bubble.box.intersectionOverSmallerArea(it.box) >= NESTED_CONTAINED_IOA
+                }
+                observer?.onStageTrace(
+                    StageTrace(
+                        stage = "prefer_text_regions",
+                        action = "eliminated",
+                        candidateId = bubble.id,
+                        candidateBox = bubble.box,
+                        againstId = inner.id,
+                        againstBox = inner.box,
+                        ioa = bubble.box.intersectionOverSmallerArea(inner.box),
+                        candidatePriority = DetectionPolicy.priorityRank(bubble),
+                        againstPriority = DetectionPolicy.priorityRank(inner),
+                        reason = "class0_contains_class1",
+                        extra = mapOf("classIndex" to classIndex),
+                    ),
+                )
                 return@forEachIndexed
             }
             if (classIndex == 1 && !bubble.hasBubbleRegion) {
@@ -196,6 +359,25 @@ object DetectionPostProcessor {
             }
         }
         output += mergedClass1Results
+        observer?.onStageTrace(
+            StageTrace(
+                stage = "prefer_text_regions",
+                action = "output",
+                candidateId = "",
+                candidateBox = BubbleBox(0, 0, 0, 0),
+                extra = mapOf(
+                    "output" to output.map { (bubble, _) ->
+                        mapOf(
+                            "id" to bubble.id,
+                            "box" to bubble.box,
+                            "source" to bubble.detectionSource.name,
+                            "type" to bubble.effectiveType.name,
+                            "score" to bubble.score,
+                        )
+                    },
+                ),
+            ),
+        )
         return output
     }
 

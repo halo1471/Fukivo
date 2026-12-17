@@ -40,6 +40,7 @@ class SettingsViewModel @Inject constructor(
     private val readerSettingsStore: ReaderSettingsStore,
     private val downloadSettingsStore: DownloadSettingsStore,
     private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
+    private val analysisTrace: com.example.panelceviri.data.analysis.AnalysisTrace,
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val themePreferencesStore: ThemePreferencesStore,
     private val settingsBackupManager: SettingsBackupManager,
@@ -118,6 +119,37 @@ class SettingsViewModel @Inject constructor(
 
     fun setUseFallbackDetector(enabled: Boolean) {
         viewModelScope.launch { runCatching { detectionSettingsStore.setUseFallbackDetector(enabled) } }
+    }
+
+    /** "Teşhis izi kaydet": AnalysisTrace oturumlarını açar/kapatır. */
+    val debugTraceEnabled: StateFlow<Boolean> = detectionSettingsStore.debugTraceEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setDebugTraceEnabled(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setDebugTraceEnabled(enabled) } }
+    }
+
+    /** Son teşhis oturumu ZIP'i (yoksa null): ayar ekranında kısa bilgi olarak gösterilir. */
+    private val _latestTraceZip: MutableStateFlow<String?> = MutableStateFlow(null)
+    val latestTraceZip: StateFlow<String?> = _latestTraceZip.asStateFlow()
+
+    fun refreshLatestTraceZip() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _latestTraceZip.value = runCatching {
+                analysisTrace.rootDir().listFiles()
+                    ?.filter { it.isFile && it.extension == "zip" }
+                    ?.maxByOrNull { it.lastModified() }
+                    ?.absolutePath
+            }.getOrNull()
+        }
+    }
+
+    fun clearTraceLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { analysisTrace.clearAllTraces() }
+            _latestTraceZip.value = null
+            _backupMessage.value = "Teşhis kayıtları temizlendi."
+        }
     }
 
     private val _detectorInfo = MutableStateFlow<com.example.panelceviri.ml.detection.DetectorInfo?>(null)

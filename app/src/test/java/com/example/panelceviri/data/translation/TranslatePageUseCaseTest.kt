@@ -1,5 +1,6 @@
-package com.example.panelceviri.data.translation
+﻿package com.example.panelceviri.data.translation
 
+import com.example.panelceviri.data.analysis.TraceScope
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
@@ -177,6 +178,7 @@ class TranslatePageUseCaseTest {
         cache = cache,
         resolver = FakeResolver(translator),
         renderer = renderer,
+        traceScope = TraceScope(),
     )
 
     @Test
@@ -347,6 +349,7 @@ class TranslatePageUseCaseTest {
                 override suspend fun resolve(instruction: String?): ResolvedTranslator? = null
             },
             renderer = CountingRenderer(),
+            traceScope = TraceScope(),
         )
 
         val result = useCase.translatePage(1L, "/p1.jpg", TranslationSettings.DEFAULTS)

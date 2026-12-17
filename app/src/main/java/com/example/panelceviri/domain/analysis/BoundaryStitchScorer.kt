@@ -21,6 +21,26 @@ object BoundaryStitchScorer {
     const val PASSIVE_IOA = 0.35f
     const val PASSIVE_IOU = 0.25f
 
+    /**
+     * Salt-okuma dikiş teşhisi. Varsayılan `null`; kararlar gözlemciden
+     * bağımsızdır (davranış eşitliği testi bunu kilitler).
+     */
+    data class StitchTrace(
+        val stage: String,
+        val lowerId: String,
+        val upperId: String,
+        val lowerPage: Int,
+        val upperPage: Int,
+        val gate: String,
+        val passed: Boolean,
+        val score: Float? = null,
+        val detail: Map<String, Any?> = emptyMap(),
+    )
+
+    fun interface StitchTraceObserver {
+        fun onStitchTrace(trace: StitchTrace)
+    }
+
     data class StitchCandidate(
         val lower: DetectedBubble,
         val upper: DetectedBubble,
@@ -32,14 +52,35 @@ object BoundaryStitchScorer {
         upper: DetectedBubble,
         lowerPageHeight: Int,
         upperPageHeight: Int,
+        observer: StitchTraceObserver? = null,
     ): Float? {
-        if (upper.pageIndex != lower.pageIndex + 1) return null
-        if (lower.effectiveType == BubbleType.SFX || upper.effectiveType == BubbleType.SFX) return null
+        fun gate(name: String, passed: Boolean, detail: Map<String, Any?> = emptyMap()): Boolean {
+            observer?.onStitchTrace(
+                StitchTrace(
+                    stage = "score",
+                    lowerId = lower.id,
+                    upperId = upper.id,
+                    lowerPage = lower.pageIndex,
+                    upperPage = upper.pageIndex,
+                    gate = name,
+                    passed = passed,
+                    detail = detail,
+                ),
+            )
+            return passed
+        }
+        if (!gate("adjacent_pages", upper.pageIndex == lower.pageIndex + 1)) return null
+        if (!gate(
+                "not_sfx",
+                lower.effectiveType != BubbleType.SFX && upper.effectiveType != BubbleType.SFX,
+                mapOf("lowerType" to lower.effectiveType.name, "upperType" to upper.effectiveType.name),
+            )
+        ) return null
 
         // Yükseklik bilinen tarafta %2 fiziksel tolerans; bilinmeyen tarafta
         // 2 px touches bayraklarına düşülür.
-        if (lowerPageHeight <= 0 && !lower.touchesBottom) return null
-        if (upperPageHeight <= 0 && !upper.touchesTop) return null
+        if (!gate("lower_edge_known", lowerPageHeight > 0 || lower.touchesBottom)) return null
+        if (!gate("upper_edge_known", upperPageHeight > 0 || upper.touchesTop)) return null
 
         val baseLowerTol = max(4, (lowerPageHeight * 0.02f).toInt())
         val baseUpperTol = max(4, (upperPageHeight * 0.02f).toInt())
@@ -56,31 +97,81 @@ object BoundaryStitchScorer {
         } else {
             baseUpperTol
         }
-        if (lowerPageHeight > 0 && lower.box.bottom < lowerPageHeight - lowerTolerance) return null
-        if (upperPageHeight > 0 && upper.box.top > upperTolerance) return null
+        if (!gate(
+                "lower_edge_distance",
+                lowerPageHeight <= 0 || lower.box.bottom >= lowerPageHeight - lowerTolerance,
+                mapOf(
+                    "distance" to (lowerPageHeight - lower.box.bottom),
+                    "tolerance" to lowerTolerance,
+                    "source" to lower.detectionSource.name,
+                ),
+            )
+        ) return null
+        if (!gate(
+                "upper_edge_distance",
+                upperPageHeight <= 0 || upper.box.top <= upperTolerance,
+                mapOf(
+                    "distance" to upper.box.top,
+                    "tolerance" to upperTolerance,
+                    "source" to upper.detectionSource.name,
+                ),
+            )
+        ) return null
 
         val minWidth = minOf(lower.box.width, upper.box.width)
-        if (minWidth <= 0) return null
+        if (!gate("min_width", minWidth > 0, mapOf("minWidth" to minWidth))) return null
         val overlapRatio = lower.box.horizontalOverlapWith(upper.box).toFloat() / minWidth.toFloat()
         val usedExtendedMargin =
             (lowerPageHeight > 0 && lower.box.bottom < lowerPageHeight - baseLowerTol) ||
                 (upperPageHeight > 0 && upper.box.top > baseUpperTol)
         val minOverlap = if (usedExtendedMargin) 0.45f else 0.35f
-        if (overlapRatio < minOverlap) return null
+        if (!gate(
+                "horizontal_overlap",
+                overlapRatio >= minOverlap,
+                mapOf(
+                    "overlapRatio" to overlapRatio,
+                    "minOverlap" to minOverlap,
+                    "usedExtendedMargin" to usedExtendedMargin,
+                    "overlapPx" to lower.box.horizontalOverlapWith(upper.box),
+                ),
+            )
+        ) return null
 
         val widthRatio = upper.box.width.toFloat() / lower.box.width.toFloat()
         val gateApplies =
             lower.effectiveType != upper.effectiveType ||
                 lower.detectionSource == DetectionSource.MLKIT_RESCUE ||
                 upper.detectionSource == DetectionSource.MLKIT_RESCUE
-        if (gateApplies && (widthRatio < CROSS_WIDTH_MIN_RATIO || widthRatio > CROSS_WIDTH_MAX_RATIO)) {
-            return null
-        }
+        if (!gate(
+                "width_ratio",
+                !gateApplies || (widthRatio >= CROSS_WIDTH_MIN_RATIO && widthRatio <= CROSS_WIDTH_MAX_RATIO),
+                mapOf(
+                    "widthRatio" to widthRatio,
+                    "gateApplies" to gateApplies,
+                    "min" to CROSS_WIDTH_MIN_RATIO,
+                    "max" to CROSS_WIDTH_MAX_RATIO,
+                ),
+            )
+        ) return null
 
         val widthPenalty = abs(upper.box.width - lower.box.width).toFloat() /
             max(upper.box.width, lower.box.width).toFloat()
         val value = overlapRatio * (1f - widthPenalty * 0.5f)
-        return value.coerceIn(0.01f, 1f)
+        val clamped = value.coerceIn(0.01f, 1f)
+        observer?.onStitchTrace(
+            StitchTrace(
+                stage = "score",
+                lowerId = lower.id,
+                upperId = upper.id,
+                lowerPage = lower.pageIndex,
+                upperPage = upper.pageIndex,
+                gate = "accepted",
+                passed = true,
+                score = clamped,
+                detail = mapOf("overlapRatio" to overlapRatio, "widthPenalty" to widthPenalty),
+            ),
+        )
+        return clamped
     }
 
     /**
@@ -114,6 +205,7 @@ object BoundaryStitchScorer {
     fun findPairs(
         bubbles: List<DetectedBubble>,
         pageHeights: Map<Int, Int>,
+        observer: StitchTraceObserver? = null,
     ): List<StitchCandidate> {
         val candidates = mutableListOf<StitchCandidate>()
         val byPage = bubbles.groupBy { it.pageIndex }
@@ -124,23 +216,67 @@ object BoundaryStitchScorer {
             val upperHeight = pageHeights[pageIndex + 1] ?: 0
             for (lower in lowers) {
                 for (upper in uppers) {
-                    val value = score(lower, upper, lowerHeight, upperHeight) ?: continue
+                    val value = score(lower, upper, lowerHeight, upperHeight, observer) ?: continue
                     candidates += StitchCandidate(lower, upper, value)
                 }
             }
         }
         val used = mutableSetOf<String>()
-        return candidates
+        val accepted = candidates
             .sortedByDescending { it.score }
             .filter { candidate ->
                 if (candidate.lower.id in used || candidate.upper.id in used) {
+                    observer?.onStitchTrace(
+                        StitchTrace(
+                            stage = "findPairs",
+                            lowerId = candidate.lower.id,
+                            upperId = candidate.upper.id,
+                            lowerPage = candidate.lower.pageIndex,
+                            upperPage = candidate.upper.pageIndex,
+                            gate = "unique_use",
+                            passed = false,
+                            score = candidate.score,
+                            detail = mapOf(
+                                "lowerAlreadyUsed" to (candidate.lower.id in used),
+                                "upperAlreadyUsed" to (candidate.upper.id in used),
+                            ),
+                        ),
+                    )
                     false
                 } else {
                     used += candidate.lower.id
                     used += candidate.upper.id
+                    observer?.onStitchTrace(
+                        StitchTrace(
+                            stage = "findPairs",
+                            lowerId = candidate.lower.id,
+                            upperId = candidate.upper.id,
+                            lowerPage = candidate.lower.pageIndex,
+                            upperPage = candidate.upper.pageIndex,
+                            gate = "unique_use",
+                            passed = true,
+                            score = candidate.score,
+                        ),
+                    )
                     true
                 }
             }
+        observer?.onStitchTrace(
+            StitchTrace(
+                stage = "findPairs",
+                lowerId = "",
+                upperId = "",
+                lowerPage = -1,
+                upperPage = -1,
+                gate = "output",
+                passed = true,
+                detail = mapOf(
+                    "accepted" to accepted.map { listOf(it.lower.id, it.upper.id, it.score) },
+                    "candidateCount" to candidates.size,
+                ),
+            ),
+        )
+        return accepted
     }
 
     /**

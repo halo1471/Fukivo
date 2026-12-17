@@ -24,6 +24,8 @@ data class InpaintResult(
     val carvedCorner: Boolean,
     /** Çekirdeğin gerçek baskın zemin rengi (metin rengi buradan çözülür). */
     val dominantBg: Int = 0xFFFFFFFF.toInt(),
+    /** Teşhis: çekirdeğin tüm iç karar bayrakları (davranışa etkisi yok). */
+    val core: InpaintCoreResult? = null,
 )
 
 interface Inpainter {
@@ -142,7 +144,8 @@ internal object CropBitmaps {
         method: CleanMethod = core.method,
     ) {
         val line =
-            "method=%s maskCount=%d dominantBg=%08X enclosed=%s floodActive=%s glyphCount=%d wallCount=%d box=%s"
+            "method=%s maskCount=%d dominantBg=%08X enclosed=%s floodActive=%s glyphCount=%d wallCount=%d " +
+                "effectiveEnclosed=%s leaked=%s ignoreRectExt=%s frameLike=%s bubbleRect=%s box=%s"
                 .format(
                     method,
                     core.maskCount,
@@ -151,6 +154,11 @@ internal object CropBitmaps {
                     core.floodActive,
                     core.glyphCount,
                     core.wallCount,
+                    core.effectiveEnclosed,
+                    core.leakedIntoRect,
+                    core.ignoreRectExterior,
+                    core.frameLike,
+                    core.bubbleRect,
                     bubble.box,
                 )
         if (core.maskCount == 0) Log.w(TAG, line) else Log.d(TAG, line)
@@ -232,6 +240,7 @@ internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: 
         shape = core.shape,
         carvedCorner = core.carvedCorner,
         dominantBg = core.dominantBg,
+        core = core,
     )
     return core to result
 }

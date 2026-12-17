@@ -42,6 +42,18 @@ data class InpaintCoreResult(
     val glyphCount: Int = 0,
     val wallCount: Int = 0,
     val maskCount: Int = 0,
+    /** Teşhis: enclosedRegion sonrası nihai kapalı bölge kararı. */
+    val effectiveEnclosed: Boolean = false,
+    /** Teşhis: exterior kutu içindeki baskın zemine sızdı. */
+    val leakedIntoRect: Boolean = false,
+    /** Teşhis: sızıntıda rect içi exterior sınıflandırmada yok sayıldı. */
+    val ignoreRectExterior: Boolean = false,
+    /** Teşhis: çerçeve benzeri kutu (ONNX baloncuk veya doğrulanmış kontur). */
+    val frameLike: Boolean = false,
+    /** Teşhis: çekirdeğe giren baloncuk dikdörtgeni (kırpım koordinatı). */
+    val bubbleRect: BubbleBox = BubbleBox(0, 0, 0, 0),
+    /** Teşhis: duvar sayılan bileşen maskesi (yalnız gözlem; sahip çağıran). */
+    val wallMask: BooleanArray? = null,
 )
 
 /**
@@ -413,6 +425,12 @@ object InpaintPixelCore {
             glyphCount = glyph.count { it },
             wallCount = wallMask.count { it },
             maskCount = mask.count { it },
+            effectiveEnclosed = effectiveEnclosed,
+            leakedIntoRect = leakedIntoRect,
+            ignoreRectExterior = leakedIntoRect && !effectiveEnclosed,
+            frameLike = params.onnxBubble || params.contourVerified,
+            bubbleRect = rect,
+            wallMask = wallMask,
         )
     }
 

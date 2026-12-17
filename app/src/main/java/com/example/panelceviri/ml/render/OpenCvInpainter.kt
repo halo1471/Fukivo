@@ -67,6 +67,7 @@ class OpenCvInpainter @Inject constructor() : Inpainter {
                         shape = core.shape,
                         carvedCorner = core.carvedCorner,
                         dominantBg = core.dominantBg,
+                        core = core,
                     )
                 } finally {
                     if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()

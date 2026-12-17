@@ -72,6 +72,8 @@ fun SettingsScreen(
     val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsStateWithLifecycle()
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
+    val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
+    val latestTraceZip by viewModel.latestTraceZip.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
@@ -89,6 +91,7 @@ fun SettingsScreen(
     ) { uri -> uri?.let(viewModel::prepareImport) }
 
     LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
+    LaunchedEffect(debugTraceEnabled) { viewModel.refreshLatestTraceZip() }
 
     LaunchedEffect(backupMessage) {
         val message = backupMessage ?: return@LaunchedEffect
@@ -194,6 +197,32 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Teşhis izi kaydet", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = debugTraceEnabled,
+                    onCheckedChange = viewModel::setDebugTraceEnabled,
+                )
+            }
+            Text(
+                text = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
+                    "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = viewModel::clearTraceLogs) {
+                Text("Teşhis kayıtlarını temizle")
+            }
+            latestTraceZip?.let { zipPath ->
+                Text(
+                    text = "Son oturum arşivi: $zipPath",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         HorizontalDivider()
 

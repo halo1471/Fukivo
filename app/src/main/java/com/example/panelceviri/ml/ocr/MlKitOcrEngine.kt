@@ -70,8 +70,8 @@ class MlKitOcrEngine @Inject constructor() : OcrEngine {
     private suspend fun runScript(bitmap: Bitmap, lang: SourceLang): OcrResult {
         val recognizer = recognizers.computeIfAbsent(lang) { MlKitRecognizers.create(it) }
         val visionText = MlKitRecognizers.process(recognizer, bitmap)
-            ?: return OcrResult(text = "", confidence = null)
-        return MlKitRecognizers.toOcrResult(visionText)
+            ?: return OcrResult(text = "", confidence = null, script = lang.name)
+        return MlKitRecognizers.toOcrResult(visionText).copy(script = lang.name)
     }
 
     fun resetAutoHint() {

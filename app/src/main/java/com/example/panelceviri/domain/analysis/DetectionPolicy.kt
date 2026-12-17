@@ -29,7 +29,7 @@ object DetectionPolicy {
      * Aynı sütunda hizalı satırlar paragraf aralığında bile tek grupta kalır (tek baloncuğun
      * ikiye bölünmesini önler); yatayda kaymış/uzak loblar ayrı grup olur.
      */
-    fun groupHintBoxes(boxes: List<BubbleBox>): List<BubbleBox> {
+    fun groupHintBoxes(boxes: List<BubbleBox>, observer: HintGroupObserver? = null): List<BubbleBox> {
         if (boxes.isEmpty()) return emptyList()
         val sorted = boxes.sortedWith(compareBy({ it.top }, { it.left }))
         val groups = mutableListOf<BubbleBox>()
@@ -48,7 +48,19 @@ object DetectionPolicy {
             } else {
                 maxOf(16, (lastHeight * 0.75f).toInt())
             }
-            if (gap <= threshold && (horizontallyAligned || overlapX > 0)) {
+            val merged = gap <= threshold && (horizontallyAligned || overlapX > 0)
+            observer?.onMerge(
+                HintMerge(
+                    incoming = box,
+                    current = current,
+                    gap = gap,
+                    threshold = threshold,
+                    horizontalOverlap = horizOverlap,
+                    horizontallyAligned = horizontallyAligned,
+                    merged = merged,
+                ),
+            )
+            if (merged) {
                 current = current.unionWith(box)
             } else {
                 groups += current
@@ -57,7 +69,25 @@ object DetectionPolicy {
             lastHeight = box.height
         }
         groups += current
+        observer?.onGroups(boxes, groups)
         return groups
+    }
+
+    /** Tek ipucu kutusunun mevcut gruba katılma kararı. */
+    data class HintMerge(
+        val incoming: BubbleBox,
+        val current: BubbleBox,
+        val gap: Int,
+        val threshold: Int,
+        val horizontalOverlap: Float,
+        val horizontallyAligned: Boolean,
+        val merged: Boolean,
+    )
+
+    /** Salt-okuma ipucu gruplama teşhisi; varsayılan null. */
+    interface HintGroupObserver {
+        fun onMerge(merge: HintMerge) {}
+        fun onGroups(input: List<BubbleBox>, output: List<BubbleBox>) {}
     }
 
     /** Yedek dedektör aktifse kurtarma çalışmaz. */

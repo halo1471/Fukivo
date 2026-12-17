@@ -1,10 +1,11 @@
-package com.example.panelceviri.data.render
+﻿package com.example.panelceviri.data.render
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.panelceviri.data.analysis.TraceScope
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
@@ -145,6 +146,7 @@ class RenderPatchGeneratorDiskTest {
             typesetter = FakeTypesetter(),
             cacheManager = cacheManager,
             patchDao = db.renderPatchDao(),
+            traceScope = TraceScope(),
         )
 
         val generated = generator.generate(bubble, settings)

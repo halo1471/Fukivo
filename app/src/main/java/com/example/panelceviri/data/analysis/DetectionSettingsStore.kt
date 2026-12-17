@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import androidx.datastore.preferences.preferencesDataStore
 
 private val USE_FALLBACK_DETECTOR = booleanPreferencesKey("use_fallback_detector")
+private val DEBUG_TRACE_ENABLED = booleanPreferencesKey("debug_trace_enabled")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -44,6 +45,23 @@ class DetectionSettingsStore @Inject constructor(
     suspend fun setUseFallbackDetector(enabled: Boolean) {
         context.detectionSettingsDataStore.edit { preferences ->
             preferences[USE_FALLBACK_DETECTOR] = enabled
+        }
+    }
+
+    /**
+     * Teşhis izi kaydı. Varsayılan **false**: kapalıyken AnalysisTrace hiçbir
+     * dosya açmaz, bitmap kopyalamaz ve callback çağırmaz.
+     */
+    val debugTraceEnabled: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[DEBUG_TRACE_ENABLED] ?: false }
+        .catch { emit(false) }
+
+    suspend fun debugTraceEnabledNow(): Boolean = debugTraceEnabled.first()
+
+    suspend fun setDebugTraceEnabled(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[DEBUG_TRACE_ENABLED] = enabled
         }
     }
 

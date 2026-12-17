@@ -1,8 +1,10 @@
-package com.example.panelceviri.data.analysis
+﻿package com.example.panelceviri.data.analysis
 
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.panelceviri.data.analysis.AnalysisTrace
+import com.example.panelceviri.data.analysis.TraceScope
 import com.example.panelceviri.data.local.entity.ChapterEntity
 import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
@@ -71,6 +73,7 @@ class ChapterAnalysisRepositoryClearTest {
             translationCacheStore = com.example.panelceviri.data.translation.RoomTranslationCacheStore(
                 db.translationCacheDao(),
             ),
+            analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
         )
     }
 
