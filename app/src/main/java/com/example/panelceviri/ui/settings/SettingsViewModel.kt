@@ -129,6 +129,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { runCatching { detectionSettingsStore.setDebugTraceEnabled(enabled) } }
     }
 
+    /** OCR motoru seçimi (PaddleOCR ONNX / ML Kit); varsayılan PaddleOCR. */
+    val ocrEngineMode: StateFlow<String> = detectionSettingsStore.ocrEngineMode
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_PADDLE,
+        )
+
+    fun setOcrEngineMode(mode: String) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setOcrEngineMode(mode) } }
+    }
+
     /** Son teşhis oturumu ZIP'i (yoksa null): ayar ekranında kısa bilgi olarak gösterilir. */
     private val _latestTraceZip: MutableStateFlow<String?> = MutableStateFlow(null)
     val latestTraceZip: StateFlow<String?> = _latestTraceZip.asStateFlow()

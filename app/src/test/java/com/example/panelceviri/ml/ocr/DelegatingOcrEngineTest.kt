@@ -1,0 +1,46 @@
+package com.example.panelceviri.ml.ocr
+
+import com.example.panelceviri.domain.analysis.SourceLang
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class DelegatingOcrEngineTest {
+
+    @Test
+    fun `paddle ayari ve model varsa paddle secilir`() {
+        assertEquals(
+            OcrRoute.PADDLE,
+            DelegatingOcrEngine.decideRoute(SourceLang.AUTO, paddleAvailable = true, mode = "PADDLE_ONNX"),
+        )
+        assertEquals(
+            OcrRoute.PADDLE,
+            DelegatingOcrEngine.decideRoute(SourceLang.LATIN, paddleAvailable = true, mode = "PADDLE_ONNX"),
+        )
+    }
+
+    @Test
+    fun `ml kit ayari ml kit secilir`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(SourceLang.AUTO, paddleAvailable = true, mode = "ML_KIT"),
+        )
+    }
+
+    @Test
+    fun `paddle modeli yoksa ml kite dusulur`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(SourceLang.AUTO, paddleAvailable = false, mode = "PADDLE_ONNX"),
+        )
+    }
+
+    @Test
+    fun `korece japonca cinca ml kite dusulur`() {
+        for (lang in listOf(SourceLang.KOREAN, SourceLang.JAPANESE, SourceLang.CHINESE)) {
+            assertEquals(
+                OcrRoute.ML_KIT,
+                DelegatingOcrEngine.decideRoute(lang, paddleAvailable = true, mode = "PADDLE_ONNX"),
+            )
+        }
+    }
+}

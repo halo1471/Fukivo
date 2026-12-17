@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,6 +18,7 @@ import androidx.datastore.preferences.preferencesDataStore
 
 private val USE_FALLBACK_DETECTOR = booleanPreferencesKey("use_fallback_detector")
 private val DEBUG_TRACE_ENABLED = booleanPreferencesKey("debug_trace_enabled")
+private val OCR_ENGINE_MODE = stringPreferencesKey("ocr_engine_mode")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -65,7 +67,26 @@ class DetectionSettingsStore @Inject constructor(
         }
     }
 
+    /**
+     * OCR motoru seçimi: "PADDLE_ONNX" (varsayılan) veya "ML_KIT".
+     * Model asset'te yoksa DelegatingOcrEngine otomatik ML Kit'e düşer.
+     */
+    val ocrEngineMode: Flow<String> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[OCR_ENGINE_MODE] ?: OCR_MODE_PADDLE }
+        .catch { emit(OCR_MODE_PADDLE) }
+
+    suspend fun ocrEngineModeNow(): String = ocrEngineMode.first()
+
+    suspend fun setOcrEngineMode(mode: String) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[OCR_ENGINE_MODE] = mode
+        }
+    }
+
     companion object {
         const val DEFAULT_USE_FALLBACK = false
+        const val OCR_MODE_PADDLE = "PADDLE_ONNX"
+        const val OCR_MODE_ML_KIT = "ML_KIT"
     }
 }

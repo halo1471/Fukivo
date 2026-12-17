@@ -194,6 +194,12 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideOcrEngine(
+        impl: com.example.panelceviri.ml.ocr.DelegatingOcrEngine,
+    ): com.example.panelceviri.ml.ocr.OcrEngine = impl
+
+    @Provides
+    @Singleton
     fun provideTypesetter(impl: com.example.panelceviri.ml.typeset.AndroidTypesetter): com.example.panelceviri.ml.typeset.Typesetter = impl
 
     @Provides

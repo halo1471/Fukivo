@@ -73,6 +73,7 @@ fun SettingsScreen(
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
     val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
+    val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val latestTraceZip by viewModel.latestTraceZip.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
@@ -210,6 +211,30 @@ fun SettingsScreen(
             Text(
                 text = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
                     "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text("OCR motoru", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = ocrEngineMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_PADDLE,
+                    onClick = { viewModel.setOcrEngineMode(
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_PADDLE,
+                    ) },
+                    label = { Text("PaddleOCR (ONNX)") },
+                )
+                FilterChip(
+                    selected = ocrEngineMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_ML_KIT,
+                    onClick = { viewModel.setOcrEngineMode(
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.OCR_MODE_ML_KIT,
+                    ) },
+                    label = { Text("ML Kit") },
+                )
+            }
+            Text(
+                text = "PaddleOCR modeli yoksa veya Korece/Japonca/Çince seçiliyse ML Kit kullanılır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
