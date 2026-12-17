@@ -211,25 +211,24 @@ class DiagnosticReplayTest {
     // ------------------------------------------------------------------ Test 3 (ADIM 3A odak)
 
     /**
-     * Hızlı odak replay: yalnız 11 odak sayfa analiz + çeviri edilir (~1 dk).
+     * Hızlı odak replay: yalnız verilen sayfalar analiz + çeviri edilir.
      * Kanıt karşılaştırması için aynı trace biçimi (overlay/rendered PNG dahil) üretilir.
      */
-    @Test
-    fun replayFocusPages() = runBlocking {
-        val runId = "run-adim3a-" + System.currentTimeMillis()
+    private suspend fun quickReplay(runPrefix: String, pagesToReplay: Set<Int>) {
+        val runId = "$runPrefix-" + System.currentTimeMillis()
         val traceRoot = File(context.filesDir, "debug_trace")
         analysisTrace.withTraceEnabled(
             runId = runId,
-            batchId = "focus",
-            detailedPages = focusPages,
+            batchId = runPrefix,
+            detailedPages = pagesToReplay,
             rootDir = traceRoot,
         ) { session ->
             val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
-            for (pageNumber in focusPages.sorted()) {
+            for (pageNumber in pagesToReplay.sorted()) {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
                 repository.analyzePage(chapterId, page.originalPath, page.index, page.width, page.height)
             }
-            for (pageNumber in focusPages.sorted()) {
+            for (pageNumber in pagesToReplay.sorted()) {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
                 translateUseCase.translatePage(
                     chapterId = chapterId,
@@ -240,11 +239,18 @@ class DiagnosticReplayTest {
                 writeOverlayPng(session, page.index, page.originalPath)
                 writeRenderedPng(session, page.index, page.originalPath)
             }
-            session.event(0, "focus_replay_end", fields = mapOf("pages" to focusPages))
+            session.event(0, "quick_replay_end", fields = mapOf("pages" to pagesToReplay))
         }
         assertTrue(File(traceRoot, runId).isDirectory)
         assertTrue(File(traceRoot, "$runId.zip").isFile)
     }
+
+    @Test
+    fun replayFocusPages() = runBlocking { quickReplay("run-adim3a", focusPages) }
+
+    /** ADIM 3B: yalnız Sayfa 5 ve 18 (ONNX_TEXT BUBBLE, wall=0 kanıtlı). */
+    @Test
+    fun replayInpaintPages() = runBlocking { quickReplay("run-adim3b", setOf(5, 18)) }
 
     // ------------------------------------------------------------------ Test 1
 

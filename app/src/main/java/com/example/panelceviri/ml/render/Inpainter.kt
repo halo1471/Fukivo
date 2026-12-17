@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Log
 import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.render.BubbleShapeKind
@@ -126,6 +127,7 @@ internal object CropBitmaps {
             contourVerified = bubble.hasBubbleRegion &&
                 bubble.detectionSource != DetectionSource.ONNX_TEXT,
             angleDeg = bubble.maxLineAngleDeg,
+            isBubbleType = bubble.effectiveType == BubbleType.BUBBLE,
         )
     }
 

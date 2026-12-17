@@ -56,6 +56,80 @@ class InpaintPixelCoreTest {
         result.mask[y * width + x]
 
     @Test
+    fun `siki dis alan kurali sirf baskincan gercekten farkli dis arka plani sayar`() {
+        val dominant = white
+        // Sizm uyumlu (baskina yakin) beyazimsi dis piksel gercek dis alan degildir.
+        assertFalse(InpaintPixelCore.strictExteriorPixel(false, 0xFFF0F0F0.toInt(), dominant))
+        // Gri/renkli/koyu gercek arka plan dis alandir.
+        assertTrue(InpaintPixelCore.strictExteriorPixel(false, lightGray, dominant))
+        assertTrue(InpaintPixelCore.strictExteriorPixel(false, black, dominant))
+        // Interior hicbir zaman dis alan degildir.
+        assertFalse(InpaintPixelCore.strictExteriorPixel(true, lightGray, dominant))
+    }
+
+    /**
+     * ADIM 3B regresyonu: ONNX_TEXT konuşma baloncuğu (onnxBubble=false,
+     * contourVerified=false) ama isBubbleType=true → gri/renkli dış arka plana
+     * komşu kavisli siyah çerçeve korunmalı, iç harfler silinmeli.
+     */
+    @Test
+    fun `onnx_text baloncukta kavisli cerceve korunur harfler silinir`() {
+        val w = 240
+        val h = 240
+        val pixels = canvas(w, h, lightGray)
+        val cx = 120
+        val cy = 130
+        val radius = 62.0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val d = sqrt((x - cx).toDouble().pow(2) + (y - cy).toDouble().pow(2))
+                if (d < radius - 1.5) put(pixels, w, x, y, white)
+            }
+        }
+        val framePixels = mutableSetOf<Int>()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val d = sqrt((x - cx).toDouble().pow(2) + (y - cy).toDouble().pow(2))
+                if (d >= radius - 1.5 && d <= radius + 1.5) {
+                    put(pixels, w, x, y, black)
+                    framePixels += y * w + x
+                }
+            }
+        }
+        val letterPixels = mutableSetOf<Int>()
+        for (block in listOf(
+            BubbleBox(100, 112, 140, 120),
+            BubbleBox(100, 130, 140, 138),
+            BubbleBox(100, 148, 140, 156),
+        )) {
+            fillRect(pixels, w, block, black)
+            for (y in block.top until block.bottom) {
+                for (x in block.left until block.right) letterPixels += y * w + x
+            }
+        }
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(
+                bubbleRect = BubbleBox(70, 70, 170, 190),
+                isBubbleType = true,
+            ),
+        )
+
+        assertTrue("duvar bulunmali (wallCount=${result.wallCount})", result.wallCount > 0)
+        val maskedFrame = framePixels.count { result.mask[it] }
+        assertTrue(
+            "siyah çerçeve korunmalı: maskelenen=${maskedFrame}/${framePixels.size}",
+            maskedFrame <= framePixels.size * 0.05,
+        )
+        val maskedLetters = letterPixels.count { result.mask[it] }
+        assertTrue(
+            "iç harfler silinmeli: maskelenen=${maskedLetters}/${letterPixels.size}",
+            maskedLetters >= letterPixels.size * 0.95,
+        )
+    }
+
+    @Test
     fun `siyah cerceve korunur harf gobdesi maskelenir dis arka plan maskelenmez`() {
         val w = 40
         val h = 40

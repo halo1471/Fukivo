@@ -24,6 +24,11 @@ data class InpaintCoreParams(
     val contourVerified: Boolean = false,
     /** Baloncuk metin açısı (derece); |angle|>=12 ise maske döndürülmüş kutuyla sınırlanır. */
     val angleDeg: Float = 0f,
+    /**
+     * Kutu bir konuşma baloncuğu mu? ONNX_TEXT sıkı kutusu da (fallbackLike=false,
+     * onnxBubble=false) konuşma baloncuğudur; çerçeve koruması buna göre çalışır.
+     */
+    val isBubbleType: Boolean = onnxBubble || contourVerified,
 )
 
 data class InpaintCoreResult(
@@ -273,6 +278,7 @@ object InpaintPixelCore {
             // ve hedef hesabında dikkate alınır).
             ignoreRectExterior = leakedIntoRect && !effectiveEnclosed,
             enclosedRegion = effectiveEnclosed,
+            isBubbleType = params.isBubbleType,
         )
 
         // 7) Antialias dilatasyonu: harf maskesini interior içinde, duvarın dışında
@@ -442,6 +448,14 @@ object InpaintPixelCore {
         val rgb = sqrt((dr * dr + dg * dg + db * db).toFloat())
         return rgb + 0.5f * abs(chroma(a) - chroma(b))
     }
+
+    /**
+     * Sıkı gerçek dış alan kuralı: interior asla dış alan değildir; dış piksel
+     * yalnızca baskın renkten gerçekten farklıysa (sızmış beyaz zemin veya beyaz
+     * antialias cebi değil) gerçek dış arka plandır.
+     */
+    internal fun strictExteriorPixel(isInterior: Boolean, pixel: Int, dominantBg: Int): Boolean =
+        !isInterior && colorDistance(pixel, dominantBg) > BG_TOLERANCE
 
     fun chroma(argb: Int): Int {
         val r = (argb shr 16) and 0xFF
@@ -974,6 +988,8 @@ object InpaintPixelCore {
          * kutu bandına uzanan koyu kapalı kontur duvar sayılır (silinmez).
          */
         enclosedRegion: Boolean = false,
+        /** Kutu bir konuşma baloncuğu: kavisli/dikenli çerçeve koruması. */
+        isBubbleType: Boolean = frameLike,
     ): Pair<BooleanArray, BooleanArray> {
         // Sızıntıda kutu (+ yarıçap) içindeki exterior komşular duvar kanıtı
         // sayılmaz; gerçek çerçeve kutu dışında exterior'a komşu kalmaya
@@ -1011,6 +1027,32 @@ object InpaintPixelCore {
             return false
         }
 
+        /**
+         * Sızmış beyaz zemin veya beyaz antialias cebi ASLA gerçek dış alan sayılmaz:
+         * yalnızca baskın renkten gerçekten farklı gri/renkli/koyu dış arka plan
+         * gerçek dış alandır.
+         */
+        fun isStrictNonBgExterior(idx: Int): Boolean =
+            strictExteriorPixel(interior[idx], pixels[idx], dominantBg)
+
+        /** [component] pikselleri gerçek (baskın renk dışı) dış arka plana komşu mu? */
+        fun adjacentToStrictExterior(component: List<Int>, radius: Int = 1): Boolean {
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                for (dy in -radius..radius) {
+                    val ny = y + dy
+                    if (ny !in 1 until height - 1) continue
+                    for (dx in -radius..radius) {
+                        val nx = x + dx
+                        if (nx !in 1 until width - 1) continue
+                        if (isStrictNonBgExterior(ny * width + nx)) return true
+                    }
+                }
+            }
+            return false
+        }
+
         // Erozyon bileşeni orijinalden 2px içerdedir; duvar testi 2px dilate edilmiş
         // komşulukla yapılır ki çerçeve exterior bitişikliğini kaybetmesin.
         fun adjacentToExteriorDilated(component: List<Int>, radius: Int = 3): Boolean {            for (i in component) {
@@ -1038,6 +1080,21 @@ object InpaintPixelCore {
                     val nx = px + dx
                     if (nx !in 1 until width - 1) continue
                     if (isTrueExterior(ny * width + nx)) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        fun pixelNearStrictExterior(px: Int, py: Int, radius: Int = 3): Boolean {
+            for (dy in -radius..radius) {
+                val ny = py + dy
+                if (ny !in 1 until height - 1) continue
+                for (dx in -radius..radius) {
+                    val nx = px + dx
+                    if (nx !in 1 until width - 1) continue
+                    if (isStrictNonBgExterior(ny * width + nx)) {
                         return true
                     }
                 }
@@ -1158,6 +1215,7 @@ object InpaintPixelCore {
             (adjacentToExterior(component) &&
                 (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
+            (isBubbleType && adjacentToStrictExterior(component)) ||
             (frameLike && bandWall(component)) ||
             (protectOutsideRect && outsideRect(component))
 
@@ -1168,6 +1226,7 @@ object InpaintPixelCore {
             (adjacentToExteriorDilated(component) &&
                 (frameLike || (enclosedRegion && touchesRectBand(component)) || outsideRect(component)) &&
                 !(ignoreRectExterior && !outsideRect(component))) ||
+            (isBubbleType && adjacentToStrictExterior(component, radius = 3)) ||
             (frameLike && bandWall(component)) ||
             (protectOutsideRect && outsideRect(component))
 
@@ -1228,8 +1287,9 @@ object InpaintPixelCore {
                             y >= rect.bottom - FRAME_SPLIT_BAND_PX
                         val outside = x < rect.left || x >= rect.right ||
                             y < rect.top || y >= rect.bottom
-                        val nearExt = (enclosedRegion || frameLike) &&
-                            pixelNearExterior(x, y, radius = 3)
+                        val nearExt = ((enclosedRegion || frameLike) &&
+                            pixelNearExterior(x, y, radius = 3)) ||
+                            (isBubbleType && pixelNearStrictExterior(x, y, radius = 3))
                         if (inBand || outside || nearExt) wallMask[p] = true else letterGlyph[p] = true
                     }
                 } else {
@@ -1300,6 +1360,17 @@ object InpaintPixelCore {
                 val outside = x < rect.left || x >= rect.right ||
                     y < rect.top || y >= rect.bottom
                 if ((inBand || outside) && pixelNearExterior(x, y, radius = 2)) {
+                    letterGlyph[p] = false
+                    wallMask[p] = true
+                }
+            }
+        }
+
+        // ONNX_TEXT konuşma baloncuğu: gerçek dış arka plana komşu kavisli/dikenli
+        // çerçeve BFS harfi taşsa bile korunur; ignoreRectExterior bu kanıtı bastırmaz.
+        if (isBubbleType) {
+            for (p in glyph.indices) {
+                if (letterGlyph[p] && pixelNearStrictExterior(p % width, p / width, radius = 2)) {
                     letterGlyph[p] = false
                     wallMask[p] = true
                 }
