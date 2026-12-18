@@ -130,6 +130,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { runCatching { detectionSettingsStore.setDebugTraceEnabled(enabled) } }
     }
 
+    /** "Webtoon Akıllı Dilimleme (SmartStitch)" anahtarı; varsayılan true. */
+    val smartStitchWebtoonEnabled: StateFlow<Boolean> = detectionSettingsStore.smartStitchWebtoonEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setSmartStitchWebtoonEnabled(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setSmartStitchWebtoonEnabled(enabled) } }
+    }
+
     /** OCR motoru seçimi (PaddleOCR ONNX / ML Kit); varsayılan PaddleOCR. */
     val ocrEngineMode: StateFlow<String> = detectionSettingsStore.ocrEngineMode
         .stateIn(

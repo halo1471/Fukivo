@@ -249,6 +249,7 @@ class DiagnosticReplayTest {
         pagesToReplay: Set<Int>,
         settings: TranslationSettings = TranslationSettings.DEFAULTS,
         forceCleanMethod: com.example.panelceviri.domain.render.CleanMethod? = null,
+        targetChapterId: Long = chapterId,
     ) {
         val runId = "$runPrefix-" + System.currentTimeMillis()
         val traceRoot = File(context.filesDir, "debug_trace")
@@ -258,10 +259,10 @@ class DiagnosticReplayTest {
             detailedPages = pagesToReplay,
             rootDir = traceRoot,
         ) { session ->
-            val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
+            val pages = db.pageDao().getByChapter(targetChapterId).sortedBy { it.index }
             for (pageNumber in pagesToReplay.sorted()) {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
-                repository.analyzePage(chapterId, page.originalPath, page.index, page.width, page.height)
+                repository.analyzePage(targetChapterId, page.originalPath, page.index, page.width, page.height)
             }
             if (forceCleanMethod != null) {
                 for (pageNumber in pagesToReplay.sorted()) {
@@ -287,7 +288,7 @@ class DiagnosticReplayTest {
             for (pageNumber in pagesToReplay.sorted()) {
                 val page = pages.firstOrNull { it.index == pageNumber - 1 } ?: continue
                 translateUseCase.translatePage(
-                    chapterId = chapterId,
+                    chapterId = targetChapterId,
                     pagePath = page.originalPath,
                     settings = settings,
                     pageIndexHint = page.index,
@@ -441,6 +442,136 @@ class DiagnosticReplayTest {
                 records.map { it.durationMs }.average(),
             ),
         )
+    }
+
+    /** FAZ C: Chapter 27'yi akıllı dilimle, yeni güvenli sayfaları analiz edip dikiş sayısını ölç. */
+    @Test
+    fun replaySmartStitchFullChapter27(): Unit = runBlocking {
+        val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
+        assertEquals(77, pages.size)
+        val dimensions = pages.map { it.width to it.height }
+        println(
+            "FAZ C boyutlar: ${dimensions.groupingBy { it }.eachCount()} " +
+                "toplamY=${dimensions.sumOf { it.second }}",
+        )
+        assertTrue(
+            "Chapter 27 webtoon olmalı: ${dimensions.groupingBy { it }.eachCount()} " +
+                "toplamY=${dimensions.sumOf { it.second }}",
+            com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.isWebtoonSeries(dimensions),
+        )
+        val outputDir = File(context.filesDir, "diagnostic_smart_stitch")
+        outputDir.deleteRecursively()
+        val started = System.currentTimeMillis()
+        val result = com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.restitchFiles(
+            pages.map { File(it.originalPath) },
+            outputDir,
+        )
+        val elapsed = System.currentTimeMillis() - started
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val sourceHeight = dimensions.sumOf { it.second }
+        val sliceHeight = result.outputFiles.sumOf { file ->
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outHeight
+        }
+        assertTrue(
+            "toplam yükseklik korunmalı: kaynak=$sourceHeight dilim=$sliceHeight",
+            kotlin.math.abs(sliceHeight - sourceHeight) <= 2,
+        )
+
+        val newChapterId = registerChapter("Smart Chapter 27", result.outputFiles)
+        detectionSettings.setOcrEngineMode(DelegatingOcrEngine.MODE_ML_KIT)
+        repository.analyzeChapter(newChapterId) { }
+        val stitches = db.stitchedBubbleDao().getByChapter(newChapterId)
+        val crossPageStitches = stitches.count { entity ->
+            repository.decodeStitchParts(entity).map { it.pageIndex }.distinct().size > 1
+        }
+        val bubblesAfter = db.detectedBubbleDao().getByChapter(newChapterId).size
+        File(context.filesDir, "faz_c_result.txt").writeText(
+            "sourcePages=${pages.size}\nslices=${result.outputFiles.size}\n" +
+                "restitchMs=$elapsed\nsourceHeight=$sourceHeight\nsliceHeight=$sliceHeight\n" +
+                "bubblesAfter=$bubblesAfter\nstitchesAfter=${stitches.size}\n" +
+                "crossPageStitches=$crossPageStitches\n",
+        )
+    }
+
+    /** FAZ C: dilimlenmiş sayfalarda Baberu + LaMa radius 7 + ince şerit elips doğrulaması. */
+    @Test
+    fun replaySmartStitchCriticalRender(): Unit = runBlocking {
+        detectionSettings.setOcrEngineMode(
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_OCR_MODE,
+        )
+        detectionSettings.setAiInpaintEnabled(true)
+        val pages = db.pageDao().getByChapter(chapterId).sortedBy { it.index }
+        val outputDir = File(context.filesDir, "diagnostic_smart_stitch_render")
+        outputDir.deleteRecursively()
+        val result = com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.restitchFiles(
+            pages.map { File(it.originalPath) },
+            outputDir,
+        )
+
+        // İlginç orijinal sayfaların global y'sini dilim indeksine çevir.
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val sliceHeights = result.outputFiles.map { file ->
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outHeight
+        }
+        val sliceStarts = IntArray(sliceHeights.size)
+        var cursor = 0
+        for (i in sliceHeights.indices) {
+            sliceStarts[i] = cursor
+            cursor += sliceHeights[i]
+        }
+        val interesting = mutableSetOf<Int>()
+        var pageTop = 0
+        for (pageNumber in listOf(4, 6, 18, 52)) {
+            val page = pages.first { it.index == pageNumber - 1 }
+            val middle = pageTop + page.height / 2
+            val sliceIndex = sliceStarts.indexOfLast { it <= middle }
+            interesting += sliceIndex + 1
+            pageTop += page.height
+        }
+        println("FAZ C render örnek dilimleri: $interesting / ${result.outputFiles.size}")
+
+        val newChapterId = registerChapter("Smart Render Samples", result.outputFiles)
+        quickReplay(
+            runPrefix = "run-faz-c-render",
+            pagesToReplay = interesting,
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+            targetChapterId = newChapterId,
+        )
+        // SO SWEET ince elips kutu: orijinal sayfa 6 doğrudan (C.3 doğrulaması).
+        quickReplay(
+            runPrefix = "run-faz-c-ellipse",
+            pagesToReplay = setOf(6),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+    }
+
+    private suspend fun registerChapter(title: String, files: List<File>): Long {
+        val folderId = db.folderDao().insert(FolderEntity(name = title, createdAt = 0L))
+        val newChapterId = db.chapterDao().insert(
+            ChapterEntity(
+                folderId = folderId,
+                title = title,
+                pageCount = files.size,
+                status = ChapterStatus.RAW,
+                createdAt = 0L,
+            ),
+        )
+        val entities = files.mapIndexed { index, file ->
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            PageEntity(
+                chapterId = newChapterId,
+                index = index + 1,
+                originalPath = file.absolutePath,
+                width = options.outWidth,
+                height = options.outHeight,
+                hash = file.name,
+            )
+        }
+        db.pageDao().insertAll(entities)
+        return newChapterId
     }
 
     /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */

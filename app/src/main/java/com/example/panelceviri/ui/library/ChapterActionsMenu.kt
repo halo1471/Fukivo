@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
  * - "Çeviriyi temizle": OCR/kutular korunur, bölüm ANALYZED olur.
  * - "Algılamayı (OCR) temizle": onay diyaloğundan sonra tam sıfırlama, bölüm RAW.
  * - "Dışa aktar": bölümü `.cbz`/`.ptz` arşivi olarak kaydeder.
+ * - "Sayfaları akıllı dilimle": webtoon sayfalarını güvenli dilimlere böler (SmartStitch).
  */
 @Composable
 fun ChapterActionsMenuItems(
@@ -21,6 +22,7 @@ fun ChapterActionsMenuItems(
     onClearTranslation: () -> Unit,
     onClearDetection: () -> Unit,
     onExport: () -> Unit = {},
+    onSmartStitch: () -> Unit = {},
 ) {
     DropdownMenuItem(
         text = { Text("Baloncukları tara (OCR)") },
@@ -33,6 +35,10 @@ fun ChapterActionsMenuItems(
     DropdownMenuItem(
         text = { Text("Dışa aktar") },
         onClick = onExport,
+    )
+    DropdownMenuItem(
+        text = { Text("Sayfaları akıllı dilimle (SmartStitch)") },
+        onClick = onSmartStitch,
     )
     DropdownMenuItem(
         text = { Text("Çeviriyi temizle") },

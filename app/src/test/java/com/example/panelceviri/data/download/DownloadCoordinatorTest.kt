@@ -94,6 +94,9 @@ class DownloadCoordinatorTest {
             pageDao = database.pageDao(),
             fileStore = LibraryFileStore(libraryRoot),
             staging = staging,
+            restitcher = com.example.panelceviri.data.files.WebtoonRestitcher(
+                com.example.panelceviri.data.analysis.DetectionSettingsStore(appContext),
+            ),
         )
         return DownloadCoordinator(
             database = database,

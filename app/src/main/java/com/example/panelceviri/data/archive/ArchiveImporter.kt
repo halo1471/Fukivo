@@ -4,9 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.example.panelceviri.data.files.Hashing
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.PageFileNames
+import com.example.panelceviri.data.files.WebtoonRestitcher
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.FolderDao
@@ -68,6 +70,7 @@ class ArchiveImporter @Inject constructor(
     private val pageReviewDao: PageReviewDao,
     private val fileStore: LibraryFileStore,
     private val renderWarmer: PtzRenderWarmer,
+    private val restitcher: WebtoonRestitcher,
 ) {
 
     suspend fun importArchive(
@@ -196,7 +199,32 @@ class ArchiveImporter @Inject constructor(
         rootContainerName: String,
         onProgress: (ArchiveImportProgress) -> Unit,
     ): CommitOutcome {
-        val prepared = prepareChapters(extracted, chapters)
+        val prepared = prepareChapters(extracted, chapters).map { item ->
+            val dimensions = item.pages.map { it.width to it.height }
+            val result = restitcher.restitchDirectory(item.tempDirectory, dimensions)
+            if (result == null) {
+                item
+            } else {
+                // SmartStitch sonrası sayfa meta verisi gerçek dilimlerden yeniden okunur.
+                val files = item.tempDirectory.listFiles().orEmpty()
+                    .filter { it.isFile }
+                    .sortedBy { it.name }
+                item.copy(
+                    pages = files.mapIndexed { index, file ->
+                        val bytes = file.readBytes()
+                        val (width, height) = ImageDimensions.read(file)
+                        PreparedPage(
+                            sourceRelativePath = "smart-stitch/${index + 1}",
+                            fileName = file.name,
+                            file = file,
+                            width = width,
+                            height = height,
+                            sha256 = Hashing.sha256(bytes),
+                        )
+                    },
+                )
+            }
+        }
         val createdFolders = mutableListOf<CreatedFolder>()
         val movedChapters = mutableListOf<MovedChapter>()
         try {

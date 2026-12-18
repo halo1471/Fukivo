@@ -20,6 +20,7 @@ private val USE_FALLBACK_DETECTOR = booleanPreferencesKey("use_fallback_detector
 private val DEBUG_TRACE_ENABLED = booleanPreferencesKey("debug_trace_enabled")
 private val OCR_ENGINE_MODE = stringPreferencesKey("ocr_engine_mode")
 private val AI_INPAINT_ENABLED = booleanPreferencesKey("ai_inpaint_enabled")
+private val SMART_STITCH_WEBTOON_ENABLED = booleanPreferencesKey("smart_stitch_webtoon_enabled")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -99,6 +100,25 @@ class DetectionSettingsStore @Inject constructor(
     suspend fun setAiInpaintEnabled(enabled: Boolean) {
         context.detectionSettingsDataStore.edit { preferences ->
             preferences[AI_INPAINT_ENABLED] = enabled
+        }
+    }
+
+    /**
+     * Webtoon akıllı dilimleme (SmartStitch). Varsayılan **true**: yeni bölüm
+     * içe aktarılırken/indirilirken dikey şerit seriler güvenli dilimlenir;
+     * klasik manga sayfalarına [com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.isWebtoonSeries]
+     * kapısı yüzünden asla dokunulmaz.
+     */
+    val smartStitchWebtoonEnabled: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[SMART_STITCH_WEBTOON_ENABLED] ?: true }
+        .catch { emit(true) }
+
+    suspend fun smartStitchWebtoonEnabledNow(): Boolean = smartStitchWebtoonEnabled.first()
+
+    suspend fun setSmartStitchWebtoonEnabled(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[SMART_STITCH_WEBTOON_ENABLED] = enabled
         }
     }
 

@@ -160,6 +160,12 @@ fun DownloadsLibraryScreen(
                     bulkScanSummaryText.format(notice.queued, notice.skipped)
                 is LibraryNotice.BulkTranslateSummary ->
                     bulkTranslateSummaryText.format(notice.queued, notice.skipped)
+                is LibraryNotice.SmartStitchSummary ->
+                    if (notice.pages > 0) {
+                        "Akıllı dilimleme: ${notice.pages} güvenli sayfa oluşturuldu."
+                    } else {
+                        "Akıllı dilimleme uygulanmadı (webtoon değil veya ayar kapalı)."
+                    }
             },
         )
         viewModel.clearNotice()
@@ -406,6 +412,7 @@ fun DownloadsLibraryScreen(
                                     onTranslateChapter = { viewModel.translateChapter(chapter.id) },
                                     onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
                                     onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
+                                    onSmartStitchChapter = { viewModel.restitchChapter(chapter.id) },
                                     onRename = { chapterRenameTarget = chapter },
                                     onMove = { chapterMoveTarget = chapter },
                                     onDelete = { chapterDeleteTarget = chapter },
@@ -823,6 +830,7 @@ private fun ChapterRow(
     onTranslateChapter: () -> Unit = {},
     onClearChapterTranslation: () -> Unit = {},
     onClearChapterDetection: () -> Unit = {},
+    onSmartStitchChapter: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -952,6 +960,10 @@ private fun ChapterRow(
                             onExport = {
                                 menuOpen = false
                                 onExport()
+                            },
+                            onSmartStitch = {
+                                menuOpen = false
+                                onSmartStitchChapter()
                             },
                         )
                         DropdownMenuItem(

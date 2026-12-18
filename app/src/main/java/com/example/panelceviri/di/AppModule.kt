@@ -16,6 +16,7 @@ import com.example.panelceviri.data.files.ChapterSaver
 import com.example.panelceviri.data.files.ChapterStaging
 import com.example.panelceviri.data.files.LibraryFileStore
 import com.example.panelceviri.data.files.StreamPageCache
+import com.example.panelceviri.data.files.WebtoonRestitcher
 import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.DownloadQueueDao
@@ -297,11 +298,13 @@ object AppModule {
         pageDao: PageDao,
         fileStore: LibraryFileStore,
         staging: ChapterStaging,
+        restitcher: WebtoonRestitcher,
     ): ChapterSaver = ChapterSaver(
         chapterDao = chapterDao,
         pageDao = pageDao,
         fileStore = fileStore,
         staging = staging,
+        restitcher = restitcher,
     )
 
     @Provides

@@ -73,6 +73,7 @@ fun SettingsScreen(
     val downloadMaxConcurrent by viewModel.downloadMaxConcurrentChapters.collectAsStateWithLifecycle()
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
     val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
+    val smartStitchWebtoonEnabled by viewModel.smartStitchWebtoonEnabled.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
     val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
@@ -214,6 +215,22 @@ fun SettingsScreen(
             Text(
                 text = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
                     "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Webtoon Akıllı Dilimleme (SmartStitch)", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = smartStitchWebtoonEnabled,
+                    onCheckedChange = viewModel::setSmartStitchWebtoonEnabled,
+                )
+            }
+            Text(
+                text = "Açıkken yeni bölümler dikey şerit serilerde güvenli dilimlenir; klasik manga " +
+                    "sayfalarına dokunulmaz. Varsayılan açıktır.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

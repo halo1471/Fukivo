@@ -24,6 +24,7 @@ class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
     private val extensionManager: ExtensionManager,
     private val translationQueue: com.example.panelceviri.data.analysis.ChapterTranslationQueue,
+    private val analysisRepository: com.example.panelceviri.data.analysis.ChapterAnalysisRepository,
 ) : ViewModel() {
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
@@ -158,6 +159,14 @@ class LibraryViewModel @Inject constructor(
 
     fun clearChapterDetection(chapterId: Long) =
         enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
+
+    /** Webtoon ise sayfaları akıllı dilimler; sonuç Snackbar ile bildirilir. */
+    fun restitchChapter(chapterId: Long) {
+        viewModelScope.launch {
+            val pages = runCatching { analysisRepository.restitchChapter(chapterId) }.getOrDefault(0)
+            notice.value = LibraryNotice.SmartStitchSummary(pages)
+        }
+    }
 
     /**
      * Seçili bölümleri toplu tarar; zaten ANALYZED/TRANSLATED olanları atlar.

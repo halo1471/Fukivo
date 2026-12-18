@@ -180,7 +180,7 @@ object TypesetLayoutEngine {
                 BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
             }
             BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
-                if (!applyEllipseShrink) {
+                if (!applyEllipseShrink || thinStrip) {
                     val dx = (box.width * INNER_MARGIN_FRACTION).toInt()
                     val dy = marginY()
                     BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
@@ -305,6 +305,8 @@ object TypesetLayoutEngine {
     ): BubbleBox {
         // Sıkı FALLBACK kutusu: elips payları/yExtreme küçültmesi uygulanmaz.
         if (!applyEllipseShrink) return inner
+        // İnce yatay şerit: elips daraltması yüksekliği boğmasın (global).
+        if (box.height < (box.width * THIN_STRIP_RATIO).toInt()) return inner
         var rect = when (shape) {
             BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
                 val dy = (inner.height * ELLIPSE_TOP_BOTTOM_MARGIN / 2f).toInt()

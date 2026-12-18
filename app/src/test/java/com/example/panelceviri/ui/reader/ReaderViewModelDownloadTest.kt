@@ -163,6 +163,11 @@ class ReaderViewModelDownloadTest {
             pageDao = pageDao,
             fileStore = LibraryFileStore(libraryRoot),
             staging = staging,
+            restitcher = com.example.panelceviri.data.files.WebtoonRestitcher(
+                com.example.panelceviri.data.analysis.DetectionSettingsStore(
+                    ApplicationProvider.getApplicationContext(),
+                ),
+            ),
         )
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         val queueDb = Room.inMemoryDatabaseBuilder(appContext, PanelCeviriDatabase::class.java)

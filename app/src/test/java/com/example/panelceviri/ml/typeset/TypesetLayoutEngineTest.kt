@@ -226,6 +226,24 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `ince elips seritte elips daraltmasi uygulanmaz ve tasma olmaz`() {
+        val box = BubbleBox(0, 0, 160, 40)
+        val inner = TypesetLayoutEngine.innerBox(box, BubbleShapeKind.ELLIPSE)
+        assertTrue("ince elips şerit yüksekliği korunmalı: ${inner.height}", inner.height >= 36)
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text = "SO SWEET!",
+                box = box,
+                shape = BubbleShapeKind.ELLIPSE,
+                maxFontSizeSp = 40f,
+                minFontSizeSp = 6f,
+            ),
+            measurer,
+        )
+        assertFalse("ince şeritte taşma olmamalı", result.isOverflow)
+    }
+
+    @Test
     fun `turkce glif dogrulayici eksikleri listeler`() {
         val hasGlyph: (Char) -> Boolean = { ch -> ch !in setOf('ğ', 'Ğ', 'ı', 'İ') }
         assertFalse(TurkishGlyphValidator.supports("ağır", hasGlyph))

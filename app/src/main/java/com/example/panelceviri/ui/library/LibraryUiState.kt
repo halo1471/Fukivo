@@ -64,4 +64,7 @@ sealed interface LibraryNotice {
 
     /** Toplu çeviri özeti: [queued] kuyruğa alındı, [skipped] zaten çevrilmiş atlandı. */
     data class BulkTranslateSummary(val queued: Int, val skipped: Int) : LibraryNotice
+
+    /** SmartStitch özeti: [pages] yeni güvenli sayfa; 0 ise uygulanmadı. */
+    data class SmartStitchSummary(val pages: Int) : LibraryNotice
 }

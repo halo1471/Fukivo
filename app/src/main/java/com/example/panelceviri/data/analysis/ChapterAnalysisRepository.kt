@@ -16,6 +16,7 @@ import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.data.local.StitchedBubbleDao
 import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
+import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.data.local.entity.PageReviewEntity
 import com.example.panelceviri.data.local.entity.StitchedBubbleEntity
 import com.example.panelceviri.data.translation.TranslationSettingsStore
@@ -50,6 +51,7 @@ import com.example.panelceviri.ml.ocr.OcrResult
 import com.example.panelceviri.ml.ocr.OcrSecondPassSelector
 import com.example.panelceviri.ml.ocr.OcrTextCleaner
 import com.example.panelceviri.ml.ocr.OcrVariants
+import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -267,6 +269,72 @@ class ChapterAnalysisRepository @Inject constructor(
             if (current == ChapterStatus.ANALYZING || current == ChapterStatus.TRANSLATING) {
                 chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
             }
+        }
+    }
+
+    /**
+     * Mevcut bölümün sayfalarını webtoon güvenli dilimlerle değiştirir
+     * (SmartStitch). Ayar kapalıysa veya sayfalar dikey şerit değilse 0 döner ve
+     * hiçbir şey değişmez. Yeni sayfalar transaction içinde kaydedilir; eski
+     * dosyalar transaction başarılı olduktan sonra silinir (hata olursa eski
+     * sayfalar bozulmadan korunur).
+     */
+    suspend fun restitchChapter(chapterId: Long): Int = withContext(Dispatchers.IO) {
+        if (!detectionSettings.smartStitchWebtoonEnabledNow()) return@withContext 0
+        val pages = pageDao.getByChapter(chapterId).sortedBy { it.index }
+        if (pages.size < 2) return@withContext 0
+        if (!com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.isWebtoonSeries(
+                pages.map { it.width to it.height },
+            )
+        ) {
+            return@withContext 0
+        }
+        val chapter = chapterDao.getById(chapterId) ?: return@withContext 0
+        val chapterDirectory = File(pages.first().originalPath).parentFile ?: return@withContext 0
+        val workDirectory = File(chapterDirectory, ".restitch")
+        workDirectory.deleteRecursively()
+        if (!workDirectory.mkdirs() && !workDirectory.isDirectory) return@withContext 0
+        try {
+            val result = com.example.panelceviri.ml.stitch.WebtoonSmartStitcher.restitchFiles(
+                pages.map { File(it.originalPath) },
+                workDirectory,
+            )
+            val oldFiles = pages.map { File(it.originalPath) }
+            val oldHashes = pages.map { it.hash }
+            var patchPaths: List<String> = emptyList()
+            database.withTransaction {
+                patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+                bubbleDao.deleteByChapter(chapterId)
+                stitchDao.deleteByChapter(chapterId)
+                pageReviewDao.deleteByChapter(chapterId)
+                renderPatchDao.deleteByChapter(chapterId)
+                translationCacheStore.deleteByPageHashes(oldHashes)
+                pageDao.deleteByChapter(chapterId)
+                val entities = result.outputFiles.mapIndexed { index, slice ->
+                    val target = File(chapterDirectory, "smart-%04d.png".format(index + 1))
+                    if (target.exists()) target.delete()
+                    if (!slice.renameTo(target)) {
+                        slice.copyTo(target, overwrite = true)
+                        slice.delete()
+                    }
+                    val (width, height) = com.example.panelceviri.data.files.ImageDimensions.read(target)
+                    PageEntity(
+                        chapterId = chapterId,
+                        index = index + 1,
+                        originalPath = target.absolutePath,
+                        width = width,
+                        height = height,
+                        hash = com.example.panelceviri.data.files.Hashing.sha256(target.readBytes()),
+                    )
+                }
+                pageDao.insertAll(entities)
+                chapterDao.update(chapter.copy(pageCount = entities.size, status = ChapterStatus.RAW))
+            }
+            oldFiles.forEach { it.delete() }
+            renderPatchCache.deleteFiles(patchPaths)
+            result.outputFiles.size
+        } finally {
+            workDirectory.deleteRecursively()
         }
     }
 

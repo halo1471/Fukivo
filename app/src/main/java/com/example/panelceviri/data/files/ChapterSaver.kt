@@ -25,6 +25,7 @@ class ChapterSaver(
     private val pageDao: PageDao,
     private val fileStore: LibraryFileStore,
     private val staging: ChapterStaging,
+    private val restitcher: WebtoonRestitcher,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -39,9 +40,11 @@ class ChapterSaver(
             ?: throw IllegalStateException("Bölüm için hedef klasör seçilmedi")
 
         val parent = fileStore.directoryFor(folderNames)
+        // Webtoon ise sayfalar kayıptan önce güvenli dilimlere bölünür (ayar açıksa).
+        val effectiveSuccesses = restitcher.restitchStaged(tempDirectory, successes) ?: successes
         val finalized = staging.finalize(
             tempDirectory = tempDirectory,
-            successes = successes,
+            successes = effectiveSuccesses,
             targetParent = parent,
             desiredChapterName = request.chapterName,
             total = total,
