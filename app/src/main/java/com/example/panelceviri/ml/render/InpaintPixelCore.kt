@@ -84,6 +84,12 @@ object InpaintPixelCore {
     const val FALLBACK_TOLERANCE_FACTOR = 1.10f
     const val BG_TOLERANCE = 48f
     const val GLYPH_TOLERANCE = 56f
+
+    /** Baskın zemin oranı bunun altındaysa SOLID güvenli değildir (LaMa adayı). */
+    const val MIN_NEAR_RATIO = 0.58f
+
+    /** Çizim oranı bunun üstündeyse SOLID yerine LaMa adayına yönlendir. */
+    const val MAX_ARTWORK_RATIO = 0.22f
     const val GHOST_CLEANUP_TOLERANCE = 28f
     const val COLORED_CHROMA = 28
 
@@ -1478,6 +1484,9 @@ object InpaintPixelCore {
         var mid: Int = 0,
         var ringFlatness: Float? = null,
         var flatness: Float? = null,
+        var artwork: Int = 0,
+        var nearRatio: Float? = null,
+        var artworkRatio: Float? = null,
     )
 
     internal fun resolveMethod(
@@ -1494,28 +1503,51 @@ object InpaintPixelCore {
         if (forced != CleanMethod.AUTO) return forced
         var near = 0
         var mid = 0
+        var artworkCount = 0
         val left = rect.left.coerceIn(0, width)
         val right = rect.right.coerceIn(0, width)
         val top = rect.top.coerceIn(0, height)
         val bottom = rect.bottom.coerceIn(0, height)
         for (y in top until bottom) {
             for (x in left until right) {
-                val d = colorDistance(pixels[y * width + x], dominantBg)
+                val pixel = pixels[y * width + x]
+                val d = colorDistance(pixel, dominantBg)
                 when {
                     d <= BG_TOLERANCE -> near++
                     d <= GLYPH_TOLERANCE -> mid++
+                }
+                if (d > BG_TOLERANCE) {
+                    val r = (pixel shr 16) and 0xFF
+                    val g = (pixel shr 8) and 0xFF
+                    val b = pixel and 0xFF
+                    val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                    val chroma = maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))
+                    // Renkli veya orta-ton çizim yüzeyi (saf siyah/beyaz mürekkep hariç).
+                    if (chroma > COLORED_CHROMA || lum in 55f..195f) artworkCount++
                 }
             }
         }
         counters?.near = near
         counters?.mid = mid
+        counters?.artwork = artworkCount
         if (near == 0) return CleanMethod.TELEA
         val flatness = near.toFloat() / (near + mid)
         counters?.flatness = flatness
         if (flatness < 0.90f) return CleanMethod.TELEA
+        val totalPixels = (right - left) * (bottom - top)
+        // Global çizim / düşük baskın-oran kapısı: near/(near+mid) paydadan uzak
+        // renkleri attığı için flatness yanıltıcı olabilir; gerçek kutu oranına bak.
+        if (totalPixels > 0) {
+            val nearRatio = near.toFloat() / totalPixels.toFloat()
+            val artworkRatio = artworkCount.toFloat() / totalPixels.toFloat()
+            counters?.nearRatio = nearRatio
+            counters?.artworkRatio = artworkRatio
+            if (nearRatio < MIN_NEAR_RATIO || artworkRatio >= MAX_ARTWORK_RATIO) {
+                return CleanMethod.TELEA
+            }
+        }
         // İçi temiz ve baskın renk oranı yüksek kapalı/düz konuşma baloncukları dış
         // köşeler griye değse bile hızlı SOLID kalır (gereksiz LaMa'ya gitmez).
-        val totalPixels = (right - left) * (bottom - top)
         if (isBubbleType && totalPixels > 0 && flatness >= 0.93f &&
             (near.toFloat() / totalPixels.toFloat()) >= 0.82f
         ) {

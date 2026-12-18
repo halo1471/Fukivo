@@ -720,13 +720,15 @@ class InpaintPixelCoreTest {
 
     @Test
     fun `dokulu koyu cevrede beyaz baloncukta dominant beyaz kalir onnx`() {
+        // Yeni global çizim kapısı: kutu içinde baskın zemin oranı düşükse (burada 0,45)
+        // SOLID beyaz yerine TELEA/LaMa adayı seçilir - çizim dokusu korunur.
         val fixture = RenderCleanFixtures.forward()
         val result = InpaintPixelCore.compute(
             fixture.pixels, fixture.width, fixture.height,
             InpaintCoreParams(bubbleRect = fixture.ovalBox, onnxBubble = true),
         )
         assertNearWhite("ONNX", result.dominantBg)
-        assertEquals(CleanMethod.SOLID, result.method)
+        assertEquals(CleanMethod.TELEA, result.method)
         assertFixtureMasked(fixture, result, "ONNX")
     }
 
@@ -806,13 +808,15 @@ class InpaintPixelCoreTest {
 
     @Test
     fun `siyah bant icinde dominant siyah kalir acik harfler temizlenir`() {
+        // Yeni global çizim kapısı: kutuda çizim/orta-ton oranı yüksekse (burada 0,34)
+        // SOLID yerine TELEA/LaMa adayı seçilir.
         val fixture = RenderCleanFixtures.blackBand()
         val result = InpaintPixelCore.compute(
             fixture.pixels, fixture.width, fixture.height,
             InpaintCoreParams(bubbleRect = fixture.tightRect, fallbackLike = true),
         )
         assertNearBlack("SIYAH BANT", result.dominantBg)
-        assertEquals(CleanMethod.SOLID, result.method)
+        assertEquals(CleanMethod.TELEA, result.method)
         assertFixtureMasked(fixture, result, "SIYAH BANT")
     }
 
@@ -1145,6 +1149,65 @@ class InpaintPixelCoreTest {
         )
         assertFalse("sol cerceve maskelenmemeli", masked(result, w, 14, 34))
         assertFalse("alt cerceve maskelenmemeli", masked(result, w, 60, 69))
+    }
+
+    @Test
+    fun `renkli cizim uzerindeki konturlu yazi SOLID'e dusmez`() {
+        val w = 300
+        val h = 120
+        val purple = 0xFF734B64.toInt() // RGB(115, 75, 100)
+        val pixels = canvas(w, h, purple)
+        // Beyaz dis konturlu siyah harfler kutunun buyuk kismini kaplar.
+        for (y in 20 until 100) {
+            for (x in 20 until 280) put(pixels, w, x, y, white)
+        }
+        for (y in 40 until 80) {
+            for (x in 40 until 260) {
+                if ((x / 20) % 2 == 0) put(pixels, w, x, y, black)
+            }
+        }
+        assertEquals(
+            CleanMethod.TELEA,
+            InpaintPixelCore.resolveMethod(
+                forced = CleanMethod.AUTO,
+                pixels = pixels,
+                width = w,
+                height = h,
+                rect = BubbleBox(0, 0, w, h),
+                dominantBg = purple,
+                enclosedRegion = true,
+                isBubbleType = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `siyah zemin uzerinde ince kirmizi harfler SOLID kalir`() {
+        val w = 300
+        val h = 120
+        val bg = 0xFF050505.toInt()
+        val red = 0xFFE55050.toInt()
+        val pixels = canvas(w, h, bg)
+        // 3 bant x 10 px x 100 px = 3000 / 36000 = %8,3 ince harf govdesi.
+        for (band in 0 until 3) {
+            val y0 = 30 + band * 20
+            for (y in y0 until y0 + 10) {
+                for (x in 100 until 200) put(pixels, w, x, y, red)
+            }
+        }
+        assertEquals(
+            CleanMethod.SOLID,
+            InpaintPixelCore.resolveMethod(
+                forced = CleanMethod.AUTO,
+                pixels = pixels,
+                width = w,
+                height = h,
+                rect = BubbleBox(0, 0, w, h),
+                dominantBg = bg,
+                enclosedRegion = true,
+                isBubbleType = true,
+            ),
+        )
     }
 
     @Test
