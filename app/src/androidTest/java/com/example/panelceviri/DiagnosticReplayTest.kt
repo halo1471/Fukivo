@@ -489,6 +489,7 @@ class DiagnosticReplayTest {
         File(context.filesDir, "faz_c_result.txt").writeText(
             "sourcePages=${pages.size}\nslices=${result.outputFiles.size}\n" +
                 "restitchMs=$elapsed\nsourceHeight=$sourceHeight\nsliceHeight=$sliceHeight\n" +
+                "emergencyCuts=${result.emergencyCuts}\n" +
                 "bubblesAfter=$bubblesAfter\nstitchesAfter=${stitches.size}\n" +
                 "crossPageStitches=$crossPageStitches\n",
         )

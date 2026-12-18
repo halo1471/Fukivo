@@ -14,6 +14,8 @@ data class StitchResult(
     val outputFiles: List<File>,
     val sourcePageCount: Int,
     val totalMs: Long,
+    /** Güvenli boşluk bulunamayıp MAX_SLICE_HEIGHT_PX'te zorunlu kesim sayısı. */
+    val emergencyCuts: Int = 0,
 )
 
 /**
@@ -37,8 +39,12 @@ object WebtoonSmartStitcher {
     const val MAX_SLICE_HEIGHT_PX = 3600
     const val MIN_GUTTER_ROWS = 30
     const val EDGE_MARGIN_PX = 5
-    const val MAX_CHANNEL_STEP = 25
-    const val FLAT_ROW_RATIO = 0.98f
+
+    /** Komşu piksel çiftleri arasında izin verilen en büyük kanal farkı (sıfır istisna). */
+    const val ADJACENT_MAX_DIFF = 20
+
+    /** Satır boyunca izin verilen en büyük kanal aralığı (max - min). */
+    const val ROW_RANGE_MAX_DIFF = 32
     const val WIDTH_TOLERANCE = 0.03f
 
     /** Genişlik tutarlılığı: sayfaların en az bu oranı medyan genişlikte olmalı. */
@@ -66,26 +72,44 @@ object WebtoonSmartStitcher {
     }
 
     /**
-     * Satır düz mü: 5 px kenar payı atılır, ardışık pikseller arasındaki
-     * `max(|ΔR|,|ΔG|,|ΔB|) <= 25` oranı ≥%98 ise düz (boşluk/gutter).
+     * Satır düz mü (kesin kural): 5 px kenar payı atılır; satırdaki TÜM ardışık
+     * piksel çiftleri `max(|ΔR|,|ΔG|,|ΔB|) <= [ADJACENT_MAX_DIFF]` ve satırın
+     * global kanal aralığı `[ROW_RANGE_MAX_DIFF]` altında olmalı. Tek bir ince
+     * baloncuk çizgisi veya çerçevesiz beyaz baloncuk/gri zemin farkı satırı eler.
      */
     fun isFlatRow(row: IntArray, width: Int, margin: Int = EDGE_MARGIN_PX): Boolean {
         if (width <= 2 * margin + 1) return false
-        var flat = 0
-        var total = 0
-        var previous = row[margin]
-        for (x in margin + 1 until width - margin) {
+        var minR = 255
+        var maxR = 0
+        var minG = 255
+        var maxG = 0
+        var minB = 255
+        var maxB = 0
+        var previous = 0
+        for (x in margin until width - margin) {
             val pixel = row[x]
-            val diff = maxOf(
-                abs(((pixel shr 16) and 0xFF) - ((previous shr 16) and 0xFF)),
-                abs(((pixel shr 8) and 0xFF) - ((previous shr 8) and 0xFF)),
-                abs((pixel and 0xFF) - (previous and 0xFF)),
-            )
-            if (diff <= MAX_CHANNEL_STEP) flat++
-            total++
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            if (x > margin) {
+                val diff = maxOf(
+                    abs(r - ((previous shr 16) and 0xFF)),
+                    abs(g - ((previous shr 8) and 0xFF)),
+                    abs(b - (previous and 0xFF)),
+                )
+                if (diff > ADJACENT_MAX_DIFF) return false
+            }
+            if (r < minR) minR = r
+            if (r > maxR) maxR = r
+            if (g < minG) minG = g
+            if (g > maxG) maxG = g
+            if (b < minB) minB = b
+            if (b > maxB) maxB = b
             previous = pixel
         }
-        return total > 0 && flat.toFloat() / total >= FLAT_ROW_RATIO
+        return maxR - minR <= ROW_RANGE_MAX_DIFF &&
+            maxG - minG <= ROW_RANGE_MAX_DIFF &&
+            maxB - minB <= ROW_RANGE_MAX_DIFF
     }
 
     /**
@@ -153,6 +177,7 @@ object WebtoonSmartStitcher {
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         var usedHeight = 0
         var flatValid = 0
+        var emergencyCuts = 0
         val outputs = mutableListOf<File>()
         val flatRows = BooleanArray(capacity)
         val rowPixels = IntArray(width)
@@ -201,9 +226,11 @@ object WebtoonSmartStitcher {
                     flatRows[y] = isFlatRow(rowPixels, width)
                 }
                 flatValid = usedHeight
-                val cut = findSafeCutY(flatRows, 0, usedHeight)
-                    ?: emergencyCutY(0, usedHeight)
-                    ?: return
+                var cut = findSafeCutY(flatRows, 0, usedHeight)
+                if (cut == null) {
+                    cut = emergencyCutY(0, usedHeight) ?: return
+                    emergencyCuts++
+                }
                 saveSlice(0, cut)
                 shiftRemainder(cut)
             }
@@ -226,6 +253,7 @@ object WebtoonSmartStitcher {
             outputFiles = outputs,
             sourcePageCount = files.size,
             totalMs = System.currentTimeMillis() - started,
+            emergencyCuts = emergencyCuts,
         )
     }
 }

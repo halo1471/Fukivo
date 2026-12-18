@@ -33,6 +33,24 @@ class WebtoonSmartStitcherTest {
     }
 
     @Test
+    fun `ince baloncuk cercevesi 1280 satirda bile duzlugu bozar`() {
+        val width = 1280
+        val row = IntArray(width) { argb(255, 255, 255) }
+        // Sol ve sag siyah cerceve 3'er px (toplam 6 px = %0,47).
+        for (x in 400 until 403) row[x] = argb(0, 0, 0)
+        for (x in 700 until 703) row[x] = argb(0, 0, 0)
+        assertFalse(WebtoonSmartStitcher.isFlatRow(row, width))
+    }
+
+    @Test
+    fun `cercevesiz beyaz baloncuk gri zeminde duzlugu bozar`() {
+        val width = 1280
+        val row = IntArray(width) { argb(204, 204, 204) }
+        for (x in 500 until 800) row[x] = argb(255, 255, 255)
+        assertFalse(WebtoonSmartStitcher.isFlatRow(row, width))
+    }
+
+    @Test
     fun `hedefe en yakin guvenli kesim secilir`() {
         val flat = BooleanArray(3000)
         // Bant A: 1300..1349 (merkez 1325, hedeften 595 uzak).
