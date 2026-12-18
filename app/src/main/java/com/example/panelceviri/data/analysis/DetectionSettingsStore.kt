@@ -23,6 +23,9 @@ private val AI_INPAINT_ENABLED = booleanPreferencesKey("ai_inpaint_enabled")
 private val SMART_STITCH_WEBTOON_ENABLED = booleanPreferencesKey("smart_stitch_webtoon_enabled")
 private val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
 private val READING_DIRECTION_RTL = booleanPreferencesKey("reading_direction_rtl")
+private val KOHARU_BRIDGE_ENABLED = booleanPreferencesKey("koharu_bridge_enabled")
+private val KOHARU_BRIDGE_URL = stringPreferencesKey("koharu_bridge_url")
+private val KOHARU_BRIDGE_TOKEN = stringPreferencesKey("koharu_bridge_token")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -159,6 +162,51 @@ class DetectionSettingsStore @Inject constructor(
         }
     }
 
+    /**
+     * PC hızlandırma köprüsü (Koharu Bridge). Varsayılan **false**: kullanıcı
+     * Ayarlar'dan açmadıkça hiçbir ağ çağrısı yapılmaz; açık ama PC kapalıysa
+     * [com.example.panelceviri.data.analysis.KoharuBridgeClient] hızla null döner
+     * ve mevcut telefon içi hattı çalışır.
+     */
+    val koharuBridgeEnabled: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KOHARU_BRIDGE_ENABLED] ?: false }
+        .catch { emit(false) }
+
+    suspend fun koharuBridgeEnabledNow(): Boolean = koharuBridgeEnabled.first()
+
+    suspend fun setKoharuBridgeEnabled(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[KOHARU_BRIDGE_ENABLED] = enabled
+        }
+    }
+
+    val koharuBridgeUrl: Flow<String> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KOHARU_BRIDGE_URL] ?: KOHARU_DEFAULT_URL }
+        .catch { emit(KOHARU_DEFAULT_URL) }
+
+    suspend fun koharuBridgeUrlNow(): String = koharuBridgeUrl.first()
+
+    suspend fun setKoharuBridgeUrl(url: String) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[KOHARU_BRIDGE_URL] = url
+        }
+    }
+
+    val koharuBridgeToken: Flow<String> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KOHARU_BRIDGE_TOKEN] ?: "" }
+        .catch { emit("") }
+
+    suspend fun koharuBridgeTokenNow(): String = koharuBridgeToken.first()
+
+    suspend fun setKoharuBridgeToken(token: String) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[KOHARU_BRIDGE_TOKEN] = token
+        }
+    }
+
     companion object {
         const val DEFAULT_USE_FALLBACK = false
         const val OCR_MODE_PADDLE = "PADDLE_ONNX"
@@ -176,5 +224,8 @@ class DetectionSettingsStore @Inject constructor(
          * yani model olmadan sıfır kopukluk olur.
          */
         const val DEFAULT_OCR_MODE = OCR_MODE_BABERU
+
+        /** Koharu köprüsü varsayılan adresi (LDPlayer/emülatörden PC'ye 10.0.2.2). */
+        const val KOHARU_DEFAULT_URL = "http://10.0.2.2:8787"
     }
 }

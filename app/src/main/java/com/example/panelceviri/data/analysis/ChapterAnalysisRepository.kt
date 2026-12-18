@@ -125,6 +125,8 @@ class ChapterAnalysisRepository @Inject constructor(
     private val renderPatchCache: RenderPatchCacheManager,
     private val translationCacheStore: com.example.panelceviri.data.translation.TranslationCacheStore,
     private val analysisTrace: AnalysisTrace,
+    private val koharuBridgeClient: KoharuBridgeClient,
+    private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -251,9 +253,12 @@ class ChapterAnalysisRepository @Inject constructor(
     override suspend fun clearDetection(chapterId: Long) {
         var patchPaths: List<String> = emptyList()
         var pageHashes: List<String> = emptyList()
+        var pagePaths: List<String> = emptyList()
         database.withTransaction {
             patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
-            pageHashes = pageDao.getByChapter(chapterId).map { it.hash }
+            val pages = pageDao.getByChapter(chapterId)
+            pageHashes = pages.map { it.hash }
+            pagePaths = pages.map { it.originalPath }
             renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.deleteByChapter(chapterId)
             stitchDao.deleteByChapter(chapterId)
@@ -262,6 +267,7 @@ class ChapterAnalysisRepository @Inject constructor(
             translationCacheStore.deleteByPageHashes(pageHashes)
         }
         renderPatchCache.deleteFiles(patchPaths)
+        koharuCleanPageCache.deleteForPages(pagePaths)
     }
 
     override suspend fun onCancelled(chapterId: Long) {
@@ -486,6 +492,45 @@ class ChapterAnalysisRepository @Inject constructor(
         val manualPreserved = existing.filter { it.isManual }
         val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
         val sourceLang = resolveSourceLang()
+
+        // PC hızlandırma köprüsü (Koharu Bridge): açıksa ve ulaşılabilirse tespit +
+        // OCR + temizleme PC'de yapılır; başarısızsa hata fırlatmadan offline hattan
+        // devam edilir (koharuBridgeClient null döner).
+        val koharuEnabled = runCatching { detectionSettings.koharuBridgeEnabledNow() }
+            .getOrDefault(false)
+        if (koharuEnabled) {
+            val bridgeUrl = runCatching { detectionSettings.koharuBridgeUrlNow() }.getOrDefault("")
+            if (bridgeUrl.isNotBlank()) {
+                val bridgeToken = runCatching { detectionSettings.koharuBridgeTokenNow() }
+                    .getOrDefault("")
+                val koharuResponse = koharuBridgeClient.processPage(
+                    baseUrl = bridgeUrl,
+                    token = bridgeToken,
+                    pagePath = pagePath,
+                    includeSfx = true,
+                )
+                if (koharuResponse != null) {
+                    return@withContext finishFromKoharu(
+                        response = koharuResponse,
+                        chapterId = chapterId,
+                        pagePath = pagePath,
+                        pageIndex = pageIndex,
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
+                        manualPreserved = manualPreserved,
+                        ignoredExisting = ignoredExisting,
+                        startedAt = startedAt,
+                        trace = trace,
+                        pageNumber = pageNumber,
+                    )
+                }
+                trace.event(
+                    pageNumber,
+                    "koharu_bridge_unavailable",
+                    fields = mapOf("url" to bridgeUrl),
+                )
+            }
+        }
 
         val forceFallback = detectionSettings.useFallbackDetectorNow()
         val onnxAvailable = onnxDetector.isModelAvailable()
@@ -870,6 +915,113 @@ class ChapterAnalysisRepository @Inject constructor(
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
             diagnosticSummary = if (useOnnx) onnxDetector.diagnosticSummary() else "",
+        )
+    }
+
+    /**
+     * Koharu köprüsü başarılı olduğunda sayfayı tamamlar: temiz sayfayı önbelleğe
+     * yazar, dönen kutuları sayfa boyutuna ölçekler, manuel/yoksayılan kutulara
+     * saygı gösterir, okuma sırasını atar ve DB'ye yazar.
+     */
+    private suspend fun finishFromKoharu(
+        response: KoharuPageResponse,
+        chapterId: Long?,
+        pagePath: String,
+        pageIndex: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+        manualPreserved: List<DetectedBubble>,
+        ignoredExisting: List<DetectedBubble>,
+        startedAt: Long,
+        trace: TraceSession,
+        pageNumber: Int,
+    ): PageAnalysisResult {
+        val cleanBytes = response.inpaintedImageBase64?.let { encoded ->
+            runCatching {
+                android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            }.getOrNull()
+        }
+        if (cleanBytes != null) koharuCleanPageCache.put(pagePath, cleanBytes)
+
+        val scaleX = if (response.width > 0) pageWidth.toFloat() / response.width else 1f
+        val scaleY = if (response.height > 0) pageHeight.toFloat() / response.height else 1f
+        val bubbles = response.bubbles.mapNotNull { item ->
+            val rawText = item.text.trim()
+            val cleaned = OcrTextCleaner.clean(rawText)
+            if (cleaned.isBlank() || DetectionPolicy.isPunctuationOnly(cleaned) ||
+                DetectionPolicy.isGarbageOcrText(cleaned)
+            ) {
+                return@mapNotNull null
+            }
+            val box = com.example.panelceviri.domain.analysis.BubbleBox.of(
+                (item.left * scaleX).toInt(),
+                (item.top * scaleY).toInt(),
+                (item.right * scaleX).toInt(),
+                (item.bottom * scaleY).toInt(),
+            ).clampTo(pageWidth, pageHeight)
+            if (box.width <= 1 || box.height <= 1) return@mapNotNull null
+            if (manualPreserved.any { it.box.intersectionOverSmallerArea(box) >= MANUAL_OVERLAP_IOA }) {
+                return@mapNotNull null
+            }
+            val ignored = ignoredExisting.firstOrNull {
+                it.box.intersectionOverSmallerArea(box) >= MANUAL_OVERLAP_IOA
+            }
+            DetectedBubble(
+                id = BubbleId.stableId(pagePath, box),
+                chapterId = chapterId,
+                pagePath = pagePath,
+                pageIndex = pageIndex,
+                box = box,
+                type = if (item.isSfx) BubbleType.SFX else BubbleType.BUBBLE,
+                detectionSource = DetectionSource.ONNX,
+                score = 0.99f,
+                ocrText = cleaned,
+                ocrRawText = rawText,
+                ocrConfidence = 0.95f,
+                hasBubbleRegion = !item.isSfx,
+                isIgnored = ignored != null,
+                touchesTop = box.top <= EDGE_TOLERANCE_PX,
+                touchesBottom = box.bottom >= pageHeight - EDGE_TOLERANCE_PX,
+            ).let { bubble ->
+                if (ignored == null) {
+                    bubble
+                } else {
+                    bubble.copy(
+                        ocrText = ignored.ocrText ?: bubble.ocrText,
+                        ocrRawText = ignored.ocrRawText ?: bubble.ocrRawText,
+                        ocrConfidence = ignored.ocrConfidence ?: bubble.ocrConfidence,
+                    )
+                }
+            }
+        }
+        val rightToLeft = runCatching { detectionSettings.readingDirectionRtlNow() }
+            .getOrDefault(false)
+        val ordered = DetectionPostProcessor.assignReadingOrder(
+            bubbles + manualPreserved,
+            rightToLeft = rightToLeft,
+        )
+        val entities = ordered.map { DetectedBubbleEntity.fromDomain(it) }
+        bubbleDao.deleteAutoByPage(pagePath)
+        if (entities.isNotEmpty()) bubbleDao.insertAll(entities)
+        trace.event(
+            pageNumber,
+            "koharu_bridge_result",
+            fields = mapOf(
+                "bubbles" to bubbles.size,
+                "durationMs" to response.durationMs,
+                "pageSize" to "${response.width}x${response.height}",
+                "cleanCached" to (cleanBytes != null),
+                "rightToLeft" to rightToLeft,
+            ),
+        )
+        return PageAnalysisResult(
+            chapterId = chapterId,
+            pagePath = pagePath,
+            pageIndex = pageIndex,
+            detectorName = "Koharu PC Bridge",
+            durationMs = System.currentTimeMillis() - startedAt,
+            bubbles = ordered.sortedBy { it.readingOrder },
+            diagnosticSummary = "",
         )
     }
 

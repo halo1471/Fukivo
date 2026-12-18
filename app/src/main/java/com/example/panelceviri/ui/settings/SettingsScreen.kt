@@ -21,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -76,6 +77,11 @@ fun SettingsScreen(
     val smartStitchWebtoonEnabled by viewModel.smartStitchWebtoonEnabled.collectAsStateWithLifecycle()
     val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
     val readingDirectionRtl by viewModel.readingDirectionRtl.collectAsStateWithLifecycle()
+    val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
+    val koharuBridgeUrl by viewModel.koharuBridgeUrl.collectAsStateWithLifecycle()
+    val koharuBridgeToken by viewModel.koharuBridgeToken.collectAsStateWithLifecycle()
+    val koharuHealth by viewModel.koharuHealth.collectAsStateWithLifecycle()
+    val koharuTesting by viewModel.koharuTesting.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
     val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
@@ -394,6 +400,70 @@ fun SettingsScreen(
                 if (ready) {
                     OutlinedButton(onClick = viewModel::deleteAiModel) {
                         Text("Modeli Sil")
+                    }
+                }
+            }
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("PC Hızlandırma (Koharu Bridge)", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = koharuBridgeEnabled,
+                    onCheckedChange = viewModel::setKoharuBridgeEnabled,
+                )
+            }
+            Text(
+                text = "Ev Wi-Fi'sinde PC GPU ile 3 sn tespit+OCR+LaMa; PC kapalıysa otomatik " +
+                    "telefon içi offline motora döner.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (koharuBridgeEnabled) {
+                OutlinedTextField(
+                    value = koharuBridgeUrl,
+                    onValueChange = viewModel::setKoharuBridgeUrl,
+                    label = { Text("Sunucu Adresi") },
+                    supportingText = { Text("LDPlayer/emülatör: http://10.0.2.2:8787") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = koharuBridgeToken,
+                    onValueChange = viewModel::setKoharuBridgeToken,
+                    label = { Text("Güvenlik Anahtarı (isteğe bağlı)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::testKoharuConnection,
+                        enabled = !koharuTesting,
+                    ) {
+                        Text(if (koharuTesting) "Test ediliyor..." else "Bağlantıyı Test Et")
+                    }
+                    koharuHealth?.let { health ->
+                        val label = when (health) {
+                            com.example.panelceviri.data.analysis.KoharuHealthResult.Ready -> "Hazır"
+                            com.example.panelceviri.data.analysis.KoharuHealthResult.BridgeUpKoharuClosed ->
+                                "Koharu kapalı"
+                            com.example.panelceviri.data.analysis.KoharuHealthResult.Unauthorized ->
+                                "Anahtar hatalı"
+                            is com.example.panelceviri.data.analysis.KoharuHealthResult.Unreachable ->
+                                "Ulaşılamadı"
+                        }
+                        val color = if (
+                            health == com.example.panelceviri.data.analysis.KoharuHealthResult.Ready
+                        ) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                        Text(label, color = color, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

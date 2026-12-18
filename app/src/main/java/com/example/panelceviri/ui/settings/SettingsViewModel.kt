@@ -41,6 +41,7 @@ class SettingsViewModel @Inject constructor(
     private val downloadSettingsStore: DownloadSettingsStore,
     private val detectionSettingsStore: com.example.panelceviri.data.analysis.DetectionSettingsStore,
     private val analysisTrace: com.example.panelceviri.data.analysis.AnalysisTrace,
+    private val koharuBridgeClient: com.example.panelceviri.data.analysis.KoharuBridgeClient,
     private val aiModelManager: com.example.panelceviri.data.render.AiModelManager,
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val themePreferencesStore: ThemePreferencesStore,
@@ -183,6 +184,68 @@ class SettingsViewModel @Inject constructor(
 
     fun setReadingDirectionRtl(enabled: Boolean) {
         viewModelScope.launch { runCatching { detectionSettingsStore.setReadingDirectionRtl(enabled) } }
+    }
+
+    // ------------------------------------------------------- Koharu PC köprüsü
+
+    /** "PC Hızlandırma (Koharu Bridge)" anahtarı; varsayılan false. */
+    val koharuBridgeEnabled: StateFlow<Boolean> = detectionSettingsStore.koharuBridgeEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val koharuBridgeUrl: StateFlow<String> = detectionSettingsStore.koharuBridgeUrl
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.KOHARU_DEFAULT_URL,
+        )
+
+    val koharuBridgeToken: StateFlow<String> = detectionSettingsStore.koharuBridgeToken
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    private val _koharuHealth = MutableStateFlow<
+        com.example.panelceviri.data.analysis.KoharuHealthResult?>(null)
+    val koharuHealth: StateFlow<
+        com.example.panelceviri.data.analysis.KoharuHealthResult?> = _koharuHealth.asStateFlow()
+
+    private val _koharuTesting = MutableStateFlow(false)
+    val koharuTesting: StateFlow<Boolean> = _koharuTesting.asStateFlow()
+
+    fun setKoharuBridgeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setKoharuBridgeEnabled(enabled) }
+            koharuBridgeClient.resetCooldown()
+        }
+    }
+
+    fun setKoharuBridgeUrl(url: String) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setKoharuBridgeUrl(url) }
+            koharuBridgeClient.resetCooldown()
+        }
+    }
+
+    fun setKoharuBridgeToken(token: String) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setKoharuBridgeToken(token) }
+            koharuBridgeClient.resetCooldown()
+        }
+    }
+
+    /** "Bağlantıyı Test Et": /health sonucunu canlı rozet olarak yayınlar. */
+    fun testKoharuConnection() {
+        if (_koharuTesting.value) return
+        viewModelScope.launch {
+            _koharuTesting.value = true
+            koharuBridgeClient.resetCooldown()
+            try {
+                _koharuHealth.value = koharuBridgeClient.checkHealth(
+                    baseUrl = koharuBridgeUrl.value,
+                    token = koharuBridgeToken.value,
+                )
+            } finally {
+                _koharuTesting.value = false
+            }
+        }
     }
 
     /** OCR motoru seçimi (PaddleOCR ONNX / ML Kit); varsayılan PaddleOCR. */

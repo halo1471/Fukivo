@@ -143,6 +143,10 @@ class DiagnosticReplayTest {
             renderPatchCache = patchCache,
             translationCacheStore = RoomTranslationCacheStore(db.translationCacheDao()),
             analysisTrace = analysisTrace,
+            koharuBridgeClient = com.example.panelceviri.data.analysis.KoharuBridgeClient(
+                okhttp3.OkHttpClient(),
+            ),
+            koharuCleanPageCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context),
         )
         val generator = RenderPatchGenerator(
             inpainter = OpenCvInpainter(
@@ -152,6 +156,7 @@ class DiagnosticReplayTest {
                 ),
                 dbNetTextMasker = DbNetTextMasker(context),
                 traceScope = traceScope,
+                koharuCleanPageCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context),
             ),
             typesetter = AndroidTypesetter(context),
             cacheManager = patchCache,

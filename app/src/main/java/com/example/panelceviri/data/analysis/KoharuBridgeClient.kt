@@ -1,0 +1,163 @@
+package com.example.panelceviri.data.analysis
+
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** `/health` sonucu: köprü hazır mı, Koharu kapalı mı, token yanlış mı, ağ yok mu? */
+sealed interface KoharuHealthResult {
+    data object Ready : KoharuHealthResult
+    data object BridgeUpKoharuClosed : KoharuHealthResult
+    data object Unauthorized : KoharuHealthResult
+    data class Unreachable(val reason: String) : KoharuHealthResult
+}
+
+/** Köprüden dönen tek metin kutusu (sayfa koordinatında). */
+@Serializable
+data class KoharuBubbleDto(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+    val text: String = "",
+    @SerialName("is_sfx") val isSfx: Boolean = false,
+    @SerialName("text_color") val textColor: String? = null,
+)
+
+/** `POST /process_page` yanıtı. */
+@Serializable
+data class KoharuPageResponse(
+    val width: Int = 0,
+    val height: Int = 0,
+    @SerialName("duration_ms") val durationMs: Long = 0,
+    val bubbles: List<KoharuBubbleDto> = emptyList(),
+    @SerialName("inpainted_image_base64") val inpaintedImageBase64: String? = null,
+    @SerialName("inpainted_mime") val inpaintedMime: String? = null,
+)
+
+/**
+ * Koharu PC Bridge HTTP istemcisi (OkHttp).
+ *
+ * Kısa connect timeout (2 sn) PC kapalıyken hızlı offline yedeğe düşürür;
+ * 20 saniyelik devre kesici (circuit breaker) aynı bölümde her sayfada
+ * yeniden 2 sn beklemeyi önler. Ayar değişince veya "Bağlantıyı Test Et"
+ * çağrılınca [resetCooldown] ile sıfırlanır.
+ */
+@Singleton
+class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
+
+    private val http: OkHttpClient = client.newBuilder()
+        .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var cooldownUntilMs = 0L
+
+    /** Ayar değişince veya kullanıcı test isteyince bekleme süresini sıfırlar. */
+    fun resetCooldown() {
+        cooldownUntilMs = 0L
+    }
+
+    private fun inCooldown(): Boolean = System.currentTimeMillis() < cooldownUntilMs
+
+    private fun startCooldown() {
+        cooldownUntilMs = System.currentTimeMillis() + COOLDOWN_MS
+    }
+
+    /** `GET /health`: köprü ve Koharu durumu. */
+    suspend fun checkHealth(baseUrl: String, token: String): KoharuHealthResult =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(baseUrl.trimEnd('/') + HEALTH_PATH)
+                .apply { if (token.isNotBlank()) header(TOKEN_HEADER, token) }
+                .get()
+                .build()
+            try {
+                http.newCall(request).execute().use { response ->
+                    when {
+                        response.code == 401 -> KoharuHealthResult.Unauthorized
+                        !response.isSuccessful ->
+                            KoharuHealthResult.Unreachable("HTTP ${response.code}")
+                        else -> {
+                            val body = response.body?.string().orEmpty()
+                            val ready = runCatching {
+                                json.parseToJsonElement(body).jsonObject["koharu_ready"]
+                                    ?.jsonPrimitive?.booleanOrNull
+                            }.getOrNull() == true
+                            if (ready) KoharuHealthResult.Ready
+                            else KoharuHealthResult.BridgeUpKoharuClosed
+                        }
+                    }
+                }
+            } catch (error: IOException) {
+                KoharuHealthResult.Unreachable(error.message ?: error::class.java.simpleName)
+            }
+        }
+
+    /**
+     * Sayfayı köprüye yollar. `null` = PC kapalı / ağ yok / 503 / geçersiz yanıt:
+     * çağıran sessizce telefon içi offline hatta devam eder.
+     */
+    suspend fun processPage(
+        baseUrl: String,
+        token: String,
+        pagePath: String,
+        includeSfx: Boolean,
+    ): KoharuPageResponse? = withContext(Dispatchers.IO) {
+        if (inCooldown()) return@withContext null
+        val file = File(pagePath)
+        if (!file.isFile) return@withContext null
+        val mime = when (file.extension.lowercase()) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> return@withContext null
+        }
+        val url = baseUrl.trimEnd('/') + PROCESS_PATH +
+            "?stages=detect,recognize,inpaint&include_sfx=" + if (includeSfx) "1" else "0"
+        val request = Request.Builder()
+            .url(url)
+            .apply { if (token.isNotBlank()) header(TOKEN_HEADER, token) }
+            .post(file.readBytes().toRequestBody(mime.toMediaType()))
+            .build()
+        try {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body?.string() ?: return@withContext null
+                runCatching { json.decodeFromString<KoharuPageResponse>(body) }.getOrNull()
+            }
+        } catch (error: IOException) {
+            // Bağlantı/zaman aşımı: devre kesiciyi aç, bölüm boyunca bekleme olmasın.
+            startCooldown()
+            null
+        }
+    }
+
+    companion object {
+        const val CONNECT_TIMEOUT_SECONDS = 2L
+        const val READ_TIMEOUT_SECONDS = 60L
+        const val WRITE_TIMEOUT_SECONDS = 15L
+        const val COOLDOWN_MS = 20_000L
+        const val TOKEN_HEADER = "X-Bridge-Token"
+        const val HEALTH_PATH = "/health"
+        const val PROCESS_PATH = "/process_page"
+    }
+}

@@ -28,6 +28,7 @@ class OpenCvInpainter @Inject constructor(
     private val lamaInpaintEngine: LamaInpaintEngine,
     private val dbNetTextMasker: DbNetTextMasker,
     private val traceScope: com.example.panelceviri.data.analysis.TraceScope,
+    private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache,
 ) : Inpainter {
 
     /**
@@ -74,6 +75,17 @@ class OpenCvInpainter @Inject constructor(
             val key = cacheKey(pagePath, bubble, forcedMethod)
             takeCached(key)?.let { return@withContext it }
             runCatching {
+                // Koharu köprüsü bu sayfayı zaten temizlediyse pahalı ONNX/OpenCV
+                // işi atlanır: temiz PNG'den baloncuk bölgesi kesilir (<10 ms).
+                if (forcedMethod == CleanMethod.AUTO) {
+                    val cleanFile = koharuCleanPageCache.get(pagePath)
+                    if (cleanFile != null) {
+                        koharuResult(pagePath, bubble, cleanFile)?.let { result ->
+                            putCached(key, result)
+                            return@withContext result
+                        }
+                    }
+                }
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
                 val cropRect = InpaintPixelCore.expandCropRect(
                     box = bubble.box,
@@ -154,6 +166,60 @@ class OpenCvInpainter @Inject constructor(
                 }
             }.getOrNull()?.also { putCached(key, it) }
         }
+
+    /**
+     * Koharu köprüsünün temizlediği sayfadan baloncuk bölgesini kesip hazır yama
+     * üretir. Baskın zemin üretim çekirdeğiyle hesaplanır (metin rengi/stil
+     * analizi bunu kullanır). Okunamazsa null döner ve yerel hat devam eder.
+     */
+    private fun koharuResult(
+        pagePath: String,
+        bubble: DetectedBubble,
+        cleanFile: File,
+    ): InpaintResult? = runCatching {
+        val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return null
+        val cropRect = InpaintPixelCore.expandCropRect(
+            box = bubble.box,
+            fallbackLike = CropBitmaps.needsWideCropContext(bubble),
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+        )
+        val cleanCrop = CropBitmaps.decodeCrop(cleanFile.absolutePath, cropRect) ?: return null
+        try {
+            val w = cleanCrop.width
+            val h = cleanCrop.height
+            val pixels = IntArray(w * h)
+            cleanCrop.getPixels(pixels, 0, w, 0, 0, w, h)
+            val core = InpaintPixelCore.compute(
+                pixels, w, h,
+                CropBitmaps.paramsFor(bubble, CleanMethod.AUTO, cropRect),
+            )
+            val localLeft = bubble.box.left - cropRect.left
+            val localTop = bubble.box.top - cropRect.top
+            val localRight = bubble.box.right - cropRect.left
+            val localBottom = bubble.box.bottom - cropRect.top
+            val mask = BooleanArray(w * h) { i ->
+                val x = i % w
+                val y = i / w
+                x >= localLeft && x < localRight && y >= localTop && y < localBottom
+            }
+            if (!mask.any { it }) return null
+            val (patch, maskBitmap) = CropBitmaps.buildResult(pixels, mask, w, h)
+            InpaintResult(
+                patchBitmap = patch,
+                maskBitmap = maskBitmap,
+                method = CleanMethod.LAMA,
+                cropRect = cropRect,
+                targetRect = bubble.box,
+                shape = core.shape,
+                carvedCorner = false,
+                dominantBg = core.dominantBg,
+                core = core,
+            )
+        } finally {
+            if (!cleanCrop.isRecycled) cleanCrop.recycle()
+        }
+    }.getOrNull()
 
     /**
      * A2.5: detaylı sayfada inpaint kaynağı, nihai maske ve resolveMethod

@@ -77,6 +77,8 @@ class ChapterAnalysisRepositoryRestitchTest {
                 db.translationCacheDao(),
             ),
             analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
+            koharuBridgeClient = KoharuBridgeClient(okhttp3.OkHttpClient()),
+            koharuCleanPageCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context),
         )
     }
 
