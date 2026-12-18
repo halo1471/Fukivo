@@ -108,7 +108,11 @@ class DetectionSettingsStore @Inject constructor(
         const val OCR_MODE_ML_KIT = "ML_KIT"
         const val OCR_MODE_BABERU = "BABERU_ONNX"
 
-        /** ADIM 4B kanıtı: PaddleOCR İngilizce modeli ML Kit'ten daha kötü → varsayılan ML Kit. */
-        const val DEFAULT_OCR_MODE = OCR_MODE_ML_KIT
+        /**
+         * Varsayılan Baberu OCR: model indirilmemişse veya Korece seçiliyse
+         * [com.example.panelceviri.ml.ocr.DelegatingOcrEngine] sessizce ML Kit'e düşer,
+         * yani model olmadan sıfır kopukluk olur.
+         */
+        const val DEFAULT_OCR_MODE = OCR_MODE_BABERU
     }
 }

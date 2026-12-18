@@ -417,6 +417,32 @@ class DiagnosticReplayTest {
         )
     }
 
+    /** FAZ B2: Baberu güvenlik ağı + LaMa radius 7 + ince kutu puntosu canlı doğrulaması. */
+    @Test
+    fun replayFazB2Pages() = runBlocking {
+        assertTrue("Baberu modeli cihazda hazır değil", baberuEngine.isAvailable())
+        detectionSettings.setOcrEngineMode(
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_OCR_MODE,
+        )
+        detectionSettings.setAiInpaintEnabled(true)
+        recordingOcr.records.clear()
+        quickReplay(
+            runPrefix = "run-faz-b2",
+            pagesToReplay = setOf(4, 5, 6, 13, 18, 29, 52, 60),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+        )
+        val records = recordingOcr.records.toList()
+        assertTrue("Hiç OCR çağrısı kaydedilmedi", records.isNotEmpty())
+        val routes = records.groupingBy { it.route?.name ?: "OVERRIDE" }.eachCount()
+        assertTrue("Baberu yolu beklenirdi: $routes", routes.containsKey(OcrRoute.BABERU.name))
+        val engines = records.groupingBy { it.engine ?: "?" }.eachCount()
+        println(
+            "FAZ B2 OCR kayit=${records.size} motorlar=$engines ortalamaMs=%.1f".format(
+                records.map { it.durationMs }.average(),
+            ),
+        )
+    }
+
     /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */
     @Test
     fun replayAiInpaintPages() = runBlocking {

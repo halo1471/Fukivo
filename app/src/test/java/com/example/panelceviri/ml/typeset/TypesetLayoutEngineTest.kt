@@ -214,6 +214,18 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `ince yatay kutuda dikey ic pay en fazla 2 px`() {
+        val inner = TypesetLayoutEngine.innerBox(
+            BubbleBox(0, 0, 300, 40),
+            BubbleShapeKind.RECTANGLE,
+        )
+        assertTrue("ince şerit yüksekliği korunmalı: ${inner.height}", inner.height >= 36)
+        // Normal kutu oranı değişmez.
+        val normal = TypesetLayoutEngine.innerBox(BubbleBox(0, 0, 200, 200), BubbleShapeKind.RECTANGLE)
+        assertEquals(200 - 2 * (200 * TypesetLayoutEngine.INNER_MARGIN_FRACTION).toInt(), normal.width)
+    }
+
+    @Test
     fun `turkce glif dogrulayici eksikleri listeler`() {
         val hasGlyph: (Char) -> Boolean = { ch -> ch !in setOf('ğ', 'Ğ', 'ı', 'İ') }
         assertFalse(TurkishGlyphValidator.supports("ağır", hasGlyph))

@@ -182,7 +182,10 @@ class OpenCvInpainter @Inject constructor(
         }
         // Çekirdek hiç harf bulamadıysa duvar maskesi harfleri engellemesin.
         val wall = if (core.maskCount == 0 && hasRestricted) null else core.wallMask
-        return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = 4)
+        // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
+        // harf konturları kalmasın diye 7 px genişletilir (global).
+        val radius = if (core.enclosedRegion) 4 else 7
+        return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = radius)
     }
 
     private fun inpaintTelea(crop: Bitmap, mask: BooleanArray, width: Int, height: Int): IntArray? {

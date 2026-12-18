@@ -2,6 +2,7 @@ package com.example.panelceviri.ml.ocr
 
 import android.graphics.Bitmap
 import com.example.panelceviri.data.analysis.DetectionSettingsStore
+import com.example.panelceviri.domain.analysis.DetectionPolicy
 import com.example.panelceviri.domain.analysis.SourceLang
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,7 +52,14 @@ class DelegatingOcrEngine @Inject constructor(
         lastRoute = route
         return when (route) {
             OcrRoute.ML_KIT -> mlKit.recognize(bitmap, sourceLang)
-            OcrRoute.BABERU -> baberu.recognize(bitmap, sourceLang)
+            OcrRoute.BABERU -> {
+                val baberuResult = baberu.recognize(bitmap, sourceLang)
+                if (needsMlKitFallback(baberuResult, sourceLang)) {
+                    chooseBaberuResult(baberuResult, mlKit.recognize(bitmap, sourceLang), sourceLang)
+                } else {
+                    baberuResult
+                }
+            }
             OcrRoute.PADDLE -> {
                 val result = paddle.recognize(bitmap, sourceLang)
                 if (sourceLang == SourceLang.AUTO && result.isEffectivelyEmpty) {
@@ -83,6 +91,70 @@ class DelegatingOcrEngine @Inject constructor(
                 sourceLang == SourceLang.JAPANESE ||
                 sourceLang == SourceLang.CHINESE -> OcrRoute.ML_KIT
             else -> OcrRoute.PADDLE
+        }
+
+        /** Metinde Japonca kana veya CJK/Hangul ideografik karakter var mı? */
+        fun hasCjk(text: String): Boolean = text.any { ch ->
+            ch.code in 0x3040..0x30FF || ch.code in 0x31F0..0x31FF ||
+                ch.code in 0x3400..0x9FFF || ch.code in 0xF900..0xFAFF ||
+                ch.code in 0x1100..0x11FF || ch.code in 0xAC00..0xD7AF
+        }
+
+        /**
+         * Yalnızca kısa kana/sembolden oluşan metin (ör. `ン`, `そういえば、`):
+         * boş/doku kırpımında Baberu halüsinasyonu olabilir.
+         */
+        fun isShortKanaOnly(text: String): Boolean {
+            val meaningful = text.filterNot { it.isWhitespace() || !it.isLetterOrDigit() }
+            if (meaningful.isEmpty() || meaningful.length > 6) return false
+            return meaningful.all { ch ->
+                ch.code in 0x3040..0x30FF || ch.code in 0x31F0..0x31FF || ch.code in 0xFF66..0xFF9D
+            }
+        }
+
+        /**
+         * Baberu sonucu için ML Kit çapraz kontrolü gerekli mi?
+         * - boş veya yalnızca noktalama (kartvizit/çok küçük baskı),
+         * - LATIN modunda CJK halüsinasyonu (Latin oranı < 0.30),
+         * - AUTO modunda kısa kana halüsinasyonu.
+         */
+        fun needsMlKitFallback(result: OcrResult, sourceLang: SourceLang): Boolean {
+            if (result.text.isBlank() || DetectionPolicy.isPunctuationOnly(result.text)) return true
+            return when (sourceLang) {
+                SourceLang.LATIN ->
+                    hasCjk(result.text) && DetectionPolicy.latinLetterRatio(result.text) < 0.30f
+                SourceLang.AUTO -> isShortKanaOnly(result.text)
+                else -> false
+            }
+        }
+
+        /**
+         * Baberu ile ML Kit adaylarını global kurallarla birleştirir:
+         * 1) LATIN modunda CJK halüsinasyonu → ML Kit,
+         * 2) Baberu boş/noktalama ve ML Kit gerçek metin bulduysa → ML Kit,
+         * 3) AUTO modunda kısa kana: ML Kit boşsa boş, yüksek güvenli Latin ise Latin.
+         */
+        fun chooseBaberuResult(baberu: OcrResult, mlKit: OcrResult, sourceLang: SourceLang): OcrResult {
+            val blankOrPunctuation =
+                baberu.text.isBlank() || DetectionPolicy.isPunctuationOnly(baberu.text)
+            if (blankOrPunctuation) {
+                val usableMlKit = mlKit.text.isNotBlank() &&
+                    !DetectionPolicy.isPunctuationOnly(mlKit.text) &&
+                    !DetectionPolicy.isGarbageOcrText(mlKit.text)
+                return if (usableMlKit) mlKit else baberu
+            }
+            if (sourceLang == SourceLang.LATIN && hasCjk(baberu.text) &&
+                DetectionPolicy.latinLetterRatio(baberu.text) < 0.30f
+            ) {
+                return mlKit
+            }
+            if (sourceLang == SourceLang.AUTO && isShortKanaOnly(baberu.text)) {
+                if (mlKit.text.isBlank()) return baberu.copy(text = "")
+                val highConfidenceLatin = DetectionPolicy.latinLetterRatio(mlKit.text) >= 0.35f &&
+                    !mlKit.isLowConfidence
+                if (highConfidenceLatin) return mlKit
+            }
+            return baberu
         }
     }
 }

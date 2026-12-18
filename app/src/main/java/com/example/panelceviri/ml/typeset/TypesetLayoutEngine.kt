@@ -77,6 +77,9 @@ object TypesetLayoutEngine {
     const val ELLIPSE_WIDTH_FACTOR = 0.636f
     const val ELLIPSE_HEIGHT_FACTOR = 0.640f
     const val INNER_MARGIN_FRACTION = 0.06f
+
+    /** Yükseklik/genişlik bunun altındaysa ince yatay şerit sayılır (dikey pay ≤2 px). */
+    const val THIN_STRIP_RATIO = 0.30f
     const val ELLIPSE_TOP_BOTTOM_MARGIN = 0.18f
     const val LINE_SPACING_BASE = 1.15f
     const val LINE_SPACING_STEP = 1.02f
@@ -164,16 +167,22 @@ object TypesetLayoutEngine {
     ): BubbleBox {
         val cx = (box.left + box.right) / 2f
         val cy = (box.top + box.bottom) / 2f
+        // İnce yatay şerit (ör. 300x40 tek satır): %6+%6 dikey pay yüksekliği boğup
+        // fontu gereksiz küçültüyordu; dikey pay en fazla 2 px (global).
+        val thinStrip = box.height < (box.width * THIN_STRIP_RATIO).toInt()
+        fun marginY(): Int =
+            if (thinStrip) minOf(2, (box.height * 0.02f).toInt())
+            else (box.height * INNER_MARGIN_FRACTION).toInt()
         return when (shape) {
             BubbleShapeKind.RECTANGLE -> {
                 val dx = (box.width * INNER_MARGIN_FRACTION).toInt()
-                val dy = (box.height * INNER_MARGIN_FRACTION).toInt()
+                val dy = marginY()
                 BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
             }
             BubbleShapeKind.OVAL_BUBBLE, BubbleShapeKind.ELLIPSE -> {
                 if (!applyEllipseShrink) {
                     val dx = (box.width * INNER_MARGIN_FRACTION).toInt()
-                    val dy = (box.height * INNER_MARGIN_FRACTION).toInt()
+                    val dy = marginY()
                     BubbleBox.of(box.left + dx, box.top + dy, box.right - dx, box.bottom - dy)
                 } else {
                     val w = box.width * ELLIPSE_WIDTH_FACTOR
