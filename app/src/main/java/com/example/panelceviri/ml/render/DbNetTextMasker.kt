@@ -45,6 +45,20 @@ class DbNetTextMasker @Inject constructor(
     @Volatile
     private var inputName: String = "x"
 
+    private val idleGuard = com.example.panelceviri.ml.common.IdleUnloadTimer(
+        onIdle = { releaseSession() },
+    )
+
+    /** Boşta kalınca DBNet oturumunu kapatır; sonraki çıkarım tembelce yeniden açar. */
+    suspend fun releaseSession() {
+        semaphore.withPermit {
+            sessionMutex.withLock {
+                runCatching { session?.close() }
+                session = null
+            }
+        }
+    }
+
     fun isAvailable(): Boolean = runCatching {
         context.assets.open(ASSET).close()
         true
@@ -59,9 +73,11 @@ class DbNetTextMasker @Inject constructor(
         if (!isAvailable()) return@withContext null
         semaphore.withPermit {
             if (!ensureSession()) return@withPermit null
-            runCatching { runMask(crop, threshold, dilatePx) }
+            val result = runCatching { runMask(crop, threshold, dilatePx) }
                 .onFailure { Log.w(TAG, "DBNet maske çıkarımı başarısız", it) }
                 .getOrNull()
+            idleGuard.touch()
+            result
         }
     }
 

@@ -55,6 +55,25 @@ class BaberuOcrEngine @Inject constructor(
     @Volatile
     private var tokenizer: BaberuTokenizer? = null
 
+    private val idleGuard = com.example.panelceviri.ml.common.IdleUnloadTimer(
+        onIdle = { releaseSession() },
+    )
+
+    /** Boşta kalınca ağır ONNX oturumlarını kapatır; sonraki çıkarım tembelce yeniden açar. */
+    suspend fun releaseSession() {
+        semaphore.withPermit {
+            sessionMutex.withLock {
+                runCatching { vision?.close() }
+                runCatching { prefill?.close() }
+                runCatching { step?.close() }
+                vision = null
+                prefill = null
+                step = null
+                tokenizer = null
+            }
+        }
+    }
+
     fun isAvailable(): Boolean = modelManager.isBaberuReady()
 
     override suspend fun recognize(bitmap: Bitmap, sourceLang: SourceLang): OcrResult =
@@ -69,6 +88,7 @@ class BaberuOcrEngine @Inject constructor(
                     val text = runCatching { runInference(bitmap) }
                         .onFailure { Log.w(TAG, "Baberu OCR çıkarımı başarısız", it) }
                         .getOrNull()
+                    idleGuard.touch()
                     if (text == null) {
                         mlKit.recognize(bitmap, sourceLang)
                     } else {

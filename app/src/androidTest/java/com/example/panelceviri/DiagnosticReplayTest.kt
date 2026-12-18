@@ -560,6 +560,41 @@ class DiagnosticReplayTest {
         )
     }
 
+    /** Sprint 2: ikinci seri koyu baloncuk canlı kanıtı (kütüphaneye dokunmadan salt-okuma). */
+    @Test
+    fun replayDarkBubblePages(): Unit = runBlocking {
+        val darkDir = File(context.filesDir, "diagnostic_inputs/dark_series")
+        val files = darkDir.listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }
+        assertEquals(3, files.size)
+        val darkChapterId = registerChapter("Dark series", files)
+        quickReplay(
+            runPrefix = "run-sprint2-dark",
+            pagesToReplay = setOf(1, 2, 3),
+            settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+            targetChapterId = darkChapterId,
+        )
+        val lines = mutableListOf<String>()
+        for (page in db.pageDao().getByChapter(darkChapterId).sortedBy { it.index }) {
+            val bubbles = db.detectedBubbleDao().getByPage(page.originalPath)
+            val kept = bubbles.filter { !it.isIgnored && !it.ocrText.isNullOrBlank() }
+            lines += "page=${page.index + 1} total=${bubbles.size} kept=${kept.size}"
+            kept.forEach { lines += "   ${it.id.take(10)} ${it.ocrText?.replace("\n", " ")}" }
+        }
+        File(context.filesDir, "sprint2_dark_result.txt").writeText(lines.joinToString("\n"))
+        val page1 = db.pageDao().getByChapter(darkChapterId).first { it.index == 0 }
+        assertTrue(
+            "Sayfa 1 koyu kutularda okunan baloncuk olmalı",
+            db.detectedBubbleDao().getByPage(page1.originalPath).any { !it.isIgnored && !it.ocrText.isNullOrBlank() },
+        )
+        for (pageIndex in listOf(1, 2)) {
+            val page = db.pageDao().getByChapter(darkChapterId).first { it.index == pageIndex }
+            assertTrue(
+                "Sayfa ${pageIndex + 1} siyah altigen + kirmizi yazi okunmali",
+                db.detectedBubbleDao().getByPage(page.originalPath).any { !it.isIgnored && !it.ocrText.isNullOrBlank() },
+            )
+        }
+    }
+
     private suspend fun registerChapter(title: String, files: List<File>): Long {
         val folderId = db.folderDao().insert(FolderEntity(name = title, createdAt = 0L))
         val newChapterId = db.chapterDao().insert(
@@ -576,7 +611,7 @@ class DiagnosticReplayTest {
             BitmapFactory.decodeFile(file.absolutePath, options)
             PageEntity(
                 chapterId = newChapterId,
-                index = index + 1,
+                index = index,
                 originalPath = file.absolutePath,
                 width = options.outWidth,
                 height = options.outHeight,

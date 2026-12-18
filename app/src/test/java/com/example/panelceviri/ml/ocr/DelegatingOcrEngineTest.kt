@@ -143,6 +143,37 @@ class DelegatingOcrEngineTest {
     }
 
     @Test
+    fun `pil tasarrufu modu agir ONNX OCR yerine ml kit secer`() {
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(
+                SourceLang.AUTO,
+                paddleAvailable = true,
+                mode = "BABERU_ONNX",
+                baberuAvailable = true,
+                batterySaver = true,
+            ),
+        )
+        assertEquals(
+            OcrRoute.ML_KIT,
+            DelegatingOcrEngine.decideRoute(
+                SourceLang.AUTO,
+                paddleAvailable = true,
+                mode = "PADDLE_ONNX",
+                batterySaver = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `performans modu varsayilani dengeli`() {
+        assertEquals(
+            "BALANCED",
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_PERFORMANCE_MODE,
+        )
+    }
+
+    @Test
     fun `baberu temiz metin donerse ml kit cagrilmaz`() {
         val baberu = OcrResult(
             text = "I DON'T THINK THAT DAY WILL COME!",

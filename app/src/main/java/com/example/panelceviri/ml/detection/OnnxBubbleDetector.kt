@@ -47,6 +47,18 @@ class OnnxBubbleDetector @Inject constructor(
 
     private val mutex = Mutex()
 
+    private val idleGuard = com.example.panelceviri.ml.common.IdleUnloadTimer(
+        onIdle = { releaseSession() },
+    )
+
+    /** Boşta kalınca ONNX oturumunu kapatır; sonraki çıkarım tembelce yeniden açar. */
+    suspend fun releaseSession() {
+        mutex.withLock {
+            runCatching { session?.close() }
+            session = null
+        }
+    }
+
     @Volatile
     private var session: OrtSession? = null
 
@@ -148,6 +160,7 @@ class OnnxBubbleDetector @Inject constructor(
             lastError = "Oturum kurulamadı (ensureSession null)"
             return emptyList()
         }
+        idleGuard.touch()
         val env = environment ?: run {
             lastError = "ONNX ortamı yok"
             return emptyList()

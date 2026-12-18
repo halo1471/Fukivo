@@ -260,6 +260,8 @@ class RenderPatchGenerator @Inject constructor(
                     "isOverflow" to t.isOverflow,
                     "lineSpacing" to t.lineSpacing,
                     "usedWordBreak" to t.usedWordBreak,
+                    "textColor" to textColor,
+                    "strokeColor" to strokeColor,
                 ),
             )
         }

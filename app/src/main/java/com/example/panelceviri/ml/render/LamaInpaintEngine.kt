@@ -41,6 +41,20 @@ class LamaInpaintEngine @Inject constructor(
     @Volatile
     private var session: OrtSession? = null
 
+    private val idleGuard = com.example.panelceviri.ml.common.IdleUnloadTimer(
+        onIdle = { releaseSession() },
+    )
+
+    /** Boşta kalınca ağır LaMa oturumunu kapatır; sonraki çıkarım tembelce yeniden açar. */
+    suspend fun releaseSession() {
+        semaphore.withPermit {
+            sessionMutex.withLock {
+                runCatching { session?.close() }
+                session = null
+            }
+        }
+    }
+
     @Volatile
     private var imageInputName: String = "image"
 
@@ -55,9 +69,11 @@ class LamaInpaintEngine @Inject constructor(
         if (!isAvailable()) return@withContext null
         semaphore.withPermit {
             if (!ensureSession()) return@withPermit null
-            runCatching { runInference(crop, mask) }
+            val result = runCatching { runInference(crop, mask) }
                 .onFailure { Log.w(TAG, "LaMa çıkarımı başarısız", it) }
                 .getOrNull()
+            idleGuard.touch()
+            result
         }
     }
 

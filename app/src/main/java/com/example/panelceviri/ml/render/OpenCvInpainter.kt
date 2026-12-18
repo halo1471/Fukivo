@@ -6,6 +6,7 @@ import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.render.CleanMethod
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +30,38 @@ class OpenCvInpainter @Inject constructor(
     private val traceScope: com.example.panelceviri.data.analysis.TraceScope,
 ) : Inpainter {
 
+    /**
+     * Küçük LRU InpaintResult önbelleği (maks [INPAINT_CACHE_MAX]): aynı baloncuk
+     * yeniden render edilirse pahalı ONNX/OpenCV işi tekrarlanmaz. Girdi anahtarı
+     * sayfa yolu + kutu + zorlanan yöntem + dosya değişim zamanıdır. Öğe teslim
+     * edilirken önbellekten çıkarılır (bitmap sahipliği çağırana geçer).
+     */
+    private val inpaintCache = object : java.util.LinkedHashMap<String, InpaintResult>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, InpaintResult>?): Boolean {
+            if (size <= INPAINT_CACHE_MAX) return false
+            eldest?.value?.let { value ->
+                if (!value.patchBitmap.isRecycled) value.patchBitmap.recycle()
+                if (!value.maskBitmap.isRecycled) value.maskBitmap.recycle()
+            }
+            return true
+        }
+    }
+
+    private fun cacheKey(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): String =
+        "$pagePath:${bubble.box.left},${bubble.box.top},${bubble.box.right},${bubble.box.bottom}" +
+            ":${forcedMethod.name}:${File(pagePath).lastModified()}"
+
+    private fun takeCached(key: String): InpaintResult? =
+        synchronized(inpaintCache) { inpaintCache.remove(key) }
+
+    private fun putCached(key: String, value: InpaintResult) {
+        synchronized(inpaintCache) { inpaintCache[key] = value }
+    }
+
     override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
         withContext(Dispatchers.Default) {
+            val key = cacheKey(pagePath, bubble, forcedMethod)
+            takeCached(key)?.let { return@withContext it }
             runCatching {
                 val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return@runCatching null
                 val cropRect = InpaintPixelCore.expandCropRect(
@@ -57,10 +88,19 @@ class OpenCvInpainter @Inject constructor(
                         bubble.effectiveType == BubbleType.SFX
                     val aiEnabled = runCatching { detectionSettings.aiInpaintEnabledNow() }
                         .getOrDefault(false)
+                    // Pil tasarrufu: agir LaMa AI onarimi atlanir (SOLID/TELEA kalir).
+                    val performanceMode = runCatching { detectionSettings.performanceModeNow() }
+                        .getOrDefault(
+                            com.example.panelceviri.data.analysis.DetectionSettingsStore
+                                .DEFAULT_PERFORMANCE_MODE,
+                        )
+                    val aiAllowed = performanceMode !=
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore
+                            .PERFORMANCE_BATTERY_SAVER
                     // TELEA seçildiyse veya FREE_TEXT/SFX kapalı bölge değilse AI onarım denenir.
                     val aiEligible = core.method == CleanMethod.TELEA ||
                         (isFreeTextOrSfx && !core.enclosedRegion)
-                    val lamaPixels = if (aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
+                    val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
                         val mask = buildAiMask(workCrop, core, w, h, isFreeTextOrSfx)
                         lamaInpaintEngine.inpaint(workCrop, mask)?.also { usedMask = mask }
                     } else {
@@ -101,7 +141,7 @@ class OpenCvInpainter @Inject constructor(
                     if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()
                     if (!crop.isRecycled) crop.recycle()
                 }
-            }.getOrNull()
+            }.getOrNull()?.also { putCached(key, it) }
         }
 
     /**
@@ -220,6 +260,9 @@ class OpenCvInpainter @Inject constructor(
 
     private companion object {
         const val TELEA_RADIUS = 3.0
+
+        /** Bellek güvenliği: en fazla bu kadar InpaintResult önbellekte tutulur. */
+        const val INPAINT_CACHE_MAX = 8
 
         @Volatile
         private var openCvReady: Boolean? = null

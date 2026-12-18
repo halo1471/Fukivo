@@ -74,6 +74,7 @@ fun SettingsScreen(
     val useFallbackDetector by viewModel.useFallbackDetector.collectAsStateWithLifecycle()
     val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
     val smartStitchWebtoonEnabled by viewModel.smartStitchWebtoonEnabled.collectAsStateWithLifecycle()
+    val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
     val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
@@ -304,6 +305,45 @@ fun SettingsScreen(
                     }
                 }
             }
+            Text("Performans / Pil modu", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = performanceMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BALANCED,
+                    onClick = {
+                        viewModel.setPerformanceMode(
+                            com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BALANCED,
+                        )
+                    },
+                    label = { Text("Dengeli") },
+                )
+                FilterChip(
+                    selected = performanceMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER,
+                    onClick = {
+                        viewModel.setPerformanceMode(
+                            com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER,
+                        )
+                    },
+                    label = { Text("Pil Tasarrufu") },
+                )
+                FilterChip(
+                    selected = performanceMode ==
+                        com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_MAX_QUALITY,
+                    onClick = {
+                        viewModel.setPerformanceMode(
+                            com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_MAX_QUALITY,
+                        )
+                    },
+                    label = { Text("Maks. Kalite") },
+                )
+            }
+            Text(
+                text = "Pil tasarrufunda hızlı ML Kit OCR ve SOLID/TELEA kullanılır; " +
+                    "ağır ONNX OCR ve LaMa AI onarımı atlanır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),

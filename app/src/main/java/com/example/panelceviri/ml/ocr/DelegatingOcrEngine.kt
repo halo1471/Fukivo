@@ -46,9 +46,18 @@ class DelegatingOcrEngine @Inject constructor(
             return it.recognize(bitmap, sourceLang)
         }
         val mode = runCatching { detectionSettings.ocrEngineModeNow() }.getOrDefault(MODE_PADDLE)
+        val performanceMode = runCatching { detectionSettings.performanceModeNow() }
+            .getOrDefault(com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_PERFORMANCE_MODE)
         val paddleAvailable = runCatching { paddle.isAvailable() }.getOrDefault(false)
         val baberuAvailable = runCatching { baberu.isAvailable() }.getOrDefault(false)
-        val route = decideRoute(sourceLang, paddleAvailable, mode, baberuAvailable)
+        val route = decideRoute(
+            sourceLang,
+            paddleAvailable,
+            mode,
+            baberuAvailable,
+            batterySaver = performanceMode ==
+                com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER,
+        )
         lastRoute = route
         return when (route) {
             OcrRoute.ML_KIT -> mlKit.recognize(bitmap, sourceLang)
@@ -82,7 +91,10 @@ class DelegatingOcrEngine @Inject constructor(
             paddleAvailable: Boolean,
             mode: String,
             baberuAvailable: Boolean = false,
+            batterySaver: Boolean = false,
         ): OcrRoute = when {
+            // Pil tasarrufu: agir ONNX OCR atlanir, hizli ML Kit.
+            batterySaver -> OcrRoute.ML_KIT
             mode == MODE_BABERU ->
                 if (!baberuAvailable || sourceLang == SourceLang.KOREAN) OcrRoute.ML_KIT else OcrRoute.BABERU
             mode != MODE_PADDLE -> OcrRoute.ML_KIT

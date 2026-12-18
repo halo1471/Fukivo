@@ -165,6 +165,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { runCatching { detectionSettingsStore.setSmartStitchWebtoonEnabled(enabled) } }
     }
 
+    /** Performans/pil modu: BATTERY_SAVER agir ONNX OCR ve LaMa'yı atlar. */
+    val performanceMode: StateFlow<String> = detectionSettingsStore.performanceMode
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_PERFORMANCE_MODE,
+        )
+
+    fun setPerformanceMode(mode: String) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setPerformanceMode(mode) } }
+    }
+
     /** OCR motoru seçimi (PaddleOCR ONNX / ML Kit); varsayılan PaddleOCR. */
     val ocrEngineMode: StateFlow<String> = detectionSettingsStore.ocrEngineMode
         .stateIn(
