@@ -242,10 +242,12 @@ class RenderPatchGenerator @Inject constructor(
         }
         // Metin rengi şeffaf yama kenarından değil gerçek dominantBg'den çözülür.
         // Dokulu zemin (TELEA/LaMa) yazıyı yutabildiği için dış kontur zorlanır.
+        val isTextured = inpainted.method == com.example.panelceviri.domain.render.CleanMethod.LAMA ||
+            inpainted.method == com.example.panelceviri.domain.render.CleanMethod.TELEA
         val (textColor, strokeColor) =
             com.example.panelceviri.domain.render.BubbleTextStyle.analyze(
                 inpainted.dominantBg,
-                texturedBackground = inpainted.method != CleanMethod.SOLID,
+                texturedBackground = isTextured,
             )
         typeset?.let { t ->
             traceEvent(
@@ -333,7 +335,7 @@ class RenderPatchGenerator @Inject constructor(
     }
 
     /** Temizlenmiş yama bitmap'inin kenar halkasından metin/stroke renklerini çözer. */
-    private fun textStyleOf(bitmap: Bitmap): Pair<Int, Int?> {
+    private fun textStyleOf(bitmap: Bitmap, texturedBackground: Boolean = false): Pair<Int, Int?> {
         val width = bitmap.width
         val height = bitmap.height
         if (width <= 0 || height <= 0) {
@@ -343,7 +345,10 @@ class RenderPatchGenerator @Inject constructor(
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
         val bg = com.example.panelceviri.domain.render.BubbleTextStyle.dominantBorderColor(pixels, width, height)
-        return com.example.panelceviri.domain.render.BubbleTextStyle.analyze(bg)
+        return com.example.panelceviri.domain.render.BubbleTextStyle.analyze(
+            bg,
+            texturedBackground = texturedBackground,
+        )
     }
 
     /**
@@ -424,7 +429,10 @@ class RenderPatchGenerator @Inject constructor(
         } else {
             null
         }
-        val (textColor, strokeColor) = textStyleOf(bitmap)
+        val (textColor, strokeColor) = textStyleOf(
+            bitmap,
+            existing.cleanMethod == CleanMethod.LAMA || existing.cleanMethod == CleanMethod.TELEA,
+        )
         return GeneratedPatch(
             patch = existing,
             patchBitmap = bitmap,

@@ -214,12 +214,15 @@ object DetectionPolicy {
         fgSaturation: Float? = null,
         pageWidthPx: Int = 0,
         maxLineHeightPx: Int = 0,
+        isBubbleClass: Boolean = false,
     ): Boolean {
         if (hasBubbleRegion) {
+            if (isBubbleClass) return false
             val dark = (bgLum ?: 255f) < 115f
             val smallPrint = pageWidthPx > 0 && maxLineHeightPx > 0 &&
                 maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
-            return dark && ((fgSaturation ?: 0f) >= 0.35f || smallPrint)
+            val textured = (bgVariance ?: 0f) >= 20f
+            return dark && smallPrint && textured
         }
         if ((boxWidth < 48 && boxHeight < 32) || (boxWidth.toLong() * boxHeight.toLong() < 1600L)) {
             return true
@@ -235,10 +238,15 @@ object DetectionPolicy {
             val saturation = bgSaturation ?: 0f
             if (variance >= 80f || (saturation >= 0.38f && variance >= 45f)) return true
         }
-        if ((fgSaturation ?: 0f) >= 0.35f) return true
+        // Düz koyu konuşma baloncuklarındaki (örn. siyah altıgen + kırmızı yazı, düşük varyans)
+        // metinler korunur; yalnız dokulu zeminli veya küçük tek satır neon tabelalar elenir.
+        val isFlatBubbleLike = isBubbleClass || ((variance ?: 999f) < 20f)
+        if ((fgSaturation ?: 0f) >= 0.35f && !isFlatBubbleLike) {
+            return true
+        }
         val lum = bgLum
         if (lum != null && lum < 115f && pageWidthPx > 0 && maxLineHeightPx > 0 &&
-            maxLineHeightPx.toFloat() < pageWidthPx * 0.022f
+            maxLineHeightPx.toFloat() < pageWidthPx * 0.022f && !isBubbleClass
         ) {
             return true
         }

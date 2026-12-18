@@ -1487,6 +1487,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 fgSaturation = fgSat,
                 pageWidthPx = pageWidth,
                 maxLineHeightPx = maxLineHeight,
+                isBubbleClass = candidate.effectiveType == BubbleType.BUBBLE,
             )
             val byHint = statsHint?.let {
                 ignoredBy(it.bgVariance, it.bgSaturation, it.bgLum, it.fgSaturation)

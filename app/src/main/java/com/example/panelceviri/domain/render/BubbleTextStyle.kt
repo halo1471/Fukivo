@@ -60,7 +60,29 @@ object BubbleTextStyle {
                 count++
             }
         }
-        if (count == 0) return WHITE
+        // Yama kenarı şeffafsa (normal inpaint yamaları yalnız maskeli içi opak taşır),
+        // tüm bitmap içindeki opak piksellerin ortalama rengini al.
+        if (count < 8) {
+            var allCount = 0
+            var allR = 0L
+            var allG = 0L
+            var allB = 0L
+            for (i in pixels.indices step 2) {
+                val pixel = pixels[i]
+                if ((pixel ushr 24) < 128) continue
+                allR += (pixel shr 16 and 0xFF)
+                allG += (pixel shr 8 and 0xFF)
+                allB += (pixel and 0xFF)
+                allCount++
+            }
+            if (allCount > 0) {
+                return (0xFF shl 24) or
+                    ((allR / allCount).toInt() shl 16) or
+                    ((allG / allCount).toInt() shl 8) or
+                    (allB / allCount).toInt()
+            }
+            if (count == 0) return WHITE
+        }
         val r = (sumR / count).toInt()
         val g = (sumG / count).toInt()
         val b = (sumB / count).toInt()

@@ -59,6 +59,26 @@ class BubbleTextStyleTest {
     }
 
     @Test
+    fun `seffaf kenarli siyah yamada zemin siyahtan cozulur ve metin beyaz olur`() {
+        val black = argb(0, 0, 0)
+        val pixels = IntArray(100) { i ->
+            val x = i % 10
+            val y = i / 10
+            val onBorder = x < 2 || y < 2 || x >= 8 || y >= 8
+            if (onBorder) 0 else black
+        }
+        assertEquals(BubbleTextStyle.BLACK, BubbleTextStyle.dominantBorderColor(pixels, 10, 10))
+        val (text, stroke) = BubbleTextStyle.analyze(BubbleTextStyle.BLACK)
+        assertEquals(BubbleTextStyle.WHITE, text)
+        assertEquals(BubbleTextStyle.BLACK, stroke)
+        val (_, texturedStroke) = BubbleTextStyle.analyze(
+            BubbleTextStyle.BLACK,
+            texturedBackground = true,
+        )
+        org.junit.Assert.assertNotNull(texturedStroke)
+    }
+
+    @Test
     fun `kenar halkasi baskin rengi ortalar`() {
         // 10x10: kenar halkası beyaz, içi siyah -> baskın beyaz -> metin siyah.
         val white = argb(250, 250, 250)

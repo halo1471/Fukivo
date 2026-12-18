@@ -143,6 +143,63 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `siyah altigen baloncukta kirmizi yazi korunur`() {
+        for (hasBubble in listOf(true, false)) {
+            assertFalse(
+                "hasBubbleRegion=$hasBubble",
+                DetectionPolicy.shouldIgnoreBackgroundText(
+                    hasBubbleRegion = hasBubble,
+                    bgVariance = 4f,
+                    bgSaturation = 0.1f,
+                    boxWidth = 300,
+                    boxHeight = 120,
+                    bgLum = 5f,
+                    fgSaturation = 0.85f,
+                    pageWidthPx = 1280,
+                    maxLineHeightPx = 40,
+                    isBubbleClass = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `dokulu neon duvar yazisi elenir`() {
+        assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false,
+                bgVariance = 90f,
+                bgSaturation = 0.6f,
+                boxWidth = 300,
+                boxHeight = 120,
+                bgLum = 60f,
+                fgSaturation = 0.8f,
+                pageWidthPx = 1280,
+                maxLineHeightPx = 40,
+                isBubbleClass = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `koyu kucuk kafe menusu elenmeye devam eder`() {
+        assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false,
+                bgVariance = 4f,
+                bgSaturation = 0.1f,
+                boxWidth = 300,
+                boxHeight = 120,
+                bgLum = 40f,
+                fgSaturation = 0.1f,
+                pageWidthPx = 1280,
+                maxLineHeightPx = 20,
+                isBubbleClass = false,
+            ),
+        )
+    }
+
+    @Test
     fun `ipucu gruplama yakin satirlari birlestirir uzak lobu ayirir`() {
         val groups = DetectionPolicy.groupHintBoxes(
             listOf(

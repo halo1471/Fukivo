@@ -74,7 +74,16 @@ class BackgroundTextIgnoreTest {
 
     @Test
     fun `neon tabela harfleri yuksek fg doygunluguyla elenir`() {
+        // Dokulu neon duvar: elenir.
         assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = false, bgVariance = 90f, bgSaturation = 0.05f,
+                boxWidth = 200, boxHeight = 50,
+                bgLum = 200f, fgSaturation = 0.62f, pageWidthPx = 1080, maxLineHeightPx = 34,
+            ),
+        )
+        // Yeni kural: duz zeminli (variance < 20) yuksek fg doygunlugu korunur.
+        assertFalse(
             DetectionPolicy.shouldIgnoreBackgroundText(
                 hasBubbleRegion = false, bgVariance = 8f, bgSaturation = 0.05f,
                 boxWidth = 200, boxHeight = 50,
@@ -85,8 +94,16 @@ class BackgroundTextIgnoreTest {
 
     @Test
     fun `kontur dogrulansa bile koyu zeminde kucuk baski elenir buyuk metin korunur`() {
-        // Kartvizit baskısı: kontur doğrulanmış ama koyu zeminde küçük satırlar.
+        // Dokulu koyu zeminde küçük satırlar elenir.
         assertTrue(
+            DetectionPolicy.shouldIgnoreBackgroundText(
+                hasBubbleRegion = true, bgVariance = 30f, bgSaturation = 0.05f,
+                boxWidth = 300, boxHeight = 90,
+                bgLum = 25f, fgSaturation = 0.1f, pageWidthPx = 1080, maxLineHeightPx = 14,
+            ),
+        )
+        // Düz koyu zemin (variance < 20) küçük satırlar: yeni kural korur.
+        assertFalse(
             DetectionPolicy.shouldIgnoreBackgroundText(
                 hasBubbleRegion = true, bgVariance = 6f, bgSaturation = 0.05f,
                 boxWidth = 300, boxHeight = 90,
