@@ -1,15 +1,76 @@
 package com.example.panelceviri.ml.stitch
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
-/** FAZ C: SmartStitch saf planlayıcı (JVM). */
+/** FAZ C: SmartStitch saf planlayıcı + gerçek bitmap dilimleme (JVM/Robolectric). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WebtoonSmartStitcherTest {
 
+    @get:Rule
+    val temp = TemporaryFolder()
+
     private fun argb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+
+    private fun writePng(file: File, width: Int, height: Int, bubbleAt: Int? = null) {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(Color.WHITE)
+            if (bubbleAt != null) {
+                Canvas(bitmap).apply {
+                    drawRect(
+                        20f, bubbleAt.toFloat(), width - 20f, (bubbleAt + 200).toFloat(),
+                        Paint().apply { color = Color.BLACK },
+                    )
+                    drawCircle(width / 2f, bubbleAt + 100f, 60f, Paint().apply { color = Color.WHITE })
+                }
+            }
+            file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun dimensions(file: File): Pair<Int, Int> {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        return options.outWidth to options.outHeight
+    }
+
+    @Test
+    fun `afis genisligi bolumu ezmez ve webtoon dilimleri 1280 kalir`() {
+        val dir = temp.newFolder("mixed")
+        val out = temp.newFolder("out")
+        writePng(File(dir, "0001.png"), 789, 300)
+        for (index in 2..4) {
+            writePng(File(dir, "000$index.png"), 1280, 2000, bubbleAt = 300 * index)
+        }
+        val result = WebtoonSmartStitcher.restitchFiles(
+            dir.listFiles().orEmpty().sortedBy { it.name },
+            out,
+        )
+        val dims = result.outputFiles.map { dimensions(it) }
+        assertEquals(789 to 300, dims.first())
+        assertTrue("dilim olmalı: $dims", dims.size > 1)
+        assertTrue("webtoon dilimleri 1280 olmalı: $dims", dims.drop(1).all { it.first == 1280 })
+    }
 
     @Test
     fun `duz bosluk satiri taninir kenar payi atlanir`() {

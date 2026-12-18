@@ -469,13 +469,23 @@ class DiagnosticReplayTest {
         val elapsed = System.currentTimeMillis() - started
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val sourceHeight = dimensions.sumOf { it.second }
-        val sliceHeight = result.outputFiles.sumOf { file ->
+        val sliceDimensions = result.outputFiles.map { file ->
             BitmapFactory.decodeFile(file.absolutePath, options)
-            options.outHeight
+            options.outWidth to options.outHeight
         }
+        val sliceHeight = sliceDimensions.sumOf { it.second }
         assertTrue(
             "toplam yükseklik korunmalı: kaynak=$sourceHeight dilim=$sliceHeight",
             kotlin.math.abs(sliceHeight - sourceHeight) <= 2,
+        )
+        // Baskın genişlik: afiş 789x300 korunur, webtoon dilimleri 1280 px kalır.
+        val banner = sliceDimensions.firstOrNull { it.first != 1280 }
+        val webtoonSlices = sliceDimensions.count { it.first == 1280 }
+        assertEquals(789 to 300, banner)
+        assertTrue("webtoon dilimi olmalı", webtoonSlices > 0)
+        assertTrue(
+            "afiş dışında tüm dilimler 1280 px olmalı: ${sliceDimensions.groupBy { it.first }.mapValues { it.value.size }}",
+            webtoonSlices + 1 == sliceDimensions.size,
         )
 
         val newChapterId = registerChapter("Smart Chapter 27", result.outputFiles)
@@ -490,6 +500,8 @@ class DiagnosticReplayTest {
             "sourcePages=${pages.size}\nslices=${result.outputFiles.size}\n" +
                 "restitchMs=$elapsed\nsourceHeight=$sourceHeight\nsliceHeight=$sliceHeight\n" +
                 "emergencyCuts=${result.emergencyCuts}\n" +
+                "banner=$banner\nwebtoonSlices=$webtoonSlices\n" +
+                "widths=${sliceDimensions.groupBy { it.first }.mapValues { it.value.size }}\n" +
                 "bubblesAfter=$bubblesAfter\nstitchesAfter=${stitches.size}\n" +
                 "crossPageStitches=$crossPageStitches\n",
         )

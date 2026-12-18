@@ -151,9 +151,13 @@ object WebtoonSmartStitcher {
 
     /**
      * Sayfa dosyalarını akışlı olarak güvenli dilimlere böler ve [outputDir]'e
-     * kayıpsız PNG yazar. Tek dev bitmap yok: tampon en fazla
-     * [MAX_SLICE_HEIGHT_PX] + en yüksek sayfa boyundadır. Geçici Bitmap'ler
-     * try/finally ile geri dönüştürülür. IO/CPU çağıranın dispatcher'ında çalışmalıdır.
+     * kayıpsız PNG yazar. Tampon genişliği İLK sayfa değil, sayfaların baskın
+     * (medyan) genişliğidir: afiş/logo sayfaları tüm bölümü ezmez. Tam eşleşen
+     * sayfa 1:1 çizilir, %3 tolerans içindeki sayfa en/boy korunarak ölçeklenir,
+     * aykırı genişlikteki sayfa esnetilmeden orijinal boyutuyla müstakil yazılır.
+     * Tek dev bitmap yok: tampon en fazla [MAX_SLICE_HEIGHT_PX] + bir sayfa
+     * boyundadır. Geçici Bitmap'ler try/finally ile geri dönüştürülür.
+     * IO/CPU çağıranın dispatcher'ında çalışmalıdır.
      */
     fun restitchFiles(files: List<File>, outputDir: File): StitchResult {
         require(files.isNotEmpty()) { "kaynak sayfa yok" }
@@ -162,16 +166,27 @@ object WebtoonSmartStitcher {
         }
         val started = System.currentTimeMillis()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        var width = 0
-        var maxPageHeight = 1
-        for (file in files) {
+        val measured = files.map { file ->
             BitmapFactory.decodeFile(file.absolutePath, bounds)
-            if (width == 0) width = bounds.outWidth
-            maxPageHeight = maxOf(maxPageHeight, bounds.outHeight)
+            bounds.outWidth to bounds.outHeight
         }
-        require(width > 0) { "sayfa boyutu okunamadı" }
+        val widths = measured.map { it.first }.filter { it > 0 }.sorted()
+        require(widths.isNotEmpty()) { "sayfa boyutu okunamadı" }
+        // Baskın (medyan) genişlik: afiş/logo sayfası tüm bölümü ezmez.
+        val width = widths[widths.size / 2]
+        val tolerance = (width * WIDTH_TOLERANCE).toInt()
+        var maxScaledHeight = 1
+        for ((pageWidth, pageHeight) in measured) {
+            val scaled = when {
+                pageWidth <= 0 || pageHeight <= 0 -> 1
+                kotlin.math.abs(pageWidth - width) <= tolerance ->
+                    (pageHeight.toLong() * width / pageWidth).toInt().coerceAtLeast(1)
+                else -> pageHeight
+            }
+            maxScaledHeight = maxOf(maxScaledHeight, scaled)
+        }
 
-        val capacity = MAX_SLICE_HEIGHT_PX + maxPageHeight
+        val capacity = MAX_SLICE_HEIGHT_PX + maxScaledHeight
         val work = Bitmap.createBitmap(width, capacity, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(work)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -236,18 +251,53 @@ object WebtoonSmartStitcher {
             }
         }
 
+        fun flushBuffer() {
+            if (usedHeight > 0) saveSlice(0, usedHeight)
+            usedHeight = 0
+            flatValid = 0
+        }
+
+        /** Aykırı genişlikteki sayfayı esnetmeden orijinal boyutuyla yazar. */
+        fun writeStandalone(page: Bitmap) {
+            val file = File(outputDir, String.format("%04d.png", outputs.size + 1))
+            file.outputStream().buffered().use { out ->
+                if (!page.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    error("sayfa yazılamadı: ${file.name}")
+                }
+            }
+            outputs += file
+        }
+
         for (file in files) {
             val page = BitmapFactory.decodeFile(file.absolutePath) ?: error("sayfa açılamadı: ${file.name}")
             try {
-                if (usedHeight + page.height > capacity) error("tampon taştı")
-                canvas.drawBitmap(page, Rect(0, 0, page.width, page.height), Rect(0, usedHeight, width, usedHeight + page.height), paint)
-                usedHeight += page.height
+                val pageWidth = page.width
+                val pageHeight = page.height
+                if (kotlin.math.abs(pageWidth - width) > tolerance) {
+                    // Aykırı genişlik (afiş/logo): tamponu boşalt, sayfayı kendi boyutuyla koru.
+                    flushBuffer()
+                    writeStandalone(page)
+                } else {
+                    val scaledHeight = if (pageWidth == width) {
+                        pageHeight
+                    } else {
+                        (pageHeight.toLong() * width / pageWidth).toInt().coerceAtLeast(1)
+                    }
+                    if (usedHeight + scaledHeight > capacity) error("tampon taştı")
+                    canvas.drawBitmap(
+                        page,
+                        Rect(0, 0, pageWidth, pageHeight),
+                        Rect(0, usedHeight, width, usedHeight + scaledHeight),
+                        paint,
+                    )
+                    usedHeight += scaledHeight
+                }
             } finally {
                 if (!page.isRecycled) page.recycle()
             }
             drainCuts()
         }
-        if (usedHeight > 0) saveSlice(0, usedHeight)
+        flushBuffer()
         work.recycle()
         return StitchResult(
             outputFiles = outputs,
