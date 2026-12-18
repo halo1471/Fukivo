@@ -51,6 +51,7 @@ import com.example.panelceviri.ml.ocr.OcrResult
 import com.example.panelceviri.ml.ocr.OcrSecondPassSelector
 import com.example.panelceviri.ml.ocr.OcrTextCleaner
 import com.example.panelceviri.ml.ocr.OcrVariants
+import com.example.panelceviri.ml.ocr.TextSkewEstimator
 import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -912,7 +913,10 @@ class ChapterAnalysisRepository @Inject constructor(
         )
         var rawText: String
         val confidence: Float?
-        var maxAngle = hint?.maxLineAngleDeg ?: 0f
+        var maxAngle = maxOf(
+            hint?.maxLineAngleDeg ?: 0f,
+            insideHints.maxOfOrNull { it.second.maxLineAngleDeg } ?: 0f,
+        )
         var maxLineHeight = hint?.maxLineHeightPx ?: 0
         // Baloncuk içindeki ML Kit bloğu, doğrulanmış bölge kanıtıdır (arka plan filtresi eler).
         var regionPresent = candidate.hasBubbleRegion || hint?.bubbleRegionPresent == true ||
@@ -931,6 +935,7 @@ class ChapterAnalysisRepository @Inject constructor(
         var cropBgSaturation: Float? = null
         var cropFgSaturation: Float? = null
         if (hint?.textHint != null && !hintSuspicious &&
+            kotlin.math.abs(maxAngle) < TextSkewEstimator.MIN_ANGLE_DEG &&
             candidate.detectionSource != DetectionSource.ONNX &&
             candidate.detectionSource != DetectionSource.ONNX_TEXT
         ) {
@@ -1006,6 +1011,25 @@ class ChapterAnalysisRepository @Inject constructor(
                     ((candidate.box.right - padded.left) * scaleX).toInt(),
                     ((candidate.box.bottom - padded.top) * scaleY).toInt(),
                 ).clampTo(crop.width, crop.height)
+
+                // Baberu açı döndürmez: ipucu açısı yoksa bağlı bileşen PCA ile eğim tahmin et.
+                if (kotlin.math.abs(maxAngle) < 8f &&
+                    localBox.width >= TextSkewEstimator.MIN_BOX_WIDTH &&
+                    localBox.height >= TextSkewEstimator.MIN_BOX_HEIGHT
+                ) {
+                    val estimated = runCatching {
+                        val cropPixels = IntArray(crop.width * crop.height)
+                        crop.getPixels(cropPixels, 0, crop.width, 0, 0, crop.width, crop.height)
+                        TextSkewEstimator.estimateAngleDeg(cropPixels, crop.width, crop.height, localBox)
+                    }.getOrDefault(0f)
+                    traceEvent(
+                        "ocr_skew_estimated",
+                        mapOf("angleDeg" to estimated, "threshold" to TextSkewEstimator.MIN_ANGLE_DEG),
+                    )
+                    if (kotlin.math.abs(estimated) >= TextSkewEstimator.MIN_ANGLE_DEG) {
+                        maxAngle = estimated
+                    }
+                }
 
                 // Zemin istatistiği maskeleme ÖNCESİ kırpımdan: ipucu istatistiği
                 // yoksa tabela/kartvizit gibi zemin yazıları da elenebilsin.
@@ -1286,18 +1310,29 @@ class ChapterAnalysisRepository @Inject constructor(
                         }
                     }
                     // Eğik yazı (kartvizit/tabela): -açı kadar döndürüp tekrar oku.
-                    if (kotlin.math.abs(result.maxLineAngleDeg) >= 10f && withinBudget) {
+                    // Açı sonuçtan (Baberu/ML Kit) veya ipucu/tahminden gelebilir.
+                    val deskewAngle = if (kotlin.math.abs(result.maxLineAngleDeg) >= TextSkewEstimator.MIN_ANGLE_DEG) {
+                        result.maxLineAngleDeg
+                    } else {
+                        maxAngle
+                    }
+                    if (kotlin.math.abs(deskewAngle) >= TextSkewEstimator.MIN_ANGLE_DEG && withinBudget) {
                         val deskewSource = plainCopy?.takeIf { !it.isRecycled } ?: safeOcrBitmap
                         val deskewed = recognizeDeskewed(
-                            deskewSource, sourceLang, result.maxLineAngleDeg, trace, traceId, pageNumber,
+                            deskewSource, sourceLang, deskewAngle, trace, traceId, pageNumber,
                         )
                         if (deskewed != null) {
                             val before = result
-                            result = OcrSecondPassSelector.chooseBest(listOf(result, deskewed)) ?: result
+                            val best = OcrSecondPassSelector.chooseBest(listOf(result, deskewed)) ?: result
+                            // Düzleştirilmiş okuma çöp değilse ve makul puan aldıysa onu tercih et.
+                            val preferDeskew = !deskewed.text.isBlank() &&
+                                OcrSecondPassSelector.score(deskewed) >=
+                                OcrSecondPassSelector.score(best) * 0.85f
+                            result = if (preferDeskew) deskewed else best
                             traceEvent(
                                 "ocr_deskew_selected",
                                 mapOf(
-                                    "angleDeg" to before.maxLineAngleDeg,
+                                    "angleDeg" to deskewAngle,
                                     "deskewedText" to deskewed.text,
                                     "deskewedConfidence" to deskewed.confidence,
                                     "chosenText" to result.text,
@@ -1309,7 +1344,7 @@ class ChapterAnalysisRepository @Inject constructor(
                         traceEvent(
                             "ocr_deskew_skipped",
                             mapOf(
-                                "angleDeg" to result.maxLineAngleDeg,
+                                "angleDeg" to deskewAngle,
                                 "withinBudget" to withinBudget,
                                 "reason" to if (withinBudget) "angle_below_10" else "budget",
                             ),
@@ -1602,6 +1637,23 @@ class ChapterAnalysisRepository @Inject constructor(
         }
     }
 
+    /** Kenar halkası örneklerinin medyan parlaklıktaki rengi (dönme dolgusu). */
+    private fun dominantEdgeColor(source: Bitmap): Int {
+        val samples = ArrayList<Int>()
+        val stepX = maxOf(1, source.width / 24)
+        val stepY = maxOf(1, source.height / 24)
+        for (x in 0 until source.width step stepX) {
+            samples += source.getPixel(x, 0)
+            samples += source.getPixel(x, source.height - 1)
+        }
+        for (y in 0 until source.height step stepY) {
+            samples += source.getPixel(0, y)
+            samples += source.getPixel(source.width - 1, y)
+        }
+        if (samples.isEmpty()) return Color.WHITE
+        return samples.sortedBy { MlKitBlockDetector.luminanceOf(it) }[samples.size / 2]
+    }
+
     /** Eğik metni -açı kadar döndürüp OCR dener; geçici bitmap bırakılır. */
     private suspend fun recognizeDeskewed(
         source: Bitmap,
@@ -1611,9 +1663,23 @@ class ChapterAnalysisRepository @Inject constructor(
         traceId: String = "",
         pageNumber: Int = 0,
     ): OcrResult? {
+        // Kenar halkası medyan rengi zemin: dönme köşeleri beyaz değil zeminle dolsun.
+        val edgeColor = runCatching { dominantEdgeColor(source) }.getOrDefault(Color.WHITE)
         val rotated = runCatching {
-            val matrix = android.graphics.Matrix().apply { postRotate(-angleDeg) }
-            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            val radians = Math.toRadians(-angleDeg.toDouble())
+            val c = kotlin.math.abs(kotlin.math.cos(radians)).toFloat()
+            val s = kotlin.math.abs(kotlin.math.sin(radians)).toFloat()
+            val outW = kotlin.math.ceil(source.width * c + source.height * s).toInt().coerceAtLeast(1)
+            val outH = kotlin.math.ceil(source.width * s + source.height * c).toInt().coerceAtLeast(1)
+            val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(edgeColor)
+            val matrix = android.graphics.Matrix().apply {
+                postRotate(-angleDeg)
+                postTranslate((outW - source.width) / 2f, (outH - source.height) / 2f)
+            }
+            canvas.drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+            out
         }.getOrNull() ?: return null
         return try {
             trace.saveBitmap(pageNumber, traceId, "deskew_rotated", rotated)

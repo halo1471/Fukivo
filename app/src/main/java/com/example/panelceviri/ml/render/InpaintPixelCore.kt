@@ -64,6 +64,8 @@ data class InpaintCoreResult(
     val midCount: Int = 0,
     val flatness: Float? = null,
     val ringFlatness: Float? = null,
+    /** Kutu içi çizim/orta-ton oranı (LaMa maske yarıçapı kararı için). */
+    val artworkRatio: Float = 0f,
 )
 
 /**
@@ -90,6 +92,9 @@ object InpaintPixelCore {
 
     /** Çizim oranı bunun üstündeyse SOLID yerine LaMa adayına yönlendir. */
     const val MAX_ARTWORK_RATIO = 0.22f
+
+    /** Kutu %68+ saf tek renkse parlak renkli yazı çizim sayılmaz; SOLID kalır. */
+    const val SINGLE_COLOR_NEAR_RATIO = 0.68f
     const val GHOST_CLEANUP_TOLERANCE = 28f
     const val COLORED_CHROMA = 28
 
@@ -386,7 +391,7 @@ object InpaintPixelCore {
                     }
                 }
             }
-            dilateInto(mask, solidAllowed, width, height, radius = 1)
+            dilateInto(mask, solidAllowed, width, height, radius = 2)
         }
 
         // 9) Hedef dikdörtgen: oyuk (LIR) / dikenli koruma / merkez dikdörtgen.
@@ -459,6 +464,7 @@ object InpaintPixelCore {
             midCount = methodCounters.mid,
             flatness = methodCounters.flatness,
             ringFlatness = methodCounters.ringFlatness,
+            artworkRatio = methodCounters.artworkRatio ?: 0f,
         )
     }
 
@@ -1542,7 +1548,9 @@ object InpaintPixelCore {
             val artworkRatio = artworkCount.toFloat() / totalPixels.toFloat()
             counters?.nearRatio = nearRatio
             counters?.artworkRatio = artworkRatio
-            if (nearRatio < MIN_NEAR_RATIO || artworkRatio >= MAX_ARTWORK_RATIO) {
+            // Saf tek renk (%68+) zemin: parlak renkli yazı çizim sayılmaz, SOLID kalır.
+            val singleColor = nearRatio >= SINGLE_COLOR_NEAR_RATIO
+            if (nearRatio < MIN_NEAR_RATIO || (!singleColor && artworkRatio >= MAX_ARTWORK_RATIO)) {
                 return CleanMethod.TELEA
             }
         }

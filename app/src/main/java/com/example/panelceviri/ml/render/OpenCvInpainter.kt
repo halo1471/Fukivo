@@ -235,7 +235,9 @@ class OpenCvInpainter @Inject constructor(
         val wall = if (core.maskCount == 0 && hasRestricted) null else core.wallMask
         // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
         // harf konturları kalmasın diye 7 px genişletilir (global).
-        val radius = if (core.enclosedRegion) 4 else 7
+        // Çizim üstü (gerçek çizim oranı yüksek) veya kapalı olmayan kutuda kalın
+        // beyaz harf konturu tamamen maske içinde kalsın: LaMa beyazı değil dokuyu uzatsın.
+        val radius = if (!core.enclosedRegion || core.artworkRatio >= 0.20f) 8 else 4
         return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = radius)
     }
 

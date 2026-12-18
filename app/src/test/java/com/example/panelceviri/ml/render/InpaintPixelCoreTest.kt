@@ -1152,6 +1152,57 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `saf siyah zemin uzerinde parlak kirmizi yazi SOLID kalir`() {
+        val w = 200
+        val h = 100
+        val bg = 0xFF000000.toInt()
+        val brightRed = 0xFFFF3030.toInt()
+        val pixels = canvas(w, h, bg)
+        // %28 kırmızı blok: nearRatio = 0.72 >= 0.68, artworkRatio yüksek olsa da SOLID.
+        for (y in 10 until 90) {
+            for (x in 20 until 90) put(pixels, w, x, y, brightRed)
+        }
+        assertEquals(
+            CleanMethod.SOLID,
+            InpaintPixelCore.resolveMethod(
+                forced = CleanMethod.AUTO,
+                pixels = pixels,
+                width = w,
+                height = h,
+                rect = BubbleBox(0, 0, w, h),
+                dominantBg = bg,
+                enclosedRegion = true,
+                isBubbleType = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `mor cizim uzerinde beyaz konturlu yazi TELEA`() {
+        val w = 200
+        val h = 100
+        val purple = 0xFF734B64.toInt()
+        val pixels = canvas(w, h, purple)
+        // Beyaz harf/kontur alanı ~%65: nearRatio = 0.35 < 0.58 -> TELEA.
+        for (y in 0 until h) {
+            for (x in 70 until w) put(pixels, w, x, y, white)
+        }
+        assertEquals(
+            CleanMethod.TELEA,
+            InpaintPixelCore.resolveMethod(
+                forced = CleanMethod.AUTO,
+                pixels = pixels,
+                width = w,
+                height = h,
+                rect = BubbleBox(0, 0, w, h),
+                dominantBg = purple,
+                enclosedRegion = true,
+                isBubbleType = true,
+            ),
+        )
+    }
+
+    @Test
     fun `renkli cizim uzerindeki konturlu yazi SOLID'e dusmez`() {
         val w = 300
         val h = 120
