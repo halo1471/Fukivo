@@ -112,7 +112,7 @@ class OpenCvInpainter @Inject constructor(
                     val aiEligible = core.method == CleanMethod.TELEA ||
                         (isFreeTextOrSfx && !core.enclosedRegion)
                     val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
-                        val mask = buildAiMask(workCrop, core, w, h, isFreeTextOrSfx)
+                        val mask = buildAiMask(workCrop, core, w, h)
                         lamaInpaintEngine.inpaint(workCrop, mask)?.also { usedMask = mask }
                     } else {
                         null
@@ -216,7 +216,6 @@ class OpenCvInpainter @Inject constructor(
         core: InpaintCoreResult,
         width: Int,
         height: Int,
-        isFreeTextOrSfx: Boolean,
     ): BooleanArray {
         val dbMask = runCatching { dbNetTextMasker.letterMask(crop) }.getOrNull()
         val restricted = if (dbMask != null && dbMask.any { it }) {
@@ -225,14 +224,19 @@ class OpenCvInpainter @Inject constructor(
             null
         }
         val hasRestricted = restricted != null && restricted.any { it }
+        // Serbest metin/SFX kutusunda korunacak baloncuk siyah çerçevesi yoktur:
+        // DBNet satırları çekirdek maskesiyle birleştirilir, duvar maskesi geçirilmez.
+        val freeForm = !core.isBubbleType && !core.enclosedRegion
         val base = when {
-            !core.enclosedRegion && isFreeTextOrSfx && hasRestricted ->
-                BooleanArray(width * height) { restricted!![it] || core.mask[it] }
-            hasRestricted -> restricted!!
+            hasRestricted -> BooleanArray(width * height) { restricted!![it] || core.mask[it] }
             else -> core.mask
         }
         // Çekirdek hiç harf bulamadıysa duvar maskesi harfleri engellemesin.
-        val wall = if (core.maskCount == 0 && hasRestricted) null else core.wallMask
+        val wall = when {
+            freeForm -> null
+            core.maskCount == 0 && hasRestricted -> null
+            else -> core.wallMask
+        }
         // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
         // harf konturları kalmasın diye 7 px genişletilir (global).
         // Çizim üstü (gerçek çizim oranı yüksek) veya kapalı olmayan kutuda kalın

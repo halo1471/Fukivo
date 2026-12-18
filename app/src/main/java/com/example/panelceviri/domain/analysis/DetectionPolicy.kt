@@ -7,6 +7,12 @@ object DetectionPolicy {
     const val PRIMARY_CONFIDENCE = 0.38f
     const val RESCUE_CONFIDENCE = 0.20f
 
+    /**
+     * Serbest metin/SFX (ONNX sınıf-2) kabul eşiği: SFX kutusu kenara değmeden de
+     * alınır; sahte çöpler OCR/arka plan kapılarından geçemez.
+     */
+    const val FREE_TEXT_CONFIDENCE = 0.26f
+
     const val RESCUE_REDUNDANT_COVERAGE = 0.55f
     const val RESCUE_REDUNDANT_IOA = 0.40f
 
@@ -23,6 +29,16 @@ object DetectionPolicy {
         score >= RESCUE_CONFIDENCE -> Acceptance.RESCUE
         else -> Acceptance.REJECT
     }
+
+    /**
+     * ONNX ham kutuları için kabul: baloncuk/ metin kutuları çift eşikle,
+     * serbest metin/SFX (sınıf-2) daha düşük [FREE_TEXT_CONFIDENCE] eşiğiyle
+     * kabul edilir (OCR ve arka plan kapıları zaten eler).
+     */
+    fun acceptsOnnxRaw(type: BubbleType, score: Float, touchesEdge: Boolean): Boolean =
+        score >= PRIMARY_CONFIDENCE ||
+            (type == BubbleType.FREE_TEXT && score >= FREE_TEXT_CONFIDENCE) ||
+            (score >= RESCUE_CONFIDENCE && touchesEdge)
 
     /**
      * Baloncuk içindeki ML Kit ipucu kutularını dikey boşluk + yatay hizaya göre gruplar:

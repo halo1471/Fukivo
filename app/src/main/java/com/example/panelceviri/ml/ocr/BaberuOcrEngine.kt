@@ -120,6 +120,48 @@ class BaberuOcrEngine @Inject constructor(
     }
 
     private fun runInference(bitmap: Bitmap): String {
+        val ranges = chunkRanges(bitmap)
+        if (ranges.size <= 1) return runSingleInference(bitmap)
+        val texts = ArrayList<String>(ranges.size)
+        for (range in ranges) {
+            val part = Bitmap.createBitmap(
+                bitmap,
+                0,
+                range.first,
+                bitmap.width,
+                range.last - range.first + 1,
+            )
+            try {
+                texts += runSingleInference(part)
+            } finally {
+                if (!part.isRecycled) part.recycle()
+            }
+        }
+        return texts.filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    /**
+     * Uzun panelde (yükseklik > 280 ve yükseklik/genişlik > 0.85) satır
+     * mürekkebine göre parça aralıkları; kısa kırpımda tek parça.
+     */
+    private fun chunkRanges(bitmap: Bitmap): List<IntRange> {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (height <= BaberuChunkSplitter.MIN_SPLITTABLE_HEIGHT ||
+            height <= width * BaberuChunkSplitter.MIN_ASPECT_RATIO
+        ) {
+            return listOf(0 until height)
+        }
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        return BaberuChunkSplitter.chunkRanges(
+            width,
+            height,
+            BaberuChunkSplitter.rowInk(pixels, width, height),
+        )
+    }
+
+    private fun runSingleInference(bitmap: Bitmap): String {
         val visionSession = vision ?: return ""
         val prefillSession = prefill ?: return ""
         val stepSession = step ?: return ""
@@ -203,7 +245,9 @@ class BaberuOcrEngine @Inject constructor(
             }
             return tokenizer.decode(generated.toIntArray())
         } finally {
-            if (!scaled.isRecycled) scaled.recycle()
+            // createScaledBitmap girdi zaten 224x224 ise aynı örneği döndürebilir:
+            // çağıranın bitmap'i asla recycle edilmez.
+            if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
         }
     }
 

@@ -1304,4 +1304,87 @@ class InpaintPixelCoreTest {
         )
         assertEquals(CleanMethod.TELEA, free)
     }
+
+    /**
+     * Sayfa 30 regresyonu: kapalı baloncuk içinde tek parça kalın kelime (QUIET!)
+     * kutu alanının ~%37'si. Eski isHuge eşiği (rect/5 = %20) kelimeyi duvar
+     * sayıp silinmekten koruyordu; kutu içinde kalan bileşen artık duvar
+     * sayılmamalı ve kelime tamamen maskelenmelidir.
+     */
+    @Test
+    fun `kapali baloncukta kalin bagli kelime duvar sayilmaz tamamen silinir`() {
+        val w = 240
+        val h = 240
+        val gray = 0xFF808080.toInt()
+        val pixels = canvas(w, h, gray)
+        val cx = 120.0
+        val cy = 125.0
+        val radius = 96.0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = x - cx
+                val dy = y - cy
+                val d = sqrt(dx * dx + dy * dy)
+                when {
+                    d < radius - 2 -> put(pixels, w, x, y, white)
+                    d <= radius -> put(pixels, w, x, y, black)
+                }
+            }
+        }
+        val wordPixels = mutableSetOf<Int>()
+        fun word(x0: Int, y0: Int, x1: Int, y1: Int) {
+            fillRect(pixels, w, BubbleBox(x0, y0, x1, y1), black)
+            for (y in y0 until y1) for (x in x0 until x1) wordPixels += y * w + x
+        }
+        word(70, 130, 170, 140)
+        for (x0 in listOf(70, 95, 120, 145)) word(x0, 120, x0 + 10, 160)
+        word(160, 150, 170, 160)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(60, 110, 180, 170), isBubbleType = true),
+        )
+
+        val wall = result.wallMask ?: error("wallMask beklenirdi")
+        assertEquals("kelime duvar olmamali", 0, wordPixels.count { wall[it] })
+        val maskedCount = wordPixels.count { result.mask[it] }
+        assertTrue(
+            "kelime %95 silinmeli: $maskedCount/${wordPixels.size}",
+            maskedCount >= wordPixels.size * 0.95,
+        )
+    }
+
+    /**
+     * Sayfa 44 regresyonu: FREE_TEXT kutusunda bağlı kalın SFX (~%23 alan) duvar
+     * sayılmamalı ve maskelenmelidir. Eski isHuge eşiği (rect/5 = %20) bileşeni
+     * duvar sayıp silinmekten koruyordu.
+     */
+    @Test
+    fun `serbest metinde kalin bagli sfx duvar sayilmaz maskelenir`() {
+        val w = 220
+        val h = 160
+        val bg = 0xFFC8C8C8.toInt()
+        val pixels = canvas(w, h, bg)
+        val wordPixels = mutableSetOf<Int>()
+        fun word(x0: Int, y0: Int, x1: Int, y1: Int) {
+            fillRect(pixels, w, BubbleBox(x0, y0, x1, y1), black)
+            for (y in y0 until y1) for (x in x0 until x1) wordPixels += y * w + x
+        }
+        // Tarak biçimli kalın bağlı SFX: üst bar + 7 diş, kapalı hücre yok.
+        word(20, 78, 165, 84)
+        for (k in 0 until 7) word(20 + k * 22, 78, 33 + k * 22, 134)
+
+        val result = InpaintPixelCore.compute(
+            pixels, w, h,
+            InpaintCoreParams(bubbleRect = BubbleBox(10, 20, 210, 140), isBubbleType = false),
+        )
+
+        val wall = result.wallMask ?: error("wallMask beklenirdi")
+        assertEquals("SFX duvar olmamali", 0, wordPixels.count { wall[it] })
+        val maskedCount = wordPixels.count { result.mask[it] }
+        assertTrue(
+            "SFX %95 silinmeli: $maskedCount/${wordPixels.size}",
+            maskedCount >= wordPixels.size * 0.95,
+        )
+    }
 }

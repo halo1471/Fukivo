@@ -536,9 +536,11 @@ class ChapterAnalysisRepository @Inject constructor(
                         .filter { raw ->
                             // Kenarda kesik kutu düşük skorla da kabul edilir; metinsizse
                             // OCR aşamasında ayrıca elenir (kenar çöpü birikmez).
-                            !useOnnx || raw.score >= DetectionPolicy.PRIMARY_CONFIDENCE ||
-                                (raw.score >= DetectionPolicy.RESCUE_CONFIDENCE &&
-                                    touchesBitmapEdge(raw.box, slice.bitmap.width, slice.bitmap.height))
+                            !useOnnx || DetectionPolicy.acceptsOnnxRaw(
+                                raw.type,
+                                raw.score,
+                                touchesBitmapEdge(raw.box, slice.bitmap.width, slice.bitmap.height),
+                            )
                         }
                     val slicePrimaryPageBoxes = primaryRaws.map { raw ->
                         raw.toPageBox(slice.plan.originY, slice.sampleSize, pageWidth, pageHeight)

@@ -55,6 +55,8 @@ data class InpaintCoreResult(
     val ignoreRectExterior: Boolean = false,
     /** Teşhis: çerçeve benzeri kutu (ONNX baloncuk veya doğrulanmış kontur). */
     val frameLike: Boolean = false,
+    /** Konuşma baloncuğu mu (çerçeve koruması bu bayrağa göre çalışır). */
+    val isBubbleType: Boolean = false,
     /** Teşhis: çekirdeğe giren baloncuk dikdörtgeni (kırpım koordinatı). */
     val bubbleRect: BubbleBox = BubbleBox(0, 0, 0, 0),
     /** Teşhis: duvar sayılan bileşen maskesi (yalnız gözlem; sahip çağıran). */
@@ -107,6 +109,12 @@ object InpaintPixelCore {
 
     /** Çekirdeksiz karma bileşen ayrımında çerçeve sayılan kenar bandı (px). */
     const val FRAME_SPLIT_BAND_PX = 6
+
+    /** Dolgun kitle sayılmak için bbox doluluk oranı (harf iskeletleri bunun altında kalır). */
+    const val SOLID_MASS_FILL = 0.85f
+
+    /** Dolgun kitle kuralının devreye girdiği en küçük kutu alanı payı. */
+    const val SOLID_MASS_MIN_FRACTION = 0.20f
 
     /**
      * Kapalı kontur dalında baskın rengi ham kutu histogramından almaya karar
@@ -291,6 +299,7 @@ object InpaintPixelCore {
             dominantBg = dominantBg,
             frameLike = params.onnxBubble || params.contourVerified,
             protectOutsideRect = !floodActive,
+            fallbackLike = params.fallbackLike,
             // Sınıflandırma eski davranışı korur: yalnız kapalı konturun
             // doğrulanamadığı sızıntıda rect içi exterior yok sayılır; kapalı
             // konturda çerçeve korunur (sızıntı yalnız dilatasyon/nihai kapıda
@@ -458,6 +467,7 @@ object InpaintPixelCore {
             leakedIntoRect = leakedIntoRect,
             ignoreRectExterior = leakedIntoRect && !effectiveEnclosed,
             frameLike = params.onnxBubble || params.contourVerified,
+            isBubbleType = params.isBubbleType,
             bubbleRect = rect,
             wallMask = wallMask,
             nearCount = methodCounters.near,
@@ -1010,6 +1020,8 @@ object InpaintPixelCore {
         dominantBg: Int,
         frameLike: Boolean,
         protectOutsideRect: Boolean,
+        /** FALLBACK/STITCH/MLKIT_RESCUE kaynağı: geniş toleranslı eski davranış. */
+        fallbackLike: Boolean = false,
         ignoreRectExterior: Boolean = false,
         /**
          * Kapalı bir interior bölgesi doğrulandı: çerçeve biçimli kutu olmasa da
@@ -1208,10 +1220,64 @@ object InpaintPixelCore {
         // rect dışında kalan bileşenler komşulukla duvar sayılır; iç harf
         // çekirdekleri korunur. ONNX/doğrulanmış konturda eski davranış sürer.
         // Devasa bileşenler (ten/saç/parmak kitleleri) harf olamaz: duvar sayılır.
-        fun isHuge(component: List<Int>): Boolean {
-            val divisor = if (frameLike || enclosedRegion) 5 else 3
-            return component.size.toLong() > rect.area / divisor
+        // Ancak kutu içinde kalan kalın başlık/SFX kelimeleri (QUIET!, RUMMAGE)
+        // asla duvar değildir: isHuge yalnız kutu dışına belirgin taşan
+        // bileşenleri ya da FALLBACK benzeri kaynakları yakalar.
+        /** Bileşenin sınırlayıcı kutusunu doldurma oranı (0..1): dolgun kitle ayrımı. */
+        fun bboxFillRatio(component: List<Int>): Float {
+            if (component.isEmpty()) return 0f
+            val (minX, maxX, minY, maxY) = bboxOf(component)
+            val bboxArea = (maxX - minX + 1).toLong() * (maxY - minY + 1).toLong()
+            if (bboxArea <= 0L) return 0f
+            return component.size.toFloat() / bboxArea.toFloat()
         }
+
+        fun greatlyOutsideRect(component: List<Int>): Boolean {
+            if (component.isEmpty()) return false
+            val (minX, maxX, minY, maxY) = bboxOf(component)
+            val margin = maxOf(
+                rect.left - minX,
+                maxX - (rect.right - 1),
+                rect.top - minY,
+                maxY - (rect.bottom - 1),
+                0,
+            )
+            if (margin <= FRAME_SPLIT_BAND_PX) return false
+            var outside = 0
+            for (i in component) {
+                val x = i % width
+                val y = i / width
+                if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) outside++
+            }
+            return outside.toFloat() / component.size.toFloat() >= 0.10f
+        }
+
+        fun isHuge(component: List<Int>): Boolean {
+            val maxFraction = when {
+                !fallbackLike && (isBubbleType || !frameLike) -> 0.65f
+                frameLike || enclosedRegion -> 0.45f
+                else -> 0.55f
+            }
+            val area = rect.area.toFloat()
+            val size = component.size.toFloat()
+            if (size > area * maxFraction && (fallbackLike || greatlyOutsideRect(component))) {
+                return true
+            }
+            // Dolgun kitle (yüz/ten/saç/çerçeve dolgusu) harf olamaz: bbox'ını
+            // neredeyse tamamen dolduran büyük bileşen, kutu içinde olsa da duvardır.
+            if (size > area * SOLID_MASS_MIN_FRACTION && bboxFillRatio(component) >= SOLID_MASS_FILL) {
+                return true
+            }
+            return false
+        }
+
+        // Serbest metin/SFX kutusu (çerçeve yok, kapalı bölge yok, baloncuk değil):
+        // kutu içindeki ön-plan bileşenleri duvar sayılmaz; duvar yalnız kutu
+        // dışındaki gerçek arka plan kitleleri için çalışır.
+        val freeTextLike = !frameLike && !enclosedRegion && !isBubbleType
+
+        fun hugeWall(component: List<Int>): Boolean =
+            isHuge(component) && (!freeTextLike || outsideRect(component))
 
         // İki lobu ayıran iç çizgi: kutuyu boydan boya kat edip incedir; kutu
         // ortasında da olsa çerçeve sayılır (harf diye silinmesin). Yalnızca
@@ -1240,7 +1306,7 @@ object InpaintPixelCore {
         }
 
         fun isWall(component: List<Int>): Boolean =
-            isHuge(component) ||
+            hugeWall(component) ||
             ((frameLike || enclosedRegion) && spansRect(component)) ||
             enclosesInterior(component) ||
             (adjacentToExterior(component) &&
@@ -1252,7 +1318,7 @@ object InpaintPixelCore {
             (protectOutsideRect && outsideRect(component))
 
         fun isWallEroded(component: List<Int>): Boolean =
-            isHuge(component) ||
+            hugeWall(component) ||
             ((frameLike || enclosedRegion) && spansRect(component)) ||
             enclosesInterior(component) ||
             (adjacentToExteriorDilated(component) &&
@@ -1278,7 +1344,7 @@ object InpaintPixelCore {
                 .eachCount()
                 .entries
                 .maxByOrNull { it.value }
-                ?.let { (fullId, _) -> fullId >= 0 && isHuge(comps[fullId]) }
+                ?.let { (fullId, _) -> fullId >= 0 && hugeWall(comps[fullId]) }
                 ?: false
             val kind = if (erodedIsWall[index] || fullCompHuge) 1 else 0
             for (p in comp) seedKind[p] = kind

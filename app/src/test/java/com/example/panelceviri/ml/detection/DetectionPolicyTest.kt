@@ -42,6 +42,47 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `free text dusuk skorla kabul edilir baloncuk edilmez`() {
+        // SFX / serbest metin (ONNX sınıf-2): 0.26 eşiği, kenara değmese de kabul.
+        assertTrue(
+            DetectionPolicy.acceptsOnnxRaw(BubbleType.FREE_TEXT, 0.267f, touchesEdge = false),
+        )
+        assertTrue(
+            DetectionPolicy.acceptsOnnxRaw(
+                BubbleType.FREE_TEXT,
+                DetectionPolicy.FREE_TEXT_CONFIDENCE,
+                touchesEdge = false,
+            ),
+        )
+        assertFalse(
+            DetectionPolicy.acceptsOnnxRaw(BubbleType.FREE_TEXT, 0.25f, touchesEdge = false),
+        )
+        // Baloncuk sınıfı eski çift eşik davranışını korur.
+        assertFalse(DetectionPolicy.acceptsOnnxRaw(BubbleType.BUBBLE, 0.30f, touchesEdge = false))
+        assertTrue(
+            DetectionPolicy.acceptsOnnxRaw(
+                BubbleType.BUBBLE,
+                DetectionPolicy.RESCUE_CONFIDENCE,
+                touchesEdge = true,
+            ),
+        )
+        assertFalse(
+            DetectionPolicy.acceptsOnnxRaw(
+                BubbleType.BUBBLE,
+                DetectionPolicy.RESCUE_CONFIDENCE,
+                touchesEdge = false,
+            ),
+        )
+        assertTrue(
+            DetectionPolicy.acceptsOnnxRaw(
+                BubbleType.BUBBLE,
+                DetectionPolicy.PRIMARY_CONFIDENCE,
+                touchesEdge = false,
+            ),
+        )
+    }
+
+    @Test
     fun `kurtarma kapsama yuzde55 veya IoA 0_40 ise gereksiz`() {
         val candidate = BubbleBox(0, 0, 100, 100)
         // Kapsama %60
