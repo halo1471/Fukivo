@@ -178,32 +178,23 @@ class OpenCvInpainter @Inject constructor(
         cleanFile: File,
     ): InpaintResult? = runCatching {
         val (pageWidth, pageHeight) = CropBitmaps.pageSize(pagePath) ?: return null
-        val cropRect = InpaintPixelCore.expandCropRect(
-            box = bubble.box,
-            fallbackLike = CropBitmaps.needsWideCropContext(bubble),
-            pageWidth = pageWidth,
-            pageHeight = pageHeight,
-        )
+        // +24 px güvenli pay: kutu dışına taşan harf kuyrukları/parlamalar da
+        // Koharu'nun temiz arka planıyla örtülür; targetRect yine baloncuk kutusudur.
+        val cropRect = CropBitmaps.koharuCleanCropRect(bubble.box, pageWidth, pageHeight)
         val cleanCrop = CropBitmaps.decodeCrop(cleanFile.absolutePath, cropRect) ?: return null
         try {
             val w = cleanCrop.width
             val h = cleanCrop.height
             val pixels = IntArray(w * h)
             cleanCrop.getPixels(pixels, 0, w, 0, 0, w, h)
+            // Baskın zemin yalnız baloncuk kutusu bölgesinden (paylı kenar çizimi
+            // karışmadan) üretim çekirdeğiyle hesaplanır.
             val core = InpaintPixelCore.compute(
                 pixels, w, h,
                 CropBitmaps.paramsFor(bubble, CleanMethod.AUTO, cropRect),
             )
-            val localLeft = bubble.box.left - cropRect.left
-            val localTop = bubble.box.top - cropRect.top
-            val localRight = bubble.box.right - cropRect.left
-            val localBottom = bubble.box.bottom - cropRect.top
-            val mask = BooleanArray(w * h) { i ->
-                val x = i % w
-                val y = i / w
-                x >= localLeft && x < localRight && y >= localTop && y < localBottom
-            }
-            if (!mask.any { it }) return null
+            // Tüm kırpım (pay dahil) opak: Koharu zaten bu bölgeyi temizledi.
+            val mask = BooleanArray(w * h) { true }
             val (patch, maskBitmap) = CropBitmaps.buildResult(pixels, mask, w, h)
             InpaintResult(
                 patchBitmap = patch,

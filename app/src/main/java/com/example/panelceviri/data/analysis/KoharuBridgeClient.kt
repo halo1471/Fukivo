@@ -153,7 +153,9 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
 
     companion object {
         const val CONNECT_TIMEOUT_SECONDS = 2L
-        const val READ_TIMEOUT_SECONDS = 60L
+        // Ilk sayfada Koharu modelleri yuklerken zaman asimina dusup sessizce
+        // offline'a kaymamak icin genis okuma suresi.
+        const val READ_TIMEOUT_SECONDS = 90L
         const val WRITE_TIMEOUT_SECONDS = 15L
         const val COOLDOWN_MS = 20_000L
         const val TOKEN_HEADER = "X-Bridge-Token"

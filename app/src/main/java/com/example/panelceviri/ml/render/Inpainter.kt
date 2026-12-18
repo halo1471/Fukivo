@@ -102,6 +102,21 @@ internal object CropBitmaps {
         box.bottom + cropRect.top,
     )
 
+    /**
+     * Koharu temiz sayfa kırpımı: baloncuk kutusu + [KOHARU_CLEAN_PAD_PX] güvenli
+     * pay, sayfa sınırlarına kenetli. Harf kuyrukları (>, !, kırmızı parlama)
+     * kutunun dışına taşsa da temiz arka planla örtülür.
+     */
+    fun koharuCleanCropRect(box: BubbleBox, pageWidth: Int, pageHeight: Int): BubbleBox =
+        BubbleBox.of(
+            box.left - KOHARU_CLEAN_PAD_PX,
+            box.top - KOHARU_CLEAN_PAD_PX,
+            box.right + KOHARU_CLEAN_PAD_PX,
+            box.bottom + KOHARU_CLEAN_PAD_PX,
+        ).clampTo(pageWidth.coerceAtLeast(1), pageHeight.coerceAtLeast(1))
+
+    const val KOHARU_CLEAN_PAD_PX = 24
+
     internal fun paramsFor(bubble: DetectedBubble, forcedMethod: CleanMethod, cropRect: BubbleBox): InpaintCoreParams {
         val base = BubbleBox(
             bubble.box.left - cropRect.left,

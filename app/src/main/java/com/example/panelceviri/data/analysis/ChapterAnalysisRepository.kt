@@ -496,6 +496,7 @@ class ChapterAnalysisRepository @Inject constructor(
         // PC hızlandırma köprüsü (Koharu Bridge): açıksa ve ulaşılabilirse tespit +
         // OCR + temizleme PC'de yapılır; başarısızsa hata fırlatmadan offline hattan
         // devam edilir (koharuBridgeClient null döner).
+        var koharuFallbackNote: String? = null
         val koharuEnabled = runCatching { detectionSettings.koharuBridgeEnabledNow() }
             .getOrDefault(false)
         if (koharuEnabled) {
@@ -524,6 +525,9 @@ class ChapterAnalysisRepository @Inject constructor(
                         pageNumber = pageNumber,
                     )
                 }
+                koharuFallbackNote =
+                    "Koharu köprüsü kullanılamadı ($bridgeUrl): telefon içi offline motor kullanıldı."
+                Log.w("KoharuBridge", koharuFallbackNote!!)
                 trace.event(
                     pageNumber,
                     "koharu_bridge_unavailable",
@@ -572,6 +576,9 @@ class ChapterAnalysisRepository @Inject constructor(
         val collected = mutableListOf<Pair<DetectedBubble, RawDetection>>()
         // ONNX kutusu içindeki ML Kit blokları: sıkı bölge + OCR yedeği için saklanır.
         val rescueHints = mutableListOf<Pair<com.example.panelceviri.domain.analysis.BubbleBox, RawDetection>>()
+        // Kurtarma kutuları fazlalık kontrolünden önce burada birikir; kontrol
+        // preferTextBubbleRegions sonrasında yapılır.
+        val rescueCandidates = mutableListOf<Pair<DetectedBubble, RawDetection>>()
         try {
             val slices = sliceProcessor.loadSlices(pagePath, pageWidth, pageHeight)
             try {
@@ -609,15 +616,10 @@ class ChapterAnalysisRepository @Inject constructor(
                             // ONNX kutusuyla kapsansa bile ipucu saklanır: sıkı metin
                             // bölgesi ve OCR boşsa yedek metin buradan gelir.
                             rescueHints += rescuePageBox to raw
-                            val existingBoxes = collected.map { it.first.box } + slicePrimaryPageBoxes
-                            if (DetectionPolicy.isRescueRedundantWithExisting(rescuePageBox, existingBoxes)) {
-                                continue
-                            }
-                            val bubble = raw.toBubble(
+                            rescueCandidates += raw.toBubble(
                                 rescuePageBox, slice, pageWidth, pageHeight,
                                 chapterId, pagePath, pageIndex,
-                            )
-                            collected += bubble to raw
+                            ) to raw
                         }
                     }
                 }
@@ -637,9 +639,26 @@ class ChapterAnalysisRepository @Inject constructor(
             observer = detectionObserver(trace, pageNumber),
         ) { raw -> raw.onnxClassIndex }
 
+        // Kurtarma fazlalık kontrolü tercih SONRASI: sınıf-0 dış baloncuk elendiyse
+        // içinde kalan MLKIT_RESCUE kutusu kaybolmaz; BUBBLE + hasBubbleRegion=true
+        // olarak terfi eder. Kalan kurtarma kutuları eski çift eşik kuralıyla elenir.
+        val preferredIds = preferred.mapTo(HashSet()) { it.first.id }
+        val eliminatedOuterBoxes = collected
+            .filter { (bubble, raw) -> raw.onnxClassIndex == 0 && bubble.id !in preferredIds }
+            .map { it.first.box }
+        val acceptedRescues = rescueCandidates.mapNotNull { (bubble, raw) ->
+            val accepted = DetectionPostProcessor.rescueAfterPreference(
+                rescue = bubble,
+                survivors = preferred.map { it.first },
+                eliminatedOuterBoxes = eliminatedOuterBoxes,
+            ) ?: return@mapNotNull null
+            accepted to raw
+        }
+        val preferredWithRescue = preferred + acceptedRescues
+
         // Aynı sayfa içi dilim dikişi: üst üste binen dilimlerdeki aynı kutu
         // tek DetectedBubble olur; touchesTop/Bottom yalnız gerçek sayfa kenarı.
-        val merged = mergeSliceDuplicates(preferred.map { it.first }, pageHeight, trace, pageNumber)
+        val merged = mergeSliceDuplicates(preferredWithRescue.map { it.first }, pageHeight, trace, pageNumber)
         val withoutLeaks = BubbleLeakGuard.filterEdgeBandLeaks(
             merged,
             pageHeight,
@@ -686,7 +705,7 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
 
-        val hintByBox = preferred.associate { (bubble, raw) -> bubble.box to raw }
+        val hintByBox = preferredWithRescue.associate { (bubble, raw) -> bubble.box to raw }
 
         // Sıkı metin bölgesi: ONNX kutusu içindeki ML Kit blokları birleşimi
         // kutuyu daraltır; iki ayrı grup varsa çok lobludur — her lob ayrı
@@ -914,7 +933,8 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
-            diagnosticSummary = if (useOnnx) onnxDetector.diagnosticSummary() else "",
+            diagnosticSummary = (if (useOnnx) onnxDetector.diagnosticSummary() else "") +
+                (koharuFallbackNote?.let { "\n$it" } ?: ""),
         )
     }
 

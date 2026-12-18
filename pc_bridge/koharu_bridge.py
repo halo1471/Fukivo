@@ -309,18 +309,32 @@ class KoharuBridge:
                         raise BridgeError("koharu_export_missing", 500)
                     with open(cleaned_path, "rb") as file:
                         cleaned = file.read()
-                    width, height, bubbles = self._analyze_page(page, include_sfx)
+                    width, height, bubbles, stats = self._analyze_page(page, include_sfx)
                 except Exception:
                     self._reset_client_locked()
                     raise
                 finally:
                     if page_id is not None and client is not None:
                         self._remove_page(client, page_id)
+            duration_ms = int((time.time() - started) * 1000)
+            print(
+                "[Bridge] %dx%d -> Koharu blocks=%d, sent=%d (sfx=%d, skipped=%d) in %d ms"
+                % (
+                    width,
+                    height,
+                    stats["blocks"],
+                    stats["sent"],
+                    stats["sfx"],
+                    stats["skipped"],
+                    duration_ms,
+                ),
+                flush=True,
+            )
             return {
                 "ok": True,
                 "width": width,
                 "height": height,
-                "duration_ms": int((time.time() - started) * 1000),
+                "duration_ms": duration_ms,
                 "bubbles": bubbles,
                 "inpainted_image_base64": base64.b64encode(cleaned).decode("ascii"),
                 "inpainted_mime": "image/png",
@@ -354,19 +368,35 @@ class KoharuBridge:
         return None
 
     @staticmethod
-    def _rich_text(value):
-        content = (value or {}).get("content") or []
+    def _text_spans(value):
+        content = (value or {}).get("content")
+        if isinstance(content, str):
+            return [content]
+        return content or []
+
+    @classmethod
+    def _rich_text(cls, value):
+        # source.content liste, string veya parçalı insert olabilir: tüm metni topla.
         parts = []
-        for span in content:
+        for span in cls._text_spans(value):
+            if isinstance(span, str):
+                parts.append(span)
+                continue
+            if not isinstance(span, dict):
+                continue
             insert = span.get("insert")
             if isinstance(insert, str):
                 parts.append(insert)
+            elif isinstance(insert, dict) and isinstance(insert.get("text"), str):
+                parts.append(insert["text"])
         return "".join(parts).strip()
 
-    @staticmethod
-    def _text_color(value):
+    @classmethod
+    def _text_color(cls, value):
         # Zengin metin isaretlerinde renk varsa (#rrggbb), yoksa None.
-        for span in (value or {}).get("content") or []:
+        for span in cls._text_spans(value):
+            if not isinstance(span, dict):
+                continue
             attributes = span.get("attributes") or {}
             for key in ("color", "fill"):
                 raw = attributes.get(key)
@@ -392,12 +422,23 @@ class KoharuBridge:
         width = int(size.get("width") or 0)
         height = int(size.get("height") or 0)
         bubbles = []
+        stats = {"blocks": 0, "sent": 0, "sfx": 0, "skipped": 0}
 
         def walk(layer):
+            if not isinstance(layer, dict):
+                return
             if layer.get("kind") == "block":
+                # role None/bilinmeyen olsa da blok asla sessizce atlanmaz:
+                # yalniz "sfx" SFX sayilir, diger metin bloklari normal gider.
+                stats["blocks"] += 1
+                is_sfx = layer.get("role") == "sfx"
+                if is_sfx:
+                    stats["sfx"] += 1
                 box = self._block_box(layer)
-                if box:
-                    is_sfx = layer.get("role") == "sfx"
+                if box is None:
+                    stats["skipped"] += 1
+                else:
+                    stats["sent"] += 1
                     if include_sfx or not is_sfx:
                         left = int(round(box.get("x", 0)))
                         top = int(round(box.get("y", 0)))
@@ -419,7 +460,7 @@ class KoharuBridge:
 
         for layer in page.get("layers") or []:
             walk(layer)
-        return width, height, bubbles
+        return width, height, bubbles, stats
 
 
 # ------------------------------------------------------------------ HTTP sunucu

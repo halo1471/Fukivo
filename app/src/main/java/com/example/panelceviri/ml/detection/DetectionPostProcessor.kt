@@ -382,6 +382,41 @@ object DetectionPostProcessor {
     }
 
     /**
+     * Tercih sonrası kurtarma kararı.
+     *
+     * Eski sıra yüzünden: kurtarma kutusu, sınıf-0 dış baloncukla fazlalık
+     * sayılıp atılıyordu; sonra preferTextBubbleRegions o dış baloncuğu
+     * eliyordu ve kutu tamamen kayboluyordu. Artık:
+     * - kurtarma kutusu elenen bir sınıf-0 dış baloncuğun içindeyse
+     *   BUBBLE + hasBubbleRegion=true olarak terfi eder (kayıp kutu yok),
+     * - aksi halde kalan kutulara göre fazlalıksa elenir, değilse olduğu gibi kalır.
+     */
+    fun rescueAfterPreference(
+        rescue: DetectedBubble,
+        survivors: List<DetectedBubble>,
+        eliminatedOuterBoxes: List<BubbleBox>,
+    ): DetectedBubble? {
+        val insideEliminated = eliminatedOuterBoxes.any { outer ->
+            outer.intersectionOverSmallerArea(rescue.box) >= NESTED_CONTAINED_IOA
+        }
+        if (insideEliminated) {
+            return rescue.copy(
+                type = com.example.panelceviri.domain.analysis.BubbleType.BUBBLE,
+                hasBubbleRegion = true,
+            )
+        }
+        return if (DetectionPolicy.isRescueRedundantWithExisting(
+                rescue.box,
+                survivors.map { it.box },
+            )
+        ) {
+            null
+        } else {
+            rescue
+        }
+    }
+
+    /**
      * Okuma sırası: satır toleransı içinde üst→alt; satır içinde
      * [rightToLeft] false ise sol→sağ (manhwa), true ise sağ→sol (Japon manga).
      * Sonuç sayfa içinde 1'den başlayan sıra numarasıyla döner.

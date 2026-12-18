@@ -48,4 +48,21 @@ class ExpandClampTest {
         assertTrue(clamped.right <= 64)
         assertTrue(clamped.bottom <= 64)
     }
+
+    @Test
+    fun `koharu temiz kirpim 24px payla genisler ve sayfaya kenetlenir`() {
+        assertEquals(
+            BubbleBox(14, 26, 114, 126),
+            com.example.panelceviri.ml.render.CropBitmaps.koharuCleanCropRect(
+                BubbleBox(38, 50, 90, 102), 800, 1200,
+            ),
+        )
+        // Sayfa kenarında taşma kenetlenir.
+        assertEquals(
+            BubbleBox(0, 0, 40, 40),
+            com.example.panelceviri.ml.render.CropBitmaps.koharuCleanCropRect(
+                BubbleBox(10, 10, 20, 20), 40, 40,
+            ),
+        )
+    }
 }

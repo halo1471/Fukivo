@@ -138,6 +138,49 @@ class DetectionPostProcessorTest {
     }
 
     @Test
+    fun `elenen dis baloncuk icindeki kurtarma kutusu baloncuga terfi eder`() {
+        val rescue = bubble(
+            "rescue",
+            BubbleBox(60, 60, 140, 130),
+            type = BubbleType.FREE_TEXT,
+            source = DetectionSource.MLKIT_RESCUE,
+        )
+        val survivor = bubble("text", BubbleBox(0, 0, 200, 200), source = DetectionSource.ONNX_TEXT)
+        val eliminatedOuter = BubbleBox(10, 10, 190, 190)
+
+        val promoted = DetectionPostProcessor.rescueAfterPreference(
+            rescue = rescue,
+            survivors = listOf(survivor),
+            eliminatedOuterBoxes = listOf(eliminatedOuter),
+        )
+
+        assertEquals(BubbleType.BUBBLE, promoted?.type)
+        assertEquals(true, promoted?.hasBubbleRegion)
+
+        // Dis baloncuk elenmediyse ve kutu fazlaliksa kurtarma elenir.
+        val dropped = DetectionPostProcessor.rescueAfterPreference(
+            rescue = rescue,
+            survivors = listOf(survivor),
+            eliminatedOuterBoxes = emptyList(),
+        )
+        assertEquals(null, dropped)
+
+        // Ne elenmis dis baloncuk ne fazlalik: kutu oldugu gibi kalir.
+        val kept = DetectionPostProcessor.rescueAfterPreference(
+            rescue = bubble(
+                "rescue2",
+                BubbleBox(500, 500, 560, 550),
+                type = BubbleType.FREE_TEXT,
+                source = DetectionSource.MLKIT_RESCUE,
+            ),
+            survivors = listOf(survivor),
+            eliminatedOuterBoxes = emptyList(),
+        )
+        assertEquals("rescue2", kept?.id)
+        assertEquals(BubbleType.FREE_TEXT, kept?.type)
+    }
+
+    @Test
     fun `okuma sirasi satir toleransi icinde sol sag ve ust alt`() {
         val lower = bubble("lower", BubbleBox(300, 400, 500, 500))
         val right = bubble("right", BubbleBox(400, 110, 600, 210))

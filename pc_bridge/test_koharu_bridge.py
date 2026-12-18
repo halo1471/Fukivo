@@ -56,6 +56,41 @@ PAGE_JSON = {
                 }
             ],
         },
+        {
+            "id": "55555555-5555-5555-5555-555555555555",
+            "kind": "block",
+            "role": None,
+            "source": {
+                "content": [{"insert": "NO ROLE"}],
+                "frame": {"box": {"bounds": {"x": 10, "y": 100, "width": 80, "height": 30}}},
+            },
+            "children": [],
+        },
+        {
+            "id": "66666666-6666-6666-6666-666666666666",
+            "kind": "block",
+            "role": "narration",
+            "source": {
+                "content": [{"insert": "NARRATION"}],
+                "frame": {"box": {"bounds": {"x": 10, "y": 150, "width": 80, "height": 30}}},
+            },
+            "children": [],
+        },
+        {
+            "id": "77777777-7777-7777-7777-777777777777",
+            "kind": "group",
+            "children": [
+                {
+                    "id": "88888888-8888-8888-8888-888888888888",
+                    "kind": "block",
+                    "source": {
+                        "content": "DUZ METIN",
+                        "frame": {"box": {"bounds": {"x": 10, "y": 200, "width": 80, "height": 30}}},
+                    },
+                    "children": [],
+                }
+            ],
+        },
     ],
 }
 
@@ -237,10 +272,17 @@ class BridgeTest(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertTrue(payload["ok"])
         self.assertEqual((800, 1200), (payload["width"], payload["height"]))
-        self.assertEqual(2, len(payload["bubbles"]))
+        self.assertEqual(5, len(payload["bubbles"]))
         self.assertEqual("HELLO WORLD", payload["bubbles"][0]["text"])
         self.assertFalse(payload["bubbles"][0]["is_sfx"])
         self.assertTrue(payload["bubbles"][1]["is_sfx"])
+        # role None ve "narration" blokları sessizce atlanmaz.
+        self.assertEqual("NO ROLE", payload["bubbles"][2]["text"])
+        self.assertFalse(payload["bubbles"][2]["is_sfx"])
+        self.assertEqual("NARRATION", payload["bubbles"][3]["text"])
+        self.assertFalse(payload["bubbles"][3]["is_sfx"])
+        # source.content string olsa da metin toplanır; iç içe grup taranır.
+        self.assertEqual("DUZ METIN", payload["bubbles"][4]["text"])
         self.assertEqual(PNG_BYTES, base64.b64decode(payload["inpainted_image_base64"]))
         self.assertEqual([PAGE_ID], self.mock.removed_pages)
         self.assertEqual([], os.listdir(self.tmp))
@@ -249,8 +291,8 @@ class BridgeTest(unittest.TestCase):
         _, base = self.start_bridge()
         with self.post_image(base + "/process_page?include_sfx=0") as response:
             payload = json.loads(response.read())
-        self.assertEqual(1, len(payload["bubbles"]))
-        self.assertFalse(payload["bubbles"][0]["is_sfx"])
+        self.assertEqual(4, len(payload["bubbles"]))
+        self.assertTrue(all(not b["is_sfx"] for b in payload["bubbles"]))
 
     def test_process_page_sse_yanit(self):
         self.mock.sse = True
@@ -258,7 +300,7 @@ class BridgeTest(unittest.TestCase):
         with self.post_image(base + "/process_page") as response:
             payload = json.loads(response.read())
         self.assertTrue(payload["ok"])
-        self.assertEqual(2, len(payload["bubbles"]))
+        self.assertEqual(5, len(payload["bubbles"]))
 
     def test_koharu_kapaliyken_503(self):
         _, base = self.start_bridge(koharu_url="http://127.0.0.1:9/mcp")
