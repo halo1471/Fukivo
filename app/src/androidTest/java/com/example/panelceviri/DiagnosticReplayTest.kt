@@ -622,6 +622,29 @@ class DiagnosticReplayTest {
         return newChapterId
     }
 
+    /** Sprint 3: BATTERY_SAVER hız ölçümü (aynı 9 odak sayfa; BABERU ayarına rağmen ML Kit + LaMa'sız). */
+    @Test
+    fun replayBatterySaverFocusPages(): Unit = runBlocking {
+        detectionSettings.setPerformanceMode(
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER,
+        )
+        detectionSettings.setOcrEngineMode(DelegatingOcrEngine.MODE_BABERU)
+        try {
+            val started = System.currentTimeMillis()
+            quickReplay(
+                runPrefix = "run-sprint3-battery",
+                pagesToReplay = setOf(4, 5, 6, 13, 14, 18, 29, 52, 60),
+                settings = TranslationSettings.DEFAULTS.copy(translateFreeText = true),
+            )
+            File(context.filesDir, "sprint3_battery_ms.txt")
+                .writeText("${System.currentTimeMillis() - started}")
+        } finally {
+            detectionSettings.setPerformanceMode(
+                com.example.panelceviri.data.analysis.DetectionSettingsStore.PERFORMANCE_BALANCED,
+            )
+        }
+    }
+
     /** ADIM A1: LaMa vs TELEA canlı testi (dokulu/çizim üstü + dikenli sayfalar). */
     @Test
     fun replayAiInpaintPages() = runBlocking {

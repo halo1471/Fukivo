@@ -538,6 +538,16 @@ class RenderPatchGenerator @Inject constructor(
     )
 
     /**
+     * LLM ağ yanıtı beklenirken çağrılır: pahalı inpaint işini önden ısıtır
+     * (Inpainter önbelleği varsa render sırasında anında döner). Hata yutulur;
+     * iptal (CancellationException) yutulmaz.
+     */
+    suspend fun prewarm(bubble: DetectedBubble, settings: TranslationSettings) {
+        val forced = bubble.manualCleanMethod ?: CleanMethod.AUTO
+        inpainter.prewarm(bubble.pagePath, bubble, forced)
+    }
+
+    /**
      * Birleşik grubun tüm parçalarını **ortak punto** ile üretir (10-c).
      *
      * İlk geçiş her parça için doğal puntoyu öğrenir, ikinci geçiş en küçük

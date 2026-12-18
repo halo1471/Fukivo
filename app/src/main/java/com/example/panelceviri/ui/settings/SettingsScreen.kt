@@ -75,6 +75,7 @@ fun SettingsScreen(
     val debugTraceEnabled by viewModel.debugTraceEnabled.collectAsStateWithLifecycle()
     val smartStitchWebtoonEnabled by viewModel.smartStitchWebtoonEnabled.collectAsStateWithLifecycle()
     val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
+    val readingDirectionRtl by viewModel.readingDirectionRtl.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
     val aiInpaintEnabled by viewModel.aiInpaintEnabled.collectAsStateWithLifecycle()
     val aiModelState by viewModel.aiModelState.collectAsStateWithLifecycle()
@@ -305,6 +306,22 @@ fun SettingsScreen(
                     }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Okuma Sırası (Sağdan-Sola Manga)", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = readingDirectionRtl,
+                    onCheckedChange = viewModel::setReadingDirectionRtl,
+                )
+            }
+            Text(
+                text = "Açıkken sayfa içindeki baloncuklar sağdan-sola sıralanır (Japon manga). " +
+                    "Varsayılan kapalıdır (manhwa: soldan-sağa).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text("Performans / Pil modu", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(

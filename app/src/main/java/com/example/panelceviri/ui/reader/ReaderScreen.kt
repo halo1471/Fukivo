@@ -170,6 +170,7 @@ fun ReaderScreen(
     }
 
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val settings = state.settings
@@ -987,6 +988,8 @@ fun ReaderScreen(
                 onResetSeries = { viewModel.resetSeriesSettings() },
                 onResetGlobal = { viewModel.resetGlobalSettings() },
                 onDismiss = { showSettingsSheet = false },
+                performanceMode = performanceMode,
+                onPerformanceModeChange = viewModel::setPerformanceMode,
                 translationContent = {
                     ReaderTranslationTabContent(
                         settings = state.translationSettings,

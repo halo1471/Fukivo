@@ -177,6 +177,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { runCatching { detectionSettingsStore.setPerformanceMode(mode) } }
     }
 
+    /** "Okuma Sırası (Sağdan-Sola Manga)" anahtarı; varsayılan false. */
+    val readingDirectionRtl: StateFlow<Boolean> = detectionSettingsStore.readingDirectionRtl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setReadingDirectionRtl(enabled: Boolean) {
+        viewModelScope.launch { runCatching { detectionSettingsStore.setReadingDirectionRtl(enabled) } }
+    }
+
     /** OCR motoru seçimi (PaddleOCR ONNX / ML Kit); varsayılan PaddleOCR. */
     val ocrEngineMode: StateFlow<String> = detectionSettingsStore.ocrEngineMode
         .stateIn(

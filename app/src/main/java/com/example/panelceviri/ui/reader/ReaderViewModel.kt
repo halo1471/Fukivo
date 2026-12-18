@@ -95,7 +95,24 @@ class ReaderViewModel @Inject constructor(
     private val renderPatchGenerator: RenderPatchGenerator? = null,
     private val translatePageUseCase: TranslatePageUseCase? = null,
     private val translatorResolver: TranslatorResolver? = null,
+    private val detectionSettings: com.example.panelceviri.data.analysis.DetectionSettingsStore? = null,
 ) : ViewModel() {
+
+    /** Okuyucudan hizli erisim icin performans/pil modu (varsa). */
+    val performanceMode: StateFlow<String> = (detectionSettings?.performanceMode
+        ?: kotlinx.coroutines.flow.flowOf(
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_PERFORMANCE_MODE,
+        ))
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.example.panelceviri.data.analysis.DetectionSettingsStore.DEFAULT_PERFORMANCE_MODE,
+        )
+
+    fun setPerformanceMode(mode: String) {
+        val store = detectionSettings ?: return
+        viewModelScope.launch { runCatching { store.setPerformanceMode(mode) } }
+    }
 
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()

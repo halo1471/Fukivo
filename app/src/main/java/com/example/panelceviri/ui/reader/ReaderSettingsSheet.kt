@@ -118,6 +118,8 @@ fun ReaderSettingsSheet(
     onResetSeries: (() -> Unit)? = null,
     onResetGlobal: (() -> Unit)? = null,
     translationContent: (@Composable () -> Unit)? = null,
+    performanceMode: String? = null,
+    onPerformanceModeChange: ((String) -> Unit)? = null,
 ) {
     var selectedTab by remember { mutableStateOf(ReaderSettingsTab.READING_MODE) }
     var resetKind by remember { mutableStateOf(ResetKind.NONE) }
@@ -193,6 +195,28 @@ fun ReaderSettingsSheet(
                 ReaderSettingsTab.GENERAL -> GeneralForm(values, onPatch)
                 ReaderSettingsTab.CUSTOM_FILTER -> CustomFilterForm(values, onPatch)
                 ReaderSettingsTab.TRANSLATION -> translationContent?.invoke()
+            }
+
+            // Hizli erisim: okuma ekranindan cikmadan performans/pil modu.
+            if (performanceMode != null && onPerformanceModeChange != null) {
+                Text(
+                    text = "Performans / Pil modu",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val modes = listOf(
+                        "BALANCED" to "Dengeli",
+                        "BATTERY_SAVER" to "Pil Tasarrufu",
+                        "MAX_QUALITY" to "Maks. Kalite",
+                    )
+                    modes.forEach { (value, label) ->
+                        FilterChip(
+                            selected = performanceMode == value,
+                            onClick = { onPerformanceModeChange(value) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
             }
         }
     }

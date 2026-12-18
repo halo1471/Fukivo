@@ -829,7 +829,11 @@ class ChapterAnalysisRepository @Inject constructor(
             )
         }
 
-        val combined = DetectionPostProcessor.assignReadingOrder(ocrResults + manualPreserved)
+        val rightToLeft = runCatching { detectionSettings.readingDirectionRtlNow() }.getOrDefault(false)
+        val combined = DetectionPostProcessor.assignReadingOrder(
+            ocrResults + manualPreserved,
+            rightToLeft = rightToLeft,
+        )
         val entities = combined.map { DetectedBubbleEntity.fromDomain(it) }
         bubbleDao.deleteAutoByPage(pagePath)
         if (entities.isNotEmpty()) bubbleDao.insertAll(entities)

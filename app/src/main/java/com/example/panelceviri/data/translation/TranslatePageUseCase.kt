@@ -22,7 +22,12 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** LLM beklenirken ön-ısıtılacak en fazla baloncuk (bellek güvenliği). */
+private const val PREWARM_LIMIT = 8
 
 /** Tek sayfa çevirisinin sonucu. [needsTranslator] true ise ağ çağrısı yapılmadı. */
 data class PageTranslationResult(
@@ -221,15 +226,25 @@ class TranslatePageUseCase @Inject constructor(
             if (resolved == null) {
                 needsTranslator = true
             } else {
-                val outcome = translateWithEngine(
-                    chapterId = chapterId,
-                    page = page,
-                    settings = settings,
-                    glossary = glossary,
-                    resolved = resolved,
-                    bubbles = pendingBubbles,
-                    stitches = pendingStitches,
-                )
+                // LLM ağ yanıtı beklenirken uygun baloncukların inpaint'ini önden ısıt;
+                // renderPage sırasında Inpainter önbelleği anında döner. İptalde
+                // coroutineScope prewarm'ı da iptal eder (CancellationException yutulmaz).
+                val outcome = coroutineScope {
+                    val prewarm = launch(Dispatchers.Default) {
+                        prewarmInpaint(pendingBubbles, settings)
+                    }
+                    val translated = translateWithEngine(
+                        chapterId = chapterId,
+                        page = page,
+                        settings = settings,
+                        glossary = glossary,
+                        resolved = resolved,
+                        bubbles = pendingBubbles,
+                        stitches = pendingStitches,
+                    )
+                    prewarm.join()
+                    translated
+                }
                 translatedBubbles += outcome.first
                 translatedStitches += outcome.second
                 if (outcome.first > 0 || outcome.second > 0) {
@@ -475,6 +490,37 @@ class TranslatePageUseCase @Inject constructor(
     }
 
     /** Yerel render: ağ çağrısı yok. Dönen değer üretilen yama sayısıdır. */
+    /**
+     * LLM ağ yanıtı beklenirken ilk [PREWARM_LIMIT] uygun baloncuğun inpaint'ini
+     * paralel ısıtır. Tek baloncuk hatası yutulur; iptal yutulmaz.
+     */
+    private suspend fun prewarmInpaint(
+        bubbles: List<DetectedBubble>,
+        settings: TranslationSettings,
+    ) = coroutineScope {
+        bubbles.asSequence()
+            .filter {
+                RenderEligibility.isEligible(
+                    it,
+                    settings.translateSfx,
+                    settings.replaceSfx,
+                    settings.translateFreeText,
+                )
+            }
+            .take(PREWARM_LIMIT)
+            .forEach { bubble ->
+                launch {
+                    try {
+                        renderer.prewarm(bubble, settings)
+                    } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // Ön-ısıtma en iyi çaba: hata gerçek render'ı etkilemez.
+                    }
+                }
+            }
+    }
+
     private suspend fun renderPage(
         chapterId: Long,
         pagePath: String,

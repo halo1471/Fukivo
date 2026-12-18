@@ -36,6 +36,9 @@ interface TranslationRenderer {
         settings: TranslationSettings,
         groupId: String,
     ): List<RenderedPatch>
+
+    /** Opsiyonel ön-ısıtma: LLM beklenirken inpaint'i önden çalıştırır. */
+    suspend fun prewarm(bubble: DetectedBubble, settings: TranslationSettings) {}
 }
 
 @Singleton
@@ -60,6 +63,10 @@ class PatchTranslationRenderer @Inject constructor(
     ): List<RenderedPatch> = generator
         .generateForStitchParts(parts, texts, settings, groupId)
         .map { it.toRendered() }
+
+    override suspend fun prewarm(bubble: DetectedBubble, settings: TranslationSettings) {
+        generator.prewarm(bubble, settings)
+    }
 
     private fun GeneratedPatch.toRendered(): RenderedPatch = RenderedPatch(
         patchKey = patch.patchKey,

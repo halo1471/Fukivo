@@ -21,6 +21,8 @@ private val DEBUG_TRACE_ENABLED = booleanPreferencesKey("debug_trace_enabled")
 private val OCR_ENGINE_MODE = stringPreferencesKey("ocr_engine_mode")
 private val AI_INPAINT_ENABLED = booleanPreferencesKey("ai_inpaint_enabled")
 private val SMART_STITCH_WEBTOON_ENABLED = booleanPreferencesKey("smart_stitch_webtoon_enabled")
+private val PERFORMANCE_MODE = stringPreferencesKey("performance_mode")
+private val READING_DIRECTION_RTL = booleanPreferencesKey("reading_direction_rtl")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -122,11 +124,51 @@ class DetectionSettingsStore @Inject constructor(
         }
     }
 
+    /**
+     * Performans/pil modu. `BATTERY_SAVER`: hızlı ML Kit OCR + SOLID/TELEA
+     * (ağır ONNX OCR ve LaMa atlanır). `BALANCED` (varsayılan) ve
+     * `MAX_QUALITY`: seçili OCR (Baberu) + LaMa AI onarımı aktif.
+     */
+    val performanceMode: Flow<String> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[PERFORMANCE_MODE] ?: DEFAULT_PERFORMANCE_MODE }
+        .catch { emit(DEFAULT_PERFORMANCE_MODE) }
+
+    suspend fun performanceModeNow(): String = performanceMode.first()
+
+    suspend fun setPerformanceMode(mode: String) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[PERFORMANCE_MODE] = mode
+        }
+    }
+
+    /**
+     * Okuma yönü sağdan-sola (Japon manga) mı? Varsayılan **false** (manhwa
+     * soldan-sağa). Yalnız okuma sırasını etkiler.
+     */
+    val readingDirectionRtl: Flow<Boolean> = context.detectionSettingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[READING_DIRECTION_RTL] ?: false }
+        .catch { emit(false) }
+
+    suspend fun readingDirectionRtlNow(): Boolean = readingDirectionRtl.first()
+
+    suspend fun setReadingDirectionRtl(enabled: Boolean) {
+        context.detectionSettingsDataStore.edit { preferences ->
+            preferences[READING_DIRECTION_RTL] = enabled
+        }
+    }
+
     companion object {
         const val DEFAULT_USE_FALLBACK = false
         const val OCR_MODE_PADDLE = "PADDLE_ONNX"
         const val OCR_MODE_ML_KIT = "ML_KIT"
         const val OCR_MODE_BABERU = "BABERU_ONNX"
+
+        const val PERFORMANCE_BALANCED = "BALANCED"
+        const val PERFORMANCE_BATTERY_SAVER = "BATTERY_SAVER"
+        const val PERFORMANCE_MAX_QUALITY = "MAX_QUALITY"
+        const val DEFAULT_PERFORMANCE_MODE = PERFORMANCE_BALANCED
 
         /**
          * Varsayılan Baberu OCR: model indirilmemişse veya Korece seçiliyse

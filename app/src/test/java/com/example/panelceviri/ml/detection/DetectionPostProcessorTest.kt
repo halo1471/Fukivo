@@ -146,4 +146,16 @@ class DetectionPostProcessorTest {
         assertEquals(listOf("left", "right", "lower"), result.map { it.id })
         assertEquals(listOf(1, 2, 3), result.map { it.readingOrder })
     }
+
+    @Test
+    fun `rtl modunda ayni satirda sagdaki baloncuk once okunur`() {
+        val right = bubble("right", BubbleBox(400, 110, 600, 210))
+        val left = bubble("left", BubbleBox(50, 100, 250, 200))
+        val result = DetectionPostProcessor.assignReadingOrder(
+            listOf(left, right),
+            rightToLeft = true,
+        )
+        assertEquals(listOf("right", "left"), result.map { it.id })
+        assertEquals(listOf(1, 2), result.map { it.readingOrder })
+    }
 }

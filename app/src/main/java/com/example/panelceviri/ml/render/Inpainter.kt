@@ -31,6 +31,12 @@ data class InpaintResult(
 
 interface Inpainter {
     suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult?
+
+    /**
+     * Opsiyonel ön-ısıtma: sonucu önbelleğe hazırlar, çağırana bitmap vermez.
+     * Varsayılan hiçbir şey yapmaz (önbelleği olmayan uygulamalar için).
+     */
+    suspend fun prewarm(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod) {}
 }
 
 /** Sayfa dosyasını salt-okunur okuyup bölge kırpımı üretir; orijinale asla yazmaz. */

@@ -382,10 +382,11 @@ object DetectionPostProcessor {
     }
 
     /**
-     * Okuma sırası: satır toleransı içinde üst→alt, satır içinde sol→sağ.
+     * Okuma sırası: satır toleransı içinde üst→alt; satır içinde
+     * [rightToLeft] false ise sol→sağ (manhwa), true ise sağ→sol (Japon manga).
      * Sonuç sayfa içinde 1'den başlayan sıra numarasıyla döner.
      */
-    fun assignReadingOrder(boxes: List<DetectedBubble>): List<DetectedBubble> {
+    fun assignReadingOrder(boxes: List<DetectedBubble>, rightToLeft: Boolean = false): List<DetectedBubble> {
         if (boxes.isEmpty()) return boxes
         val sorted = boxes.sortedWith(compareBy({ it.box.top }, { it.box.left }))
         val rows = mutableListOf<MutableList<DetectedBubble>>()
@@ -401,7 +402,9 @@ object DetectionPostProcessor {
             }
             rows += mutableListOf(box)
         }
-        val ordered = rows.flatMap { row -> row.sortedBy { it.box.left } }
+        val ordered = rows.flatMap { row ->
+            if (rightToLeft) row.sortedByDescending { it.box.right } else row.sortedBy { it.box.left }
+        }
         return ordered.mapIndexed { index, bubble -> bubble.copy(readingOrder = index + 1) }
     }
 }

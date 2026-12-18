@@ -58,6 +58,17 @@ class OpenCvInpainter @Inject constructor(
         synchronized(inpaintCache) { inpaintCache[key] = value }
     }
 
+    /**
+     * Ön-ısıtma: sonucu hesaplayıp önbellekte BIRAKIR (çağırana teslim etmez).
+     * Render sırasında `inpaint()` aynı anahtarı önbellekten 0 ms'de döner.
+     */
+    override suspend fun prewarm(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod) {
+        val key = cacheKey(pagePath, bubble, forcedMethod)
+        if (synchronized(inpaintCache) { inpaintCache.containsKey(key) }) return
+        // inpaint() sonucu hesaplayip önbelleğe koyar; dönen referansı yok sayarız.
+        inpaint(pagePath, bubble, forcedMethod)
+    }
+
     override suspend fun inpaint(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): InpaintResult? =
         withContext(Dispatchers.Default) {
             val key = cacheKey(pagePath, bubble, forcedMethod)
