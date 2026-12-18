@@ -26,3 +26,7 @@ Thumbs.db
 
 # Local backups (may contain conversation content, keys or personal data)
 conversation-backup.txt
+
+# Koharu PC bridge runtime files
+pc_bridge/tmp/
+__pycache__/
