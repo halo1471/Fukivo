@@ -91,6 +91,8 @@ fun DownloadsLibraryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val archiveViewModel: ArchiveViewModel = hiltViewModel()
     val archiveState by archiveViewModel.state.collectAsStateWithLifecycle()
+    val archiveShareIntent by archiveViewModel.shareIntent.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.library_error_generic)
     val invalidMoveError = stringResource(R.string.library_error_invalid_move)
@@ -111,6 +113,7 @@ fun DownloadsLibraryScreen(
     var chapterBulkClearDetectionOpen by remember { mutableStateOf(false) }
     var exportTarget by remember { mutableStateOf<ArchiveExportTarget?>(null) }
     var pendingExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
+    var exportDestination by remember { mutableStateOf<PendingArchiveExport?>(null) }
     var importSourceOpen by remember { mutableStateOf(false) }
 
     // SAF: MIME `application/octet-stream` seçilir; Android dosya adına `.zip` eklemez.
@@ -141,6 +144,21 @@ fun DownloadsLibraryScreen(
         if (uri != null) {
             archiveViewModel.importFolder(uri, state.currentFolderId)
         }
+    }
+    // Google Drive içe aktarma: Drive seçicisi, yoksa standart belge seçici.
+    val driveImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uris = com.example.panelceviri.data.files.DriveTransferHelper.extractUris(result.data)
+        if (uris.isNotEmpty()) {
+            archiveViewModel.importArchives(uris, state.currentFolderId)
+        }
+    }
+    // Drive'a gönderme intent'i hazır olunca başlat (ActivityNotFoundException korumalı).
+    LaunchedEffect(archiveShareIntent) {
+        val intent = archiveShareIntent ?: return@LaunchedEffect
+        runCatching { context.startActivity(intent) }
+        archiveViewModel.consumeShareIntent()
     }
 
     LaunchedEffect(archiveState.message, archiveState.error) {
@@ -596,9 +614,26 @@ fun DownloadsLibraryScreen(
             onDismiss = { exportTarget = null },
             onSelect = { format ->
                 exportTarget = null
-                val pending = PendingArchiveExport(target = target, format = format)
+                exportDestination = PendingArchiveExport(target = target, format = format)
+            },
+        )
+    }
+
+    exportDestination?.let { pending ->
+        ArchiveExportDestinationDialog(
+            onDismiss = { exportDestination = null },
+            onLocal = {
+                exportDestination = null
                 pendingExport = pending
                 createArchiveLauncher.launch(pending.fileName)
+            },
+            onDrive = {
+                exportDestination = null
+                archiveViewModel.exportToDrive(
+                    selection = pending.target.selection,
+                    format = pending.format,
+                    suggestedName = pending.fileName,
+                )
             },
         )
     }
@@ -613,6 +648,16 @@ fun DownloadsLibraryScreen(
             onPickFolder = {
                 importSourceOpen = false
                 openFolderTreeLauncher.launch(null)
+            },
+            onPickDrive = {
+                importSourceOpen = false
+                driveImportLauncher.launch(
+                    com.example.panelceviri.data.files.DriveTransferHelper.buildDriveImportIntent(
+                        context = context,
+                        mimeType = "*/*",
+                        allowMultiple = true,
+                    ),
+                )
             },
         )
     }

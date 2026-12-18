@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,51 @@ class ArchiveExporter @Inject constructor(
         request: ArchiveExportRequest,
         onProgress: (completedPages: Int, totalPages: Int) -> Unit = { _, _ -> },
     ): ArchiveExportResult = withContext(Dispatchers.IO) {
+        val prepared = prepare(request)
+        var completed = 0
+        try {
+            val output = context.contentResolver.openOutputStream(target, "w")
+                ?: throw ArchiveFormatException("Seçilen hedefe yazılamıyor")
+            output.use { stream ->
+                ArchiveZipWriter.write(prepared.plan, stream) { done, total ->
+                    completed = done
+                    onProgress(done, total)
+                }
+            }
+        } catch (throwable: Throwable) {
+            deletePartialDocument(target)
+            throw throwable
+        }
+        resultOf(prepared, completed, onProgress)
+    }
+
+    /**
+     * Aynı dışa aktarımı yerel [outFile]'a yazar (Google Drive'a gönderme akışı
+     * için). Mevcut [export] davranışı değişmez.
+     */
+    suspend fun exportToFile(
+        outFile: File,
+        request: ArchiveExportRequest,
+        onProgress: (completedPages: Int, totalPages: Int) -> Unit = { _, _ -> },
+    ): ArchiveExportResult = withContext(Dispatchers.IO) {
+        val prepared = prepare(request)
+        outFile.parentFile?.mkdirs()
+        var completed = 0
+        outFile.outputStream().buffered().use { stream ->
+            ArchiveZipWriter.write(prepared.plan, stream) { done, total ->
+                completed = done
+                onProgress(done, total)
+            }
+        }
+        resultOf(prepared, completed, onProgress)
+    }
+
+    private data class PreparedExport(
+        val plan: ArchiveExportPlan,
+        val chapterCount: Int,
+    )
+
+    private suspend fun prepare(request: ArchiveExportRequest): PreparedExport {
         val planRequest = when (val selection = request.selection) {
             is ArchiveExportSelection.Chapters -> {
                 val chapters = source.loadSelectedChapters(selection.chapterIds)
@@ -62,29 +108,23 @@ class ArchiveExporter @Inject constructor(
                 )
             }
         }
-        val plan = ArchiveExportPlanBuilder.build(planRequest)
-        var completed = 0
-        try {
-            val output = context.contentResolver.openOutputStream(target, "w")
-                ?: throw ArchiveFormatException("Seçilen hedefe yazılamıyor")
-            output.use { stream ->
-                ArchiveZipWriter.write(plan, stream) { done, total ->
-                    completed = done
-                    onProgress(done, total)
-                }
-            }
-        } catch (throwable: Throwable) {
-            deletePartialDocument(target)
-            throw throwable
-        }
-        ArchiveExportResult(
+        return PreparedExport(
+            plan = ArchiveExportPlanBuilder.build(planRequest),
             chapterCount = planRequest.chapters.size,
-            pageCount = plan.pageCount,
-            entryCount = plan.entries.size,
-        ).also {
-            if (completed == 0 && plan.pageCount > 0) {
-                onProgress(plan.pageCount, plan.pageCount)
-            }
+        )
+    }
+
+    private fun resultOf(
+        prepared: PreparedExport,
+        completed: Int,
+        onProgress: (Int, Int) -> Unit,
+    ): ArchiveExportResult = ArchiveExportResult(
+        chapterCount = prepared.chapterCount,
+        pageCount = prepared.plan.pageCount,
+        entryCount = prepared.plan.entries.size,
+    ).also {
+        if (completed == 0 && prepared.plan.pageCount > 0) {
+            onProgress(prepared.plan.pageCount, prepared.plan.pageCount)
         }
     }
 

@@ -346,6 +346,15 @@ class SettingsBackupManager @Inject constructor(
         }
     }
 
+    /** Yedeği yerel dosyaya yazar (Drive'a gönderme akışı; SAF davranışı değişmez). */
+    suspend fun exportTo(file: java.io.File) {
+        val json = exportJson()
+        withContext(Dispatchers.IO) {
+            file.parentFile?.mkdirs()
+            file.writeText(json, Charsets.UTF_8)
+        }
+    }
+
     /** SAF ile seçilen yedek belgesinin metnini okur (IO dispatcher'da). */
     suspend fun readText(uri: Uri): String = withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri)

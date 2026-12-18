@@ -74,12 +74,13 @@ fun ArchiveFormatDialog(
     )
 }
 
-/** İçe aktarma kaynağı: arşiv dosyası(ları) veya SAF görsel klasörü. */
+/** İçe aktarma kaynağı: arşiv dosyası(ları), SAF görsel klasörü veya Google Drive. */
 @Composable
 fun ArchiveImportSourceDialog(
     onDismiss: () -> Unit,
     onPickArchive: () -> Unit,
     onPickFolder: () -> Unit,
+    onPickDrive: () -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -101,6 +102,40 @@ fun ArchiveImportSourceDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.archive_import_folder))
+                }
+                OutlinedButton(
+                    onClick = onPickDrive,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Google Drive'dan içe aktar")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+/** Dışa aktarma hedefi: yerel SAF belgesi veya Google Drive. */
+@Composable
+fun ArchiveExportDestinationDialog(
+    onDismiss: () -> Unit,
+    onLocal: () -> Unit,
+    onDrive: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nereye aktarılsın?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onLocal, modifier = Modifier.fillMaxWidth()) {
+                    Text("Yerel dosyaya kaydet")
+                }
+                OutlinedButton(onClick = onDrive, modifier = Modifier.fillMaxWidth()) {
+                    Text("Google Drive'a gönder")
                 }
             }
         },

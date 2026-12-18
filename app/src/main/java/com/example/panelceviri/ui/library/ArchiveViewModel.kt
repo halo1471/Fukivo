@@ -34,9 +34,79 @@ data class ArchiveUiState(
  */
 @HiltViewModel
 class ArchiveViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val exporter: ArchiveExporter,
     private val importer: ArchiveImporter,
 ) : ViewModel() {
+
+    private val _shareIntent = MutableStateFlow<android.content.Intent?>(null)
+    val shareIntent: StateFlow<android.content.Intent?> = _shareIntent.asStateFlow()
+
+    fun consumeShareIntent() {
+        _shareIntent.value = null
+    }
+
+    /**
+     * Seçimi `drive_export/` altında geçici dosyaya yazar ve Drive'a gönderme
+     * intent'ini yayınlar (UI `startActivity` eder). Mevcut yerel dışa aktarım
+     * akışı aynen korunur.
+     */
+    fun exportToDrive(
+        selection: ArchiveExportSelection,
+        format: ArchiveFormat,
+        suggestedName: String,
+    ) {
+        if (_state.value.busy) return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    busy = true,
+                    title = "Google Drive'a hazırlanıyor",
+                    detail = suggestedName,
+                    message = null,
+                    error = null,
+                )
+            }
+            try {
+                val file = com.example.panelceviri.data.files.DriveTransferHelper
+                    .prepareExportCacheFile(context, suggestedName)
+                val result = exporter.exportToFile(
+                    outFile = file,
+                    request = ArchiveExportRequest(
+                        selection = selection,
+                        format = format,
+                        suggestedName = suggestedName,
+                    ),
+                ) { completed, total ->
+                    _state.update { it.copy(detail = "Sayfalar: $completed / $total") }
+                }
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        detail = "",
+                        message = "${result.chapterCount} bölüm, ${result.pageCount} sayfa hazır; Drive ekranında kaydedin.",
+                    )
+                }
+                _shareIntent.value = com.example.panelceviri.data.files.DriveTransferHelper
+                    .buildDriveExportIntent(
+                        context = context,
+                        file = file,
+                        mimeType = "application/octet-stream",
+                        title = suggestedName,
+                    )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        detail = "",
+                        error = throwable.message ?: "Drive dışa aktarımı hazırlanamadı.",
+                    )
+                }
+            }
+        }
+    }
 
     private val _state = MutableStateFlow(ArchiveUiState())
     val state: StateFlow<ArchiveUiState> = _state.asStateFlow()

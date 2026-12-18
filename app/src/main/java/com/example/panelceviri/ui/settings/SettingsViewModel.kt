@@ -45,6 +45,7 @@ class SettingsViewModel @Inject constructor(
     private val onnxBubbleDetector: com.example.panelceviri.ml.detection.OnnxBubbleDetector,
     private val themePreferencesStore: ThemePreferencesStore,
     private val settingsBackupManager: SettingsBackupManager,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) : ViewModel() {
 
     private val _pendingImport = MutableStateFlow<String?>(null)
@@ -86,6 +87,32 @@ class SettingsViewModel @Inject constructor(
                     onSuccess = { "Ayarlar içe aktarıldı. API anahtarlarınız korundu." },
                     onFailure = { "Ayarlar içe aktarılamadı; dosya geçersiz olabilir." },
                 )
+        }
+    }
+
+    private val _shareIntent = MutableStateFlow<android.content.Intent?>(null)
+    val shareIntent: StateFlow<android.content.Intent?> = _shareIntent.asStateFlow()
+
+    fun consumeShareIntent() {
+        _shareIntent.value = null
+    }
+
+    /** Ayarları Drive'a göndermek için geçici JSON dosyası hazırlar ve intent yayınlar. */
+    fun exportSettingsToDrive() {
+        viewModelScope.launch {
+            _backupMessage.value = runCatching {
+                val file = com.example.panelceviri.data.files.DriveTransferHelper
+                    .prepareExportCacheFile(context, "panelceviri-ayarlar.json")
+                settingsBackupManager.exportTo(file)
+                _shareIntent.value = com.example.panelceviri.data.files.DriveTransferHelper
+                    .buildDriveExportIntent(
+                        context = context,
+                        file = file,
+                        mimeType = "application/json",
+                        title = "panelceviri-ayarlar.json",
+                    )
+                "Ayarlar hazır; Drive ekranında kaydedin."
+            }.getOrElse { "Ayarlar Drive'a hazırlanamadı." }
         }
     }
 

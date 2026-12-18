@@ -94,6 +94,19 @@ fun SettingsScreen(
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::prepareImport) }
+    // Google Drive'dan yedek geri yükleme: aynı prepareImport onay akışı.
+    val driveImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        com.example.panelceviri.data.files.DriveTransferHelper.extractUris(result.data)
+            .firstOrNull()?.let(viewModel::prepareImport)
+    }
+    val shareIntent by viewModel.shareIntent.collectAsStateWithLifecycle()
+    LaunchedEffect(shareIntent) {
+        val intent = shareIntent ?: return@LaunchedEffect
+        runCatching { context.startActivity(intent) }
+        viewModel.consumeShareIntent()
+    }
 
     LaunchedEffect(Unit) { viewModel.refreshStreamCacheSize() }
     LaunchedEffect(debugTraceEnabled) { viewModel.refreshLatestTraceZip() }
@@ -533,6 +546,20 @@ fun SettingsScreen(
             OutlinedButton(
                 onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
             ) { Text("Ayarları içe aktar") }
+            Button(onClick = { viewModel.exportSettingsToDrive() }) {
+                Text("Google Drive'a yedekle")
+            }
+            OutlinedButton(
+                onClick = {
+                    driveImportLauncher.launch(
+                        com.example.panelceviri.data.files.DriveTransferHelper.buildDriveImportIntent(
+                            context = context,
+                            mimeType = "application/json",
+                            allowMultiple = false,
+                        ),
+                    )
+                },
+            ) { Text("Google Drive'dan geri yükle") }
         }
 
         HorizontalDivider()

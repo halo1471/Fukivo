@@ -3,4 +3,7 @@
     <cache-path
         name="extension_apks"
         path="extension_apks/" />
+    <cache-path
+        name="drive_export"
+        path="drive_export/" />
 </paths>
