@@ -299,38 +299,57 @@ class ChapterAnalysisRepository @Inject constructor(
                 pages.map { File(it.originalPath) },
                 workDirectory,
             )
+            // Çakışmasız benzersiz adlar: eski sayfalar da smart-*.png olsa bile
+            // yeni dosyalar eski adlarla asla aynı olmaz.
+            val runId = System.currentTimeMillis()
+            val newFiles = result.outputFiles.mapIndexed { index, slice ->
+                val target = File(chapterDirectory, "smart-$runId-%04d.png".format(index + 1))
+                if (!com.example.panelceviri.data.files.moveFileSafely(slice, target)) {
+                    error("dilim taşınamadı: ${target.name}")
+                }
+                target
+            }
+            val newPaths = newFiles.mapTo(mutableSetOf()) { it.absolutePath }
+            // Transaction öncesi: tek dosya bile eksikse eski sayfalar korunur.
+            if (newFiles.any { !it.isFile || it.length() <= 0L }) {
+                newFiles.forEach { it.delete() }
+                return@withContext 0
+            }
             val oldFiles = pages.map { File(it.originalPath) }
             val oldHashes = pages.map { it.hash }
             var patchPaths: List<String> = emptyList()
-            database.withTransaction {
-                patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
-                bubbleDao.deleteByChapter(chapterId)
-                stitchDao.deleteByChapter(chapterId)
-                pageReviewDao.deleteByChapter(chapterId)
-                renderPatchDao.deleteByChapter(chapterId)
-                translationCacheStore.deleteByPageHashes(oldHashes)
-                pageDao.deleteByChapter(chapterId)
-                val entities = result.outputFiles.mapIndexed { index, slice ->
-                    val target = File(chapterDirectory, "smart-%04d.png".format(index + 1))
-                    if (target.exists()) target.delete()
-                    if (!slice.renameTo(target)) {
-                        slice.copyTo(target, overwrite = true)
-                        slice.delete()
+            try {
+                database.withTransaction {
+                    patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+                    bubbleDao.deleteByChapter(chapterId)
+                    stitchDao.deleteByChapter(chapterId)
+                    pageReviewDao.deleteByChapter(chapterId)
+                    renderPatchDao.deleteByChapter(chapterId)
+                    translationCacheStore.deleteByPageHashes(oldHashes)
+                    pageDao.deleteByChapter(chapterId)
+                    val entities = newFiles.mapIndexed { index, target ->
+                        val (width, height) =
+                            com.example.panelceviri.data.files.ImageDimensions.read(target)
+                        PageEntity(
+                            chapterId = chapterId,
+                            index = index + 1,
+                            originalPath = target.absolutePath,
+                            width = width,
+                            height = height,
+                            hash = com.example.panelceviri.data.files.Hashing.sha256(target.readBytes()),
+                        )
                     }
-                    val (width, height) = com.example.panelceviri.data.files.ImageDimensions.read(target)
-                    PageEntity(
-                        chapterId = chapterId,
-                        index = index + 1,
-                        originalPath = target.absolutePath,
-                        width = width,
-                        height = height,
-                        hash = com.example.panelceviri.data.files.Hashing.sha256(target.readBytes()),
-                    )
+                    pageDao.insertAll(entities)
+                    chapterDao.update(chapter.copy(pageCount = entities.size, status = ChapterStatus.RAW))
                 }
-                pageDao.insertAll(entities)
-                chapterDao.update(chapter.copy(pageCount = entities.size, status = ChapterStatus.RAW))
+            } catch (throwable: Throwable) {
+                // Transaction düştü: DB eski sayfaları gösterir, yeni dosyaları temizle.
+                newFiles.forEach { it.delete() }
+                throw throwable
             }
-            oldFiles.forEach { it.delete() }
+            // Yalnız yeni kümede olmayan eski dosyalar, transaction sonrası silinir.
+            oldFiles.filterNot { it.absolutePath in newPaths }
+                .forEach { com.example.panelceviri.data.files.deleteFileSafely(it) }
             renderPatchCache.deleteFiles(patchPaths)
             result.outputFiles.size
         } finally {
@@ -436,6 +455,18 @@ class ChapterAnalysisRepository @Inject constructor(
     ): PageAnalysisResult = withContext(Dispatchers.Default) {
         val pageNumber = pageIndex + 1
         val startedAt = System.currentTimeMillis()
+        // Dosya eksikse çökme yok: boş sonuç ve tanı özetiyle devam edilir.
+        if (!File(pagePath).isFile) {
+            return@withContext PageAnalysisResult(
+                chapterId = chapterId,
+                pagePath = pagePath,
+                pageIndex = pageIndex,
+                detectorName = "Atlandı (sayfa dosyası eksik)",
+                durationMs = System.currentTimeMillis() - startedAt,
+                bubbles = emptyList(),
+                diagnosticSummary = "Sayfa dosyası diskte yok: $pagePath",
+            )
+        }
         val (pageWidth, pageHeight) = resolveDimensions(pagePath, pageWidthInput, pageHeightInput)
 
         val existing = bubbleDao.getByPage(pagePath).map { it.toDomain() }

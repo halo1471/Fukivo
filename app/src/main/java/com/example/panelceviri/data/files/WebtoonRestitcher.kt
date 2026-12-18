@@ -10,6 +10,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * Dosyayı hedefe güvenle taşır: hedef varsa silinir, önce `renameTo`, olmazsa
+ * `copyTo` + kaynak silme. Hedefin gerçekten yazıldığını doğrular.
+ */
+internal fun moveFileSafely(source: File, target: File): Boolean {
+    if (!source.isFile) return false
+    if (target.exists() && target.absolutePath != source.absolutePath && !deleteFileSafely(target)) {
+        return false
+    }
+    if (source.renameTo(target)) return target.isFile && target.length() > 0
+    return runCatching {
+        source.copyTo(target, overwrite = true)
+        source.delete()
+        target.isFile && target.length() > 0
+    }.getOrDefault(false)
+}
+
+/**
+ * Dosyayı siler; Windows'ta decode edilmiş bitmap tutamacı bırakınca silme
+ * başarısız olabileceği için bir kez GC sonrası yeniden dener. Android'de
+ * normal delete yeterlidir.
+ */
+internal fun deleteFileSafely(file: File): Boolean {
+    if (!file.exists()) return true
+    if (file.delete()) return true
+    System.gc()
+    return file.delete() || !file.exists()
+}
+
+/**
  * Webtoon akıllı dilimlemeyi (SmartStitch) ayara bağlı çalıştıran veri katmanı
  * köprüsü. Ayar kapalıysa veya sayfalar dikey şerit karakterinde değilse
  * ([WebtoonSmartStitcher.isWebtoonSeries]) hiçbir şeye dokunmaz; klasik manga
@@ -41,9 +70,15 @@ class WebtoonRestitcher @Inject constructor(
         sliceDir.deleteRecursively()
         try {
             val result = WebtoonSmartStitcher.restitchFiles(pages, sliceDir)
-            pages.forEach { it.delete() }
+            pages.forEach { deleteFileSafely(it) }
             result.outputFiles.forEachIndexed { index, slice ->
-                slice.renameTo(File(directory, "smart-%04d.png".format(index + 1)))
+                val target = File(directory, "smart-%04d.png".format(index + 1))
+                if (!moveFileSafely(slice, target)) {
+                    error(
+                        "dilim taşınamadı: ${target.name} srcExists=${slice.exists()} " +
+                            "srcLen=${slice.length()} targetExists=${target.exists()}",
+                    )
+                }
             }
             result.copy(
                 outputFiles = directory.listFiles().orEmpty()
@@ -74,10 +109,10 @@ class WebtoonRestitcher @Inject constructor(
         sliceDir.deleteRecursively()
         try {
             val result = WebtoonSmartStitcher.restitchFiles(ordered.map { it.file }, sliceDir)
-            ordered.forEach { it.file.delete() }
+            ordered.forEach { deleteFileSafely(it.file) }
             result.outputFiles.mapIndexed { index, slice ->
                 val target = File(tempDirectory, "smart-%04d.png".format(index + 1))
-                slice.renameTo(target)
+                if (!moveFileSafely(slice, target)) error("dilim taşınamadı: ${target.name}")
                 val bytes = target.readBytes()
                 val (width, height) = ImageDimensions.read(target)
                 StagedPage(
