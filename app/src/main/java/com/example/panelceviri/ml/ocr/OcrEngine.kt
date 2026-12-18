@@ -13,6 +13,8 @@ data class OcrResult(
     val script: String? = null,
     /** Sonucu üreten OCR motoru (teşhis için: ML_KIT / PADDLE_ONNX). */
     val engine: String? = null,
+    /** Uzun panel birden fazla parçaya bölünerek okundu (Baberu akıllı parçalama). */
+    val chunked: Boolean = false,
 ) {
     val isLowConfidence: Boolean get() = confidence != null && confidence < LOW_CONFIDENCE_THRESHOLD
     val isEffectivelyEmpty: Boolean get() = text.isBlank() || (confidence != null && confidence < 0.35f)

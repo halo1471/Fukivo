@@ -132,6 +132,8 @@ class DelegatingOcrEngine @Inject constructor(
          */
         fun needsMlKitFallback(result: OcrResult, sourceLang: SourceLang): Boolean {
             if (result.text.isBlank() || DetectionPolicy.isPunctuationOnly(result.text)) return true
+            // Uzun panel parçalanmışsa ve birleşik metin çöp ise hızlı ML Kit yedeğine düş.
+            if (result.chunked && DetectionPolicy.isGarbageOcrText(result.text)) return true
             return when (sourceLang) {
                 SourceLang.LATIN ->
                     hasCjk(result.text) && DetectionPolicy.latinLetterRatio(result.text) < 0.30f

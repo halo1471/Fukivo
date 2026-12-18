@@ -30,4 +30,15 @@ class BaberuOcrEngineTest {
         runCatching { BaberuOcrEngine.preprocessPixels(IntArray(4)) }
             .onSuccess { error("hata beklenirdi") }
     }
+
+    @Test
+    fun `bos parca diger parcalarin sonucunu yutmez`() {
+        assertEquals(
+            "LIVING ORGANISMS.\nCATEGORY: MAIN",
+            BaberuOcrEngine.joinChunkTexts(
+                listOf("LIVING ORGANISMS.", "  ", "CATEGORY: MAIN"),
+            ),
+        )
+        assertEquals("", BaberuOcrEngine.joinChunkTexts(listOf("", " ")))
+    }
 }

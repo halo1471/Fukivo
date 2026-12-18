@@ -185,6 +185,29 @@ class DelegatingOcrEngineTest {
     }
 
     @Test
+    fun `parcalanmis cop baberu sonucu ml kit yedegine duser`() {
+        val garbage = OcrResult(
+            text = "3]\" 二I ▲hIA-I",
+            confidence = null,
+            engine = "BABERU_ONNX",
+            chunked = true,
+        )
+        assertTrue(DelegatingOcrEngine.needsMlKitFallback(garbage, SourceLang.AUTO))
+        // Parçalanmamış çöp eski davranışı korur (yalnız boş/noktalama yedek tetikler).
+        assertFalse(
+            DelegatingOcrEngine.needsMlKitFallback(garbage.copy(chunked = false), SourceLang.AUTO),
+        )
+        // Parçalanmış ama anlamlı metin yedeğe düşmez.
+        val clean = OcrResult(
+            text = "LIVING ORGANISMS.\nCATEGORY: MAIN",
+            confidence = null,
+            engine = "BABERU_ONNX",
+            chunked = true,
+        )
+        assertFalse(DelegatingOcrEngine.needsMlKitFallback(clean, SourceLang.AUTO))
+    }
+
+    @Test
     fun `auto modda kisa kana ml kit bos ise bastirilir latin ise latin alinir`() {
         val baberu = OcrResult(text = "ン", confidence = null, engine = "BABERU_ONNX")
         assertTrue(DelegatingOcrEngine.needsMlKitFallback(baberu, SourceLang.AUTO))

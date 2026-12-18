@@ -85,14 +85,19 @@ class BaberuOcrEngine @Inject constructor(
                 if (!ensureSessions()) {
                     mlKit.recognize(bitmap, sourceLang)
                 } else {
-                    val text = runCatching { runInference(bitmap) }
+                    val outcome = runCatching { runInference(bitmap) }
                         .onFailure { Log.w(TAG, "Baberu OCR çıkarımı başarısız", it) }
                         .getOrNull()
                     idleGuard.touch()
-                    if (text == null) {
+                    if (outcome == null) {
                         mlKit.recognize(bitmap, sourceLang)
                     } else {
-                        OcrResult(text = text, confidence = null, engine = ENGINE_NAME)
+                        OcrResult(
+                            text = outcome.first,
+                            confidence = null,
+                            engine = ENGINE_NAME,
+                            chunked = outcome.second,
+                        )
                     }
                 }
             }
@@ -119,9 +124,10 @@ class BaberuOcrEngine @Inject constructor(
         }.onFailure { Log.w(TAG, "Baberu OCR oturumları kurulamadı", it) }.getOrDefault(false)
     }
 
-    private fun runInference(bitmap: Bitmap): String {
+    /** @return okunan metin + uzun panel parçalama kullanıldı mı. */
+    private fun runInference(bitmap: Bitmap): Pair<String, Boolean> {
         val ranges = chunkRanges(bitmap)
-        if (ranges.size <= 1) return runSingleInference(bitmap)
+        if (ranges.size <= 1) return runSingleChunkInference(bitmap) to false
         val texts = ArrayList<String>(ranges.size)
         for (range in ranges) {
             val part = Bitmap.createBitmap(
@@ -132,12 +138,12 @@ class BaberuOcrEngine @Inject constructor(
                 range.last - range.first + 1,
             )
             try {
-                texts += runSingleInference(part)
+                texts += runSingleChunkInference(part)
             } finally {
                 if (!part.isRecycled) part.recycle()
             }
         }
-        return texts.filter { it.isNotBlank() }.joinToString("\n")
+        return joinChunkTexts(texts) to true
     }
 
     /**
@@ -161,7 +167,8 @@ class BaberuOcrEngine @Inject constructor(
         )
     }
 
-    private fun runSingleInference(bitmap: Bitmap): String {
+    /** Tek parça çıkarımı: çağıran zaten semaphore iznini tutar, yeniden kilit alınmaz. */
+    private fun runSingleChunkInference(bitmap: Bitmap): String {
         val visionSession = vision ?: return ""
         val prefillSession = prefill ?: return ""
         val stepSession = step ?: return ""
@@ -307,6 +314,13 @@ class BaberuOcrEngine @Inject constructor(
         const val MAX_CONTENT_RUN = 12
         const val MAX_SYMBOL_RUN = 16
         const val SESSION_THREADS = 4
+
+        /**
+         * Parça çıktılarını birleştirir: boş parça diğer parçaların sonucunu
+         * yutmasın diye yalnız dolu olanlar "\n" ile birleşir. Saf; JVM'de test edilir.
+         */
+        fun joinChunkTexts(parts: List<String>): String =
+            parts.filter { it.isNotBlank() }.joinToString("\n")
 
         private const val BOS = BaberuTokenizer.BOS
 
