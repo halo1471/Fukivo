@@ -70,6 +70,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** Kuyruk tarafından kullanılan analiz motoru sözleşmesi. */
+const val KOHARU_BRIDGE_DETECTOR_NAME = "Koharu PC Bridge"
+
 interface ChapterAnalysisEngine {
     suspend fun analyzeChapter(chapterId: Long, onProgress: suspend (AnalysisProgress) -> Unit)
     suspend fun analyzePage(
@@ -1055,7 +1057,7 @@ class ChapterAnalysisRepository @Inject constructor(
             chapterId = chapterId,
             pagePath = pagePath,
             pageIndex = pageIndex,
-            detectorName = "Koharu PC Bridge",
+            detectorName = KOHARU_BRIDGE_DETECTOR_NAME,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = ordered.sortedBy { it.readingOrder },
             diagnosticSummary = "",

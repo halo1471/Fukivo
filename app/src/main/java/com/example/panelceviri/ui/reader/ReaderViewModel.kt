@@ -13,6 +13,7 @@ import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
+import com.example.panelceviri.data.analysis.KOHARU_BRIDGE_DETECTOR_NAME
 import com.example.panelceviri.data.render.RenderPatchGenerator
 import com.example.panelceviri.domain.render.RenderEligibility
 import com.example.panelceviri.domain.render.RenderLayerMode
@@ -24,6 +25,7 @@ import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.translation.TranslatorResolver
 import com.example.panelceviri.domain.analysis.BoundaryTextSplitter
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.PageAnalysisResult
 import com.example.panelceviri.domain.analysis.StitchPart
 import com.example.panelceviri.domain.analysis.StitchedBubble
 import com.example.panelceviri.domain.model.ChapterStatus
@@ -56,6 +58,7 @@ import com.example.panelceviri.ui.mangadetail.DownloadedKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -139,7 +142,11 @@ class ReaderViewModel @Inject constructor(
     private var liveTranslateJob: Job? = null
     private val autoTranslatedPaths = mutableSetOf<String>()
     /** Otomatik Koharu işlemede aynı sayfanın iki kez gönderilmesini önler. */
-    private val autoKoharuInFlight = mutableSetOf<String>()
+    private val autoKoharuInFlight = ConcurrentHashMap.newKeySet<String>()
+    /** Bu oturumda Koharu köprüsüyle başarıyla işlenen sayfalar. */
+    private val autoCompletedPages = ConcurrentHashMap.newKeySet<String>()
+    private var autoKoharuScopeKey: String? = null
+    private var autoKoharuCacheGeneration: Long = -1L
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -373,6 +380,8 @@ class ReaderViewModel @Inject constructor(
             return
         }
         val chapterId = current.chapterId.takeIf { it > 0 }
+        invalidateAutoKoharuIfCacheCleared()
+        autoCompletedPages.remove(page.path)
         _state.update {
             it.copy(
                 cleanRead = false,
@@ -391,6 +400,7 @@ class ReaderViewModel @Inject constructor(
                     pageWidth = page.width,
                     pageHeight = page.height,
                 )
+                recordAutoKoharuPageIfSuccess(autoCompletedPages, page.path, result)
                 _state.update {
                     it.copy(
                         analysisInProgress = false,
@@ -678,6 +688,10 @@ class ReaderViewModel @Inject constructor(
             return
         }
         if (auto && page.path in autoTranslatedPaths) return
+        if (!auto) {
+            invalidateAutoKoharuIfCacheCleared()
+            autoCompletedPages.remove(page.path)
+        }
         autoTranslatedPaths += page.path
         _state.update {
             it.copy(
@@ -825,6 +839,8 @@ class ReaderViewModel @Inject constructor(
     /** Geçici motorla yeniden çevir; [shorten] true ise "kısa tut" yönergesi eklenir. */
     fun retranslateBubble(bubble: DetectedBubble, shorten: Boolean) {
         val useCase = translatePageUseCase ?: return
+        invalidateAutoKoharuIfCacheCleared()
+        autoCompletedPages.remove(bubble.pagePath)
         val position = _state.value.pages.indexOfFirst { it.path == bubble.pagePath }
         pageTranslationJob?.cancel()
         pageTranslationJob = viewModelScope.launch {
@@ -903,6 +919,7 @@ class ReaderViewModel @Inject constructor(
     fun loadLocal(chapterId: Long) {
         cancelPrefetch()
         cancelRetry()
+        prepareAutoKoharuScope("local-$chapterId")
         val token = ++generation
         val loadRenderGeneration = ++renderGeneration
         loadJob?.cancel()
@@ -1022,6 +1039,7 @@ class ReaderViewModel @Inject constructor(
     fun loadStream(request: StreamChapterRequest) {
         cancelPrefetch()
         cancelRetry()
+        prepareAutoKoharuScope("stream-${request.sourceId}-${request.chapterUrl}")
         val token = ++generation
         val loadRenderGeneration = ++renderGeneration
         loadJob?.cancel()
@@ -1150,6 +1168,25 @@ class ReaderViewModel @Inject constructor(
         maybeLiveTranslate(clamped)
     }
 
+    private fun prepareAutoKoharuScope(scopeKey: String) {
+        if (autoKoharuScopeKey != scopeKey) {
+            autoKoharuScopeKey = scopeKey
+            autoCompletedPages.clear()
+        }
+        invalidateAutoKoharuIfCacheCleared()
+    }
+
+    @Synchronized
+    private fun invalidateAutoKoharuIfCacheCleared(): Long {
+        val cache = koharuCleanPageCache ?: return 0L
+        val generation = cache.deleteGeneration
+        if (generation != autoKoharuCacheGeneration) {
+            autoKoharuCacheGeneration = generation
+            autoCompletedPages.clear()
+        }
+        return generation
+    }
+
     /**
      * Okuyucuda otomatik Koharu işleme: mevcut + sonraki 2 sayfa, PC/Koharu
      * hazırsa arka planda hazırlanır. PC kapalıysa devre kesici hızla anlar ve
@@ -1160,37 +1197,56 @@ class ReaderViewModel @Inject constructor(
         val cache = koharuCleanPageCache ?: return
         val client = koharuBridgeClient ?: return
         val repository = analysisRepository ?: return
+        invalidateAutoKoharuIfCacheCleared()
+        val snapshot = _state.value
+        val targets = (0..2).mapNotNull { offset ->
+            val page = snapshot.pages.getOrNull(position + offset) ?: return@mapNotNull null
+            if (page.path.isBlank() || page.pageState != ReaderPageState.READY) return@mapNotNull null
+            if (page.path in autoCompletedPages || page.path in autoKoharuInFlight) return@mapNotNull null
+            page
+        }
+        if (targets.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             if (!runCatching { settings.koharuBridgeEnabledNow() }.getOrDefault(false)) return@launch
             if (!runCatching { settings.koharuBridgeAutoOnReadNow() }.getOrDefault(false)) return@launch
             val url = runCatching { settings.koharuBridgeUrlNow() }.getOrDefault("")
             if (url.isBlank()) return@launch
+            val pendingTargets = targets.filter { cache.getFullRendered(it.path) == null }
+            if (pendingTargets.isEmpty()) return@launch
             val token = runCatching { settings.koharuBridgeTokenNow() }.getOrDefault("")
             if (!client.isKoharuReady(url, token)) return@launch
-            val snapshot = _state.value
-            val chapterId = snapshot.chapterId.takeIf { it > 0 }
-            for (offset in 0..2) {
-                val page = snapshot.pages.getOrNull(position + offset) ?: continue
-                if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
-                if (cache.getFullRendered(page.path) != null) continue
-                val alreadyTranslated = runCatching { repository.getBubblesByPage(page.path) }
+            val fullPipeline = runCatching { settings.koharuBridgeFullPipelineNow() }.getOrDefault(true)
+            val chapterId = _state.value.chapterId.takeIf { it > 0 }
+            for (page in pendingTargets) {
+                val bubbles = runCatching { repository.getBubblesByPage(page.path) }
                     .getOrDefault(emptyList())
-                    .any {
-                        it.translatedText?.isNotBlank() == true ||
-                            it.translateOverride?.isNotBlank() == true
-                    }
-                if (alreadyTranslated) continue
-                val already = synchronized(autoKoharuInFlight) { !autoKoharuInFlight.add(page.path) }
-                if (already) continue
+                val eligible = shouldAutoProcessKoharuPage(
+                    pagePath = page.path,
+                    pageState = page.pageState,
+                    bubbles = bubbles,
+                    hasFullRendered = cache.getFullRendered(page.path) != null,
+                    hasCleanPage = cache.get(page.path) != null,
+                    fullPipeline = fullPipeline,
+                    inFlightPages = autoKoharuInFlight,
+                    autoCompletedPages = autoCompletedPages,
+                )
+                if (!eligible) continue
+                if (!autoKoharuInFlight.add(page.path)) continue
                 try {
-                    repository.analyzePage(chapterId, page.path, page.index, page.width, page.height)
+                    val generationBefore = invalidateAutoKoharuIfCacheCleared()
+                    val result = repository.analyzePage(
+                        chapterId, page.path, page.index, page.width, page.height,
+                    )
+                    if (invalidateAutoKoharuIfCacheCleared() == generationBefore) {
+                        recordAutoKoharuPageIfSuccess(autoCompletedPages, page.path, result)
+                    }
                     ensureRenderItemsForCurrentPage()
                 } catch (cancellation: kotlinx.coroutines.CancellationException) {
                     throw cancellation
                 } catch (_: Throwable) {
                     // Köprü hatası: offline hat zaten çalışır, burada sessiz kal.
                 } finally {
-                    synchronized(autoKoharuInFlight) { autoKoharuInFlight.remove(page.path) }
+                    autoKoharuInFlight.remove(page.path)
                 }
             }
         }
@@ -1638,6 +1694,49 @@ class ReaderViewModel @Inject constructor(
         const val MAX_CONCURRENT_DOWNLOADS = 3
         val historyFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
+}
+
+/**
+ * Otomatik Koharu adayı mı? Sayfa hazır, uçuşta/tamamlanmış değil; tam render
+ * yok; manuel veya çevrilmiş baloncuk yok; Temiz Mod'da zaten algılanmamış olmalı.
+ */
+internal fun shouldAutoProcessKoharuPage(
+    pagePath: String,
+    pageState: ReaderPageState,
+    bubbles: List<DetectedBubble>,
+    hasFullRendered: Boolean,
+    hasCleanPage: Boolean,
+    fullPipeline: Boolean,
+    inFlightPages: Set<String>,
+    autoCompletedPages: Set<String>,
+): Boolean {
+    if (pagePath.isBlank() || pageState != ReaderPageState.READY) return false
+    if (pagePath in inFlightPages || pagePath in autoCompletedPages) return false
+    if (hasFullRendered) return false
+    if (bubbles.any { it.isManual || it.isTranslationManual || !it.translateOverride.isNullOrBlank() }) {
+        return false
+    }
+    if (bubbles.any {
+            !it.isIgnored &&
+                (!it.translatedText.isNullOrBlank() || !it.translateOverride.isNullOrBlank())
+        }
+    ) {
+        return false
+    }
+    if (!fullPipeline && (bubbles.isNotEmpty() || hasCleanPage)) return false
+    return true
+}
+
+/** Yalnız Koharu köprüsü sonucu başarılıysa sayfayı oturumluk tamamlanmış sayar. */
+internal fun recordAutoKoharuPageIfSuccess(
+    completedPages: MutableSet<String>,
+    pagePath: String,
+    result: PageAnalysisResult?,
+): Boolean {
+    if (pagePath.isBlank() || result == null) return false
+    if (result.detectorName != KOHARU_BRIDGE_DETECTOR_NAME) return false
+    completedPages.add(pagePath)
+    return true
 }
 
 /**

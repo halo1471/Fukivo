@@ -4,6 +4,7 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,6 +26,10 @@ class KoharuCleanPageCache @Inject constructor(
 ) {
 
     private val root: File = File(context.cacheDir, DIR_NAME)
+    private val deleteGenerationCounter = AtomicLong(0L)
+
+    /** Önbellek silindikçe artar; okuyucu oturumluk işaretlerini buna göre tazeler. */
+    val deleteGeneration: Long get() = deleteGenerationCounter.get()
 
     /** Temiz (metinsiz) sayfa PNG'sini kaydeder. */
     fun put(pagePath: String, pngBytes: ByteArray): File? = put(Layer.CLEAN, pagePath, pngBytes)
@@ -46,10 +51,12 @@ class KoharuCleanPageCache @Inject constructor(
                 runCatching { File(root, key(layer, pagePath) + ".png").delete() }
             }
         }
+        deleteGenerationCounter.incrementAndGet()
     }
 
     fun clearAll() {
         runCatching { root.deleteRecursively() }
+        deleteGenerationCounter.incrementAndGet()
     }
 
     private fun put(layer: Layer, pagePath: String, pngBytes: ByteArray): File? = runCatching {
