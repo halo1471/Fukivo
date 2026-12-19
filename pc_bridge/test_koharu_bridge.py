@@ -560,6 +560,21 @@ class BridgeTest(unittest.TestCase):
             )
         self.assertEqual("koharu_run_failed", caught.exception.code)
 
+    def test_translate_olmayan_hata_kurtarma_denemez(self):
+        self.mock.run_outcome = "failed"
+        bridge, _ = self.start_bridge()
+        with self.assertRaises(koharu_bridge.BridgeError) as caught:
+            bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint", "translate"],
+                True,
+                mode="full",
+            )
+        self.assertEqual("koharu_run_failed", caught.exception.code)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(1, len(run_calls))
+
     def test_ogkalu_yolunda_translate_sema_hatasi_kurtarilir(self):
         fake = FakeOgkaluDetector([_box(400, 500, 200, 80, score=0.9)])
         self.mock.recognize_texts = ["EXTRA TEXT"]

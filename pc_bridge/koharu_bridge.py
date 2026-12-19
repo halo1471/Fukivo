@@ -588,6 +588,10 @@ class KoharuBridge:
         translate run'ini 'output schema' hatasiyla dusurur. Tek blokta model
         semayi bozamaz; bu yuzden sayfa tekrari basarisizsa her metin blogu
         ayri ayri cevrilir. Tek blok hatasi digerlerini durdurmaz.
+
+        Koharu translate yalniz hedef sayfanin metinlerini gonderir; projede
+        kalan tampon sayfalar LLM baglamina girmez (canli kontrol: texts=N,
+        N = sayfanin kendi blok sayisi).
         """
         try:
             self._run_stages(client, {"pages": [page_id]}, stages)

@@ -106,6 +106,9 @@ class KoharuCleanPageCache @Inject constructor(
 
     companion object {
         const val DIR_NAME = "koharu_clean"
-        const val MAX_BYTES = 200L * 1024L * 1024L
+        // Tek bölüm iki katmanla ~140 MB tutuyor (66 kayıpsız PNG sayfası).
+        // Klasör tüm bölümlerce paylaşıldığı için 200 MB ikinci bölümde
+        // ilk çevrilen sayfaların render'ını siliyordu.
+        const val MAX_BYTES = 500L * 1024L * 1024L
     }
 }
