@@ -202,6 +202,28 @@ class SettingsViewModel @Inject constructor(
     val koharuBridgeToken: StateFlow<String> = detectionSettingsStore.koharuBridgeToken
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
+    /** Tam mod: Koharu çeviriyi ve yazı yerleşimini de yapar. Varsayılan true. */
+    val koharuBridgeFullPipeline: StateFlow<Boolean> =
+        detectionSettingsStore.koharuBridgeFullPipeline
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** Okuyucuda otomatik işleme (mevcut + sonraki 2 sayfa). Varsayılan true. */
+    val koharuBridgeAutoOnRead: StateFlow<Boolean> =
+        detectionSettingsStore.koharuBridgeAutoOnRead
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setKoharuBridgeFullPipeline(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setKoharuBridgeFullPipeline(enabled) }
+        }
+    }
+
+    fun setKoharuBridgeAutoOnRead(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { detectionSettingsStore.setKoharuBridgeAutoOnRead(enabled) }
+        }
+    }
+
     private val _koharuHealth = MutableStateFlow<
         com.example.panelceviri.data.analysis.KoharuHealthResult?>(null)
     val koharuHealth: StateFlow<

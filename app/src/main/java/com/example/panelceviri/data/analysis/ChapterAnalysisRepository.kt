@@ -233,9 +233,12 @@ class ChapterAnalysisRepository @Inject constructor(
     override suspend fun clearTranslations(chapterId: Long) {
         var patchPaths: List<String> = emptyList()
         var pageHashes: List<String> = emptyList()
+        var pagePaths: List<String> = emptyList()
         database.withTransaction {
             patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
-            pageHashes = pageDao.getByChapter(chapterId).map { it.hash }
+            val pages = pageDao.getByChapter(chapterId)
+            pageHashes = pages.map { it.hash }
+            pagePaths = pages.map { it.originalPath }
             renderPatchDao.deleteByChapter(chapterId)
             bubbleDao.clearTranslations(chapterId)
             chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
@@ -243,6 +246,7 @@ class ChapterAnalysisRepository @Inject constructor(
             translationCacheStore.deleteByPageHashes(pageHashes)
         }
         renderPatchCache.deleteFiles(patchPaths)
+        koharuCleanPageCache.deleteForPages(pagePaths)
     }
 
     /**
@@ -504,11 +508,14 @@ class ChapterAnalysisRepository @Inject constructor(
             if (bridgeUrl.isNotBlank()) {
                 val bridgeToken = runCatching { detectionSettings.koharuBridgeTokenNow() }
                     .getOrDefault("")
+                val fullPipeline = runCatching { detectionSettings.koharuBridgeFullPipelineNow() }
+                    .getOrDefault(true)
                 val koharuResponse = koharuBridgeClient.processPage(
                     baseUrl = bridgeUrl,
                     token = bridgeToken,
                     pagePath = pagePath,
                     includeSfx = true,
+                    fullTranslate = fullPipeline,
                 )
                 if (koharuResponse != null) {
                     return@withContext finishFromKoharu(
@@ -961,7 +968,16 @@ class ChapterAnalysisRepository @Inject constructor(
                 android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
             }.getOrNull()
         }
-        if (cleanBytes != null) koharuCleanPageCache.put(pagePath, cleanBytes)
+        val renderedBytes = response.renderedImageBase64?.let { encoded ->
+            runCatching {
+                android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            }.getOrNull()
+        }
+        when {
+            response.isFullRendered && renderedBytes != null ->
+                koharuCleanPageCache.putFullRendered(pagePath, renderedBytes)
+            cleanBytes != null -> koharuCleanPageCache.put(pagePath, cleanBytes)
+        }
 
         val scaleX = if (response.width > 0) pageWidth.toFloat() / response.width else 1f
         val scaleY = if (response.height > 0) pageHeight.toFloat() / response.height else 1f
@@ -998,6 +1014,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 ocrText = cleaned,
                 ocrRawText = rawText,
                 ocrConfidence = 0.95f,
+                translatedText = item.translatedText?.trim()?.takeIf { it.isNotEmpty() },
                 hasBubbleRegion = !item.isSfx,
                 isIgnored = ignored != null,
                 touchesTop = box.top <= EDGE_TOLERANCE_PX,

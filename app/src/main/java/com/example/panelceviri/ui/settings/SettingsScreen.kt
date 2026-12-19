@@ -80,6 +80,8 @@ fun SettingsScreen(
     val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
     val koharuBridgeUrl by viewModel.koharuBridgeUrl.collectAsStateWithLifecycle()
     val koharuBridgeToken by viewModel.koharuBridgeToken.collectAsStateWithLifecycle()
+    val koharuBridgeFullPipeline by viewModel.koharuBridgeFullPipeline.collectAsStateWithLifecycle()
+    val koharuBridgeAutoOnRead by viewModel.koharuBridgeAutoOnRead.collectAsStateWithLifecycle()
     val koharuHealth by viewModel.koharuHealth.collectAsStateWithLifecycle()
     val koharuTesting by viewModel.koharuTesting.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
@@ -436,6 +438,32 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Çeviri ve yazıyı da Koharu yapsın (Tam Mod)",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = koharuBridgeFullPipeline,
+                        onCheckedChange = viewModel::setKoharuBridgeFullPipeline,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Okurken otomatik işle (mevcut + sonraki 2 sayfa)",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = koharuBridgeAutoOnRead,
+                        onCheckedChange = viewModel::setKoharuBridgeAutoOnRead,
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

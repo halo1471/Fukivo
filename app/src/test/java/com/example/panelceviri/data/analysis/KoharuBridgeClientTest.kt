@@ -104,10 +104,27 @@ class KoharuBridgeClientTest {
         assertEquals("HELLO", response.bubbles[0].text)
         assertEquals("aGVsbG8=", response.inpaintedImageBase64)
         assertEquals("secret", lastToken)
-        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("stages=detect,recognize,inpaint"))
+        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("mode=clean"))
         assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("include_sfx=0"))
         assertEquals("image/png", lastProcessContentType)
         assertEquals(3, lastProcessBody!!.size)
+    }
+
+    @Test
+    fun `tam mod istegi ve translatedText isFullRendered cozumu`() = runBlocking {
+        processBody = """
+            {"ok":true,"mode":"full","width":800,"height":1200,"duration_ms":4200,
+             "bubbles":[{"left":10,"top":20,"right":110,"bottom":60,"text":"HELLO",
+                         "translated_text":"MERHABA","is_sfx":false}],
+             "rendered_image_base64":"cmVuZGVy","is_full_rendered":true}
+        """.trimIndent()
+        val response = client.processPage(baseUrl(), "", pageFile().absolutePath, includeSfx = true, fullTranslate = true)
+        assertNotNull(response)
+        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("mode=full"))
+        assertTrue(response!!.isFullRendered)
+        assertEquals("cmVuZGVy", response.renderedImageBase64)
+        assertEquals("MERHABA", response.bubbles[0].translatedText)
+        assertNull(response.inpaintedImageBase64)
     }
 
     @Test

@@ -27,7 +27,8 @@ from urllib.parse import parse_qs, urlparse
 BRIDGE_VERSION = 1
 MAX_BODY_BYTES = 64 * 1024 * 1024
 MCP_PROTOCOL_VERSION = "2025-06-18"
-ALLOWED_STAGES = ("detect", "recognize", "inpaint")
+ALLOWED_STAGES = ("detect", "recognize", "inpaint", "translate")
+ALLOWED_MODES = ("clean", "full")
 ALLOWED_MIME = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -266,7 +267,7 @@ class KoharuBridge:
         except Exception as error:  # temizlik hatasi ana sonucu bozmaz
             print("[bridge] gecici sayfa silinemedi %s: %s" % (page_id, error), flush=True)
 
-    def process_page(self, image_bytes, mime, stages, include_sfx):
+    def process_page(self, image_bytes, mime, stages, include_sfx, mode="clean"):
         extension = ALLOWED_MIME.get(mime)
         if extension is None:
             raise BridgeError("unsupported_media_type", 415)
@@ -317,28 +318,40 @@ class KoharuBridge:
                     if page_id is not None and client is not None:
                         self._remove_page(client, page_id)
             duration_ms = int((time.time() - started) * 1000)
+            translated = sum(1 for bubble in bubbles if bubble.get("translated_text"))
             print(
-                "[Bridge] %dx%d -> Koharu blocks=%d, sent=%d (sfx=%d, skipped=%d) in %d ms"
+                "[Bridge] mode=%s %dx%d -> Koharu blocks=%d, sent=%d (sfx=%d, skipped=%d), "
+                "translated=%d in %d ms"
                 % (
+                    mode,
                     width,
                     height,
                     stats["blocks"],
                     stats["sent"],
                     stats["sfx"],
                     stats["skipped"],
+                    translated,
                     duration_ms,
                 ),
                 flush=True,
             )
-            return {
+            payload = {
                 "ok": True,
+                "mode": mode,
                 "width": width,
                 "height": height,
                 "duration_ms": duration_ms,
                 "bubbles": bubbles,
-                "inpainted_image_base64": base64.b64encode(cleaned).decode("ascii"),
                 "inpainted_mime": "image/png",
             }
+            if mode == "full":
+                # translate aşaması sonrası export: Koharu'nun kendi font ve
+                # yerleşimiyle bitmiş sayfa.
+                payload["rendered_image_base64"] = base64.b64encode(cleaned).decode("ascii")
+                payload["is_full_rendered"] = True
+            else:
+                payload["inpainted_image_base64"] = base64.b64encode(cleaned).decode("ascii")
+            return payload
         finally:
             try:
                 os.remove(image_path)
@@ -451,6 +464,7 @@ class KoharuBridge:
                                 "right": right,
                                 "bottom": bottom,
                                 "text": self._rich_text(layer.get("source")),
+                                "translated_text": self._rich_text(layer.get("translation")) or None,
                                 "is_sfx": is_sfx,
                                 "text_color": self._text_color(layer.get("source")),
                             }
@@ -525,14 +539,25 @@ def make_handler(bridge):
                 return
             body = self.rfile.read(length)
             query = parse_qs(parsed.query)
-            stages_raw = (query.get("stages") or ["detect,recognize,inpaint"])[0]
-            stages = [s.strip() for s in stages_raw.split(",") if s.strip()]
+            mode = (query.get("mode") or [""])[0].strip().lower()
+            if mode and mode not in ALLOWED_MODES:
+                self._json(400, {"ok": False, "error": "bad_mode"})
+                return
+            if mode:
+                # mode=full: Koharu tam hattı (çeviri dahil) -> bitmiş sayfa render'ı.
+                stages = ["detect", "recognize", "inpaint"] + (
+                    ["translate"] if mode == "full" else []
+                )
+            else:
+                mode = "clean"
+                stages_raw = (query.get("stages") or ["detect,recognize,inpaint"])[0]
+                stages = [s.strip() for s in stages_raw.split(",") if s.strip()]
             if not stages or any(s not in ALLOWED_STAGES for s in stages):
                 self._json(400, {"ok": False, "error": "bad_stages"})
                 return
             include_sfx = (query.get("include_sfx") or ["1"])[0] not in ("0", "false", "no")
             try:
-                result = bridge.process_page(body, mime, stages, include_sfx)
+                result = bridge.process_page(body, mime, stages, include_sfx, mode=mode)
             except BridgeError as error:
                 self._json(
                     error.status,

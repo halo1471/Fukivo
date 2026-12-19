@@ -8,9 +8,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Koharu köprüsünden dönen temizlenmiş sayfa PNG'lerinin disk önbelleği.
+ * Koharu köprüsünden dönen sayfa PNG'lerinin disk önbelleği.
  *
- * Anahtar `sha256("$pagePath|${kaynak.length()}|${kaynak.lastModified()}")`:
+ * İki katman aynı klasörde:
+ * - temiz sayfa (`clean`): metinsiz, inpaint edilmiş tam sayfa,
+ * - bitmiş render (`full`): Koharu'nun kendi font ve yerleşimiyle çevrilmiş sayfa.
+ *
+ * Anahtar `sha256("<katman>|$pagePath|${kaynak.length()}|${kaynak.lastModified()}")`:
  * sayfa SmartStitch ile değişirse eski önbellek kendiliğinden geçersiz olur.
  * Toplam boyut [MAX_BYTES]'ı aşınca en eski dosyalar silinir. Room şemasına
  * dokunmaz; yalnız `cacheDir/koharu_clean/` altında çalışır.
@@ -22,20 +26,44 @@ class KoharuCleanPageCache @Inject constructor(
 
     private val root: File = File(context.cacheDir, DIR_NAME)
 
-    /** Temiz PNG'yi kaydeder ve dosyayı döndürür (yazılamazsa null). */
-    fun put(pagePath: String, pngBytes: ByteArray): File? = runCatching {
+    /** Temiz (metinsiz) sayfa PNG'sini kaydeder. */
+    fun put(pagePath: String, pngBytes: ByteArray): File? = put(Layer.CLEAN, pagePath, pngBytes)
+
+    /** Temiz (metinsiz) sayfa PNG'si; kaynak değişmediyse. */
+    fun get(pagePath: String): File? = get(Layer.CLEAN, pagePath)
+
+    /** Koharu'nun çevirip dizdiği bitmiş sayfa PNG'sini kaydeder. */
+    fun putFullRendered(pagePath: String, pngBytes: ByteArray): File? =
+        put(Layer.FULL, pagePath, pngBytes)
+
+    /** Bitmiş render PNG'si; kaynak değişmediyse. */
+    fun getFullRendered(pagePath: String): File? = get(Layer.FULL, pagePath)
+
+    /** Sayfaların her iki katman önbelleğini siler. */
+    fun deleteForPages(pagePaths: List<String>) {
+        for (pagePath in pagePaths) {
+            for (layer in Layer.entries) {
+                runCatching { File(root, key(layer, pagePath) + ".png").delete() }
+            }
+        }
+    }
+
+    fun clearAll() {
+        runCatching { root.deleteRecursively() }
+    }
+
+    private fun put(layer: Layer, pagePath: String, pngBytes: ByteArray): File? = runCatching {
         root.mkdirs()
-        val target = File(root, key(pagePath) + ".png")
+        val target = File(root, key(layer, pagePath) + ".png")
         target.writeBytes(pngBytes)
         trim()
         target
     }.getOrNull()
 
-    /** Kaynak sayfa değişmediyse geçerli temiz PNG, yoksa null. */
-    fun get(pagePath: String): File? = runCatching {
+    private fun get(layer: Layer, pagePath: String): File? = runCatching {
         val source = File(pagePath)
         if (!source.isFile) return null
-        val target = File(root, key(pagePath) + ".png")
+        val target = File(root, key(layer, pagePath) + ".png")
         if (target.isFile && target.length() > 0L) {
             // LRU dokunuşu: en son kullanılan sona taşınır.
             target.setLastModified(System.currentTimeMillis())
@@ -45,19 +73,9 @@ class KoharuCleanPageCache @Inject constructor(
         }
     }.getOrNull()
 
-    fun deleteForPages(pagePaths: List<String>) {
-        for (pagePath in pagePaths) {
-            runCatching { File(root, key(pagePath) + ".png").delete() }
-        }
-    }
-
-    fun clearAll() {
-        runCatching { root.deleteRecursively() }
-    }
-
-    private fun key(pagePath: String): String {
+    private fun key(layer: Layer, pagePath: String): String {
         val source = File(pagePath)
-        val raw = "$pagePath|${source.length()}|${source.lastModified()}"
+        val raw = "${layer.prefix}|$pagePath|${source.length()}|${source.lastModified()}"
         return MessageDigest.getInstance("SHA-256")
             .digest(raw.toByteArray())
             .joinToString("") { "%02x".format(it) }
@@ -71,6 +89,12 @@ class KoharuCleanPageCache @Inject constructor(
             val length = file.length()
             if (file.delete()) total -= length
         }
+    }
+
+    /** Önbellek katmanı: anahtar öneki sabittir, böylece iki katman çakışmaz. */
+    private enum class Layer(val prefix: String) {
+        CLEAN("clean"),
+        FULL("full"),
     }
 
     companion object {

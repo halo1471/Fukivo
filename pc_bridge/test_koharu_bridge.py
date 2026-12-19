@@ -37,6 +37,7 @@ PAGE_JSON = {
                 "content": [{"insert": "HELLO "}, {"insert": "WORLD"}],
                 "frame": {"box": {"bounds": {"x": 10, "y": 20, "width": 100, "height": 40}}},
             },
+            "translation": {"content": [{"insert": "MERHABA DUNYA"}]},
             "children": [],
         },
         {
@@ -302,6 +303,31 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(5, len(payload["bubbles"]))
 
+    def test_process_page_tam_mod_ceviri_ve_render(self):
+        _, base = self.start_bridge()
+        with self.post_image(base + "/process_page?mode=full") as response:
+            payload = json.loads(response.read())
+        self.assertEqual("full", payload["mode"])
+        self.assertTrue(payload["is_full_rendered"])
+        self.assertEqual(PNG_BYTES, base64.b64decode(payload["rendered_image_base64"]))
+        self.assertNotIn("inpainted_image_base64", payload)
+        self.assertEqual("MERHABA DUNYA", payload["bubbles"][0]["translated_text"])
+        # run çağrısı translate aşamasını da içermeli.
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertTrue(run_calls)
+        self.assertIn("translate", run_calls[-1]["stages"])
+        self.assertIn("inpaint", run_calls[-1]["stages"])
+
+    def test_process_page_temiz_mod_varsayilan(self):
+        _, base = self.start_bridge()
+        with self.post_image(base + "/process_page") as response:
+            payload = json.loads(response.read())
+        self.assertEqual("clean", payload["mode"])
+        self.assertNotIn("is_full_rendered", payload)
+        self.assertIn("inpainted_image_base64", payload)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertNotIn("translate", run_calls[-1]["stages"])
+
     def test_koharu_kapaliyken_503(self):
         _, base = self.start_bridge(koharu_url="http://127.0.0.1:9/mcp")
         with self.assertRaises(urlerror.HTTPError) as caught:
@@ -330,7 +356,7 @@ class BridgeTest(unittest.TestCase):
     def test_gecersiz_stages(self):
         _, base = self.start_bridge()
         with self.assertRaises(urlerror.HTTPError) as caught:
-            self.post_image(base + "/process_page?stages=detect,translate")
+            self.post_image(base + "/process_page?stages=detect,render")
         self.assertEqual(400, caught.exception.code)
 
 

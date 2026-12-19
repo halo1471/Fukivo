@@ -34,6 +34,7 @@ data class KoharuBubbleDto(
     val right: Int = 0,
     val bottom: Int = 0,
     val text: String = "",
+    @SerialName("translated_text") val translatedText: String? = null,
     @SerialName("is_sfx") val isSfx: Boolean = false,
     @SerialName("text_color") val textColor: String? = null,
 )
@@ -43,10 +44,13 @@ data class KoharuBubbleDto(
 data class KoharuPageResponse(
     val width: Int = 0,
     val height: Int = 0,
+    val mode: String? = null,
     @SerialName("duration_ms") val durationMs: Long = 0,
     val bubbles: List<KoharuBubbleDto> = emptyList(),
     @SerialName("inpainted_image_base64") val inpaintedImageBase64: String? = null,
     @SerialName("inpainted_mime") val inpaintedMime: String? = null,
+    @SerialName("rendered_image_base64") val renderedImageBase64: String? = null,
+    @SerialName("is_full_rendered") val isFullRendered: Boolean = false,
 )
 
 /**
@@ -71,9 +75,29 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
     @Volatile
     private var cooldownUntilMs = 0L
 
+    /** Kısa ömürlü sağlık önbelleği: otomatik tetikleme her sayfada 2 sn beklemez. */
+    @Volatile
+    private var healthCache: Triple<String, Long, Boolean>? = null
+
     /** Ayar değişince veya kullanıcı test isteyince bekleme süresini sıfırlar. */
     fun resetCooldown() {
         cooldownUntilMs = 0L
+        healthCache = null
+    }
+
+    /**
+     * Otomatik işleme kapısı: köprü kısa süre önce hazır bulunduysa true.
+     * Devre kesici açıksa veya PC kapalıysa false döner (offline motor boşuna koşmaz).
+     */
+    suspend fun isKoharuReady(baseUrl: String, token: String): Boolean {
+        val now = System.currentTimeMillis()
+        healthCache?.let { (url, until, ready) ->
+            if (url == baseUrl && now < until) return ready
+        }
+        if (inCooldown()) return false
+        val ready = checkHealth(baseUrl, token) == KoharuHealthResult.Ready
+        healthCache = Triple(baseUrl, now + HEALTH_CACHE_MS, ready)
+        return ready
     }
 
     private fun inCooldown(): Boolean = System.currentTimeMillis() < cooldownUntilMs
@@ -121,6 +145,7 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
         token: String,
         pagePath: String,
         includeSfx: Boolean,
+        fullTranslate: Boolean = false,
     ): KoharuPageResponse? = withContext(Dispatchers.IO) {
         if (inCooldown()) return@withContext null
         val file = File(pagePath)
@@ -132,7 +157,8 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
             else -> return@withContext null
         }
         val url = baseUrl.trimEnd('/') + PROCESS_PATH +
-            "?stages=detect,recognize,inpaint&include_sfx=" + if (includeSfx) "1" else "0"
+            "?mode=" + if (fullTranslate) "full" else "clean" +
+            "&include_sfx=" + if (includeSfx) "1" else "0"
         val request = Request.Builder()
             .url(url)
             .apply { if (token.isNotBlank()) header(TOKEN_HEADER, token) }
@@ -158,6 +184,7 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
         const val READ_TIMEOUT_SECONDS = 90L
         const val WRITE_TIMEOUT_SECONDS = 15L
         const val COOLDOWN_MS = 20_000L
+        const val HEALTH_CACHE_MS = 15_000L
         const val TOKEN_HEADER = "X-Bridge-Token"
         const val HEALTH_PATH = "/health"
         const val PROCESS_PATH = "/process_page"

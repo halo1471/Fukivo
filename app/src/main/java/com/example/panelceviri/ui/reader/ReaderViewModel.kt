@@ -96,6 +96,8 @@ class ReaderViewModel @Inject constructor(
     private val translatePageUseCase: TranslatePageUseCase? = null,
     private val translatorResolver: TranslatorResolver? = null,
     private val detectionSettings: com.example.panelceviri.data.analysis.DetectionSettingsStore? = null,
+    private val koharuBridgeClient: com.example.panelceviri.data.analysis.KoharuBridgeClient? = null,
+    private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache? = null,
 ) : ViewModel() {
 
     /** Okuyucudan hizli erisim icin performans/pil modu (varsa). */
@@ -136,6 +138,8 @@ class ReaderViewModel @Inject constructor(
     private var pageTranslationJob: Job? = null
     private var liveTranslateJob: Job? = null
     private val autoTranslatedPaths = mutableSetOf<String>()
+    /** Otomatik Koharu işlemede aynı sayfanın iki kez gönderilmesini önler. */
+    private val autoKoharuInFlight = mutableSetOf<String>()
     private var generation: Long = 0L
     private var renderGeneration: Long = 0L
 
@@ -548,6 +552,38 @@ class ReaderViewModel @Inject constructor(
             if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
             val bubbles = runCatching { analysisRepository?.getBubblesByPage(page.path) }
                 .getOrNull().orEmpty()
+            // Koharu tam-sayfa render'ı hazırsa ve sayfada elle düzenleme yoksa:
+            // tek yama olarak bitmiş sayfayı göster (metin çizimi yok).
+            val fullRendered = koharuCleanPageCache?.getFullRendered(page.path)
+            if (fullRendered != null &&
+                bubbles.none {
+                    it.isManual || it.isTranslationManual || !it.translateOverride.isNullOrBlank()
+                }
+            ) {
+                val bitmap = runCatching {
+                    android.graphics.BitmapFactory.decodeFile(fullRendered.absolutePath)
+                }.getOrNull()
+                if (bitmap != null) {
+                    val fullPage = com.example.panelceviri.domain.analysis.BubbleBox(
+                        0, 0, page.width, page.height,
+                    )
+                    onPageProduced(
+                        page.path,
+                        listOf(
+                            TranslationRenderItem(
+                                patchKey = "koharu-full|${page.path}",
+                                patchBitmap = bitmap,
+                                cropRect = fullPage,
+                                innerRect = fullPage,
+                                clipRect = fullPage,
+                                lines = emptyList(),
+                                fontSizeSp = 0f,
+                            ),
+                        ),
+                    )
+                    continue
+                }
+            }
             val items = mutableListOf<TranslationRenderItem>()
 
             // 1) Birleşik gruplar: tek çeviri kelime sınırında parçalara bölünür.
@@ -1110,7 +1146,54 @@ class ReaderViewModel @Inject constructor(
                 scheduleStreamPageLoads(clamped)
             }
         }
+        maybeAutoProcessKoharu(clamped)
         maybeLiveTranslate(clamped)
+    }
+
+    /**
+     * Okuyucuda otomatik Koharu işleme: mevcut + sonraki 2 sayfa, PC/Koharu
+     * hazırsa arka planda hazırlanır. PC kapalıysa devre kesici hızla anlar ve
+     * sessizce durur; offline motor boşuna koşturulmaz.
+     */
+    private fun maybeAutoProcessKoharu(position: Int) {
+        val settings = detectionSettings ?: return
+        val cache = koharuCleanPageCache ?: return
+        val client = koharuBridgeClient ?: return
+        val repository = analysisRepository ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!runCatching { settings.koharuBridgeEnabledNow() }.getOrDefault(false)) return@launch
+            if (!runCatching { settings.koharuBridgeAutoOnReadNow() }.getOrDefault(false)) return@launch
+            val url = runCatching { settings.koharuBridgeUrlNow() }.getOrDefault("")
+            if (url.isBlank()) return@launch
+            val token = runCatching { settings.koharuBridgeTokenNow() }.getOrDefault("")
+            if (!client.isKoharuReady(url, token)) return@launch
+            val snapshot = _state.value
+            val chapterId = snapshot.chapterId.takeIf { it > 0 }
+            for (offset in 0..2) {
+                val page = snapshot.pages.getOrNull(position + offset) ?: continue
+                if (page.path.isBlank() || page.pageState != ReaderPageState.READY) continue
+                if (cache.getFullRendered(page.path) != null) continue
+                val alreadyTranslated = runCatching { repository.getBubblesByPage(page.path) }
+                    .getOrDefault(emptyList())
+                    .any {
+                        it.translatedText?.isNotBlank() == true ||
+                            it.translateOverride?.isNotBlank() == true
+                    }
+                if (alreadyTranslated) continue
+                val already = synchronized(autoKoharuInFlight) { !autoKoharuInFlight.add(page.path) }
+                if (already) continue
+                try {
+                    repository.analyzePage(chapterId, page.path, page.index, page.width, page.height)
+                    ensureRenderItemsForCurrentPage()
+                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // Köprü hatası: offline hat zaten çalışır, burada sessiz kal.
+                } finally {
+                    synchronized(autoKoharuInFlight) { autoKoharuInFlight.remove(page.path) }
+                }
+            }
+        }
     }
 
     /** UI geri yükleme kaydırma adımlarını işaretler (mod değişimi vb.). */

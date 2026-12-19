@@ -52,12 +52,27 @@ class KoharuCleanPageCacheTest {
     fun `sayfa silme ve toplu temizleme`() {
         val other = File(context.cacheDir, "other.png").apply { writeBytes(byteArrayOf(1)) }
         val first = cache.put(page.absolutePath, byteArrayOf(1))!!
+        val firstFull = cache.putFullRendered(page.absolutePath, byteArrayOf(3))!!
         val second = cache.put(other.absolutePath, byteArrayOf(2))!!
         cache.deleteForPages(listOf(page.absolutePath))
         assertFalse(first.exists())
+        assertFalse(firstFull.exists())
         assertTrue(second.exists())
         cache.clearAll()
         assertFalse(second.exists())
+    }
+
+    @Test
+    fun `bitmis render katmani ayri onbellekte tutulur ve birlikte silinir`() {
+        val clean = cache.put(page.absolutePath, byteArrayOf(1))!!
+        val full = cache.putFullRendered(page.absolutePath, byteArrayOf(2))!!
+        assertTrue(full.isFile)
+        assertEquals(full, cache.getFullRendered(page.absolutePath))
+        assertEquals(clean, cache.get(page.absolutePath))
+        // Temiz katman kaynak değişince geçersiz; render katmanı da aynı anahtarı kullanır.
+        page.writeBytes(byteArrayOf(9, 9))
+        assertNull(cache.get(page.absolutePath))
+        assertNull(cache.getFullRendered(page.absolutePath))
     }
 
     @Test
@@ -66,5 +81,8 @@ class KoharuCleanPageCacheTest {
         assertFalse(store.koharuBridgeEnabledNow())
         assertEquals(DetectionSettingsStore.KOHARU_DEFAULT_URL, store.koharuBridgeUrlNow())
         assertEquals("", store.koharuBridgeTokenNow())
+        // Tam mod ve okurken otomatik işleme varsayılan açık.
+        assertTrue(store.koharuBridgeFullPipelineNow())
+        assertTrue(store.koharuBridgeAutoOnReadNow())
     }
 }
