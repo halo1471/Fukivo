@@ -104,6 +104,7 @@ class MockKoharuMcpServer:
         self.run_outcome = run_outcome
         self.calls = []
         self.removed_pages = []
+        self.imported_pages = []
         self.exported = []
         mock = self
 
@@ -161,10 +162,16 @@ class MockKoharuMcpServer:
             arguments = params.get("arguments") or {}
             self.calls.append((name, arguments))
             if name == "import":
+                page_id = (
+                    PAGE_ID
+                    if not self.imported_pages
+                    else "11111111-1111-1111-1111-%012d" % (len(self.imported_pages) + 1)
+                )
+                self.imported_pages.append(page_id)
                 result = {
                     "revision": 1,
-                    "created": [{"kind": "page", "id": PAGE_ID, "label": None}],
-                    "pages": {"added": [PAGE_ID], "removed": [], "reordered": False, "changed": []},
+                    "created": [{"kind": "page", "id": page_id, "label": None}],
+                    "pages": {"added": [page_id], "removed": [], "reordered": False, "changed": []},
                     "layers": [],
                     "history": {"steps": [], "at": 0},
                 }
@@ -237,6 +244,7 @@ class BridgeTest(unittest.TestCase):
         self.servers.append(server)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        self.addCleanup(bridge.close)
         return bridge, "http://127.0.0.1:%d" % server.server_address[1]
 
     def get(self, url, headers=None):
@@ -285,7 +293,8 @@ class BridgeTest(unittest.TestCase):
         # source.content string olsa da metin toplanır; iç içe grup taranır.
         self.assertEqual("DUZ METIN", payload["bubbles"][4]["text"])
         self.assertEqual(PNG_BYTES, base64.b64decode(payload["inpainted_image_base64"]))
-        self.assertEqual([PAGE_ID], self.mock.removed_pages)
+        # Gecici sayfa hemen silinmez; tamponda son 2 sayfa tutulur.
+        self.assertEqual([], self.mock.removed_pages)
         self.assertEqual([], os.listdir(self.tmp))
 
     def test_process_page_include_sfx_sifir(self):
@@ -338,14 +347,29 @@ class BridgeTest(unittest.TestCase):
 
     def test_calisamayan_isi_temizler(self):
         self.mock.run_outcome = "failed"
-        _, base = self.start_bridge()
+        bridge, base = self.start_bridge()
         with self.assertRaises(urlerror.HTTPError) as caught:
             self.post_image(base + "/process_page")
         self.assertEqual(500, caught.exception.code)
         payload = json.loads(caught.exception.read())
         self.assertEqual("koharu_run_failed", payload["error"])
+        self.assertEqual([], self.mock.removed_pages)
+        bridge.close()
         self.assertEqual([PAGE_ID], self.mock.removed_pages)
         self.assertEqual([], os.listdir(self.tmp))
+
+    def test_son_iki_gecici_sayfa_tamponda_kalir(self):
+        bridge, base = self.start_bridge()
+        for _ in range(3):
+            with self.post_image(base + "/process_page") as response:
+                self.assertEqual(200, response.status)
+                response.read()
+        first, second, third = self.mock.imported_pages
+        self.assertEqual([first], self.mock.removed_pages)
+        bridge.close()
+        self.assertEqual([first, second, third], self.mock.removed_pages)
+        bridge.close()
+        self.assertEqual([first, second, third], self.mock.removed_pages)
 
     def test_desteklenmeyen_medya(self):
         _, base = self.start_bridge()

@@ -11,6 +11,7 @@ Yalniz Python 3 standart kutuphanesi kullanilir.
 """
 
 import argparse
+import atexit
 import base64
 import json
 import os
@@ -204,7 +205,12 @@ class KoharuBridge:
         self.run_timeout = run_timeout
         self.lock = threading.Lock()
         self._client = None
+        # Son 2 gecici sayfa Koharu projesinde tutulur; ani remove_page
+        # "page was not found" hatasini tetiklemesin diye silme 3. sayfada
+        # en eskiden baslar. Kalanlar kapanista temizlenir.
+        self._recent_pages = []
         os.makedirs(self.tmp_dir, exist_ok=True)
+        atexit.register(self.close)
 
     # --- Koharu oturumu
 
@@ -267,6 +273,26 @@ class KoharuBridge:
         except Exception as error:  # temizlik hatasi ana sonucu bozmaz
             print("[bridge] gecici sayfa silinemedi %s: %s" % (page_id, error), flush=True)
 
+    def _remember_page_locked(self, client, page_id):
+        self._recent_pages.append(page_id)
+        while len(self._recent_pages) > 2:
+            self._remove_page(client, self._recent_pages.pop(0))
+
+    def close(self):
+        with self.lock:
+            pages = list(self._recent_pages)
+            self._recent_pages.clear()
+            if not pages:
+                return
+            client = self._client
+            if client is None:
+                try:
+                    client = self._client_locked()
+                except Exception:
+                    return
+            for page_id in pages:
+                self._remove_page(client, page_id)
+
     def process_page(self, image_bytes, mime, stages, include_sfx, mode="clean"):
         extension = ALLOWED_MIME.get(mime)
         if extension is None:
@@ -287,6 +313,7 @@ class KoharuBridge:
                     page_id = self._created_page_id(change)
                     if not page_id:
                         raise BridgeError("koharu_import_failed", 500, json.dumps(change)[:500])
+                    self._remember_page_locked(client, page_id)
                     run_id = client.call_json(
                         "run",
                         {
@@ -314,9 +341,6 @@ class KoharuBridge:
                 except Exception:
                     self._reset_client_locked()
                     raise
-                finally:
-                    if page_id is not None and client is not None:
-                        self._remove_page(client, page_id)
             duration_ms = int((time.time() - started) * 1000)
             translated = sum(1 for bubble in bubbles if bubble.get("translated_text"))
             print(
@@ -632,6 +656,7 @@ def main(argv=None):
         print("\nKapatiliyor.", flush=True)
     finally:
         server.server_close()
+        bridge.close()
     return 0
 
 
