@@ -113,6 +113,11 @@ class MockKoharuMcpServer:
         self.removed_layers = []
         self.recognize_texts = []
         self.translate_texts = []
+        # Translate sema hatasi simulasyonu: sayfa bazli run sayisi ve
+        # blok bazli fallback'te hata verecek blok kimlikleri.
+        self.translate_schema_failures = 0
+        self.block_translate_failures = set()
+        self.run_outcomes = []
         self._added_counter = 0
         mock = self
 
@@ -185,6 +190,7 @@ class MockKoharuMcpServer:
                 }
             elif name == "run":
                 stages = arguments.get("stages") or []
+                target = arguments.get("target") or {}
                 if "recognize" in stages:
                     for entry in self.added_blocks:
                         if entry["removed"]:
@@ -192,20 +198,32 @@ class MockKoharuMcpServer:
                         if not koharu_bridge.KoharuBridge._rich_text(entry["layer"].get("source")):
                             text = self.recognize_texts.pop(0) if self.recognize_texts else ""
                             entry["layer"]["source"]["content"] = [{"insert": text}]
-                if "translate" in stages and self.translate_texts:
-                    for entry in self.added_blocks:
-                        if entry["removed"]:
-                            continue
-                        if not entry["layer"].get("translation"):
-                            text = self.translate_texts.pop(0)
-                            entry["layer"]["translation"] = {"content": [{"insert": text}]}
+                if self._translate_schema_failure(target, stages):
+                    self.run_outcomes.append(
+                        ("failed", "translate failed: output schema validation error")
+                    )
+                else:
+                    if "translate" in stages and self.translate_texts:
+                        for entry in self.added_blocks:
+                            if entry["removed"]:
+                                continue
+                            if not entry["layer"].get("translation"):
+                                text = self.translate_texts.pop(0)
+                                entry["layer"]["translation"] = {"content": [{"insert": text}]}
+                    self.run_outcomes.append((self.run_outcome, None))
                 result = str(RUN_ID)
             elif name == "wait":
+                outcome_kind, outcome_error = (
+                    self.run_outcomes.pop(0) if self.run_outcomes else (self.run_outcome, None)
+                )
+                outcome = {"kind": outcome_kind}
+                if outcome_error:
+                    outcome["error"] = outcome_error
                 result = [
                     {
                         "kind": "ended",
                         "run": RUN_ID,
-                        "outcome": {"kind": self.run_outcome},
+                        "outcome": outcome,
                     }
                 ]
             elif name == "get_page":
@@ -282,6 +300,17 @@ class MockKoharuMcpServer:
                 return self._reply_error(payload["id"], -32601, "unknown tool " + str(name))
             return self._reply(payload["id"], {"content": [{"type": "text", "text": json.dumps(result)}]})
         return self._reply_error(payload["id"], -32601, "unknown method")
+
+    def _translate_schema_failure(self, target, stages):
+        if "translate" not in stages:
+            return False
+        blocks = target.get("blocks") or []
+        if blocks:
+            return any(block in self.block_translate_failures for block in blocks)
+        if self.translate_schema_failures > 0:
+            self.translate_schema_failures -= 1
+            return True
+        return False
 
     def _reply(self, request_id, result, session=False):
         message = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -455,6 +484,104 @@ class BridgeTest(unittest.TestCase):
         bridge.close()
         self.assertEqual([PAGE_ID], self.mock.removed_pages)
         self.assertEqual([], os.listdir(self.tmp))
+
+    def test_translate_sema_hatasi_sayfa_tekrariyla_kurtarilir(self):
+        self.mock.translate_schema_failures = 1
+        bridge, _ = self.start_bridge()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            payload = bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint", "translate"],
+                True,
+                mode="full",
+            )
+        self.assertTrue(payload["ok"])
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(2, len(run_calls))
+        self.assertEqual(
+            ["detect", "recognize", "inpaint", "translate"], run_calls[0]["stages"]
+        )
+        self.assertEqual(["translate"], run_calls[1]["stages"])
+        self.assertEqual({"pages": [PAGE_ID]}, run_calls[1]["target"])
+        self.assertIn("translate_retry=page", output.getvalue())
+
+    def test_translate_sema_hatasi_tekil_blok_fallback(self):
+        self.mock.translate_schema_failures = 2
+        failing_block = "55555555-5555-5555-5555-555555555555"
+        self.mock.block_translate_failures = {failing_block}
+        bridge, _ = self.start_bridge()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            payload = bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint", "translate"],
+                True,
+                mode="full",
+            )
+        self.assertTrue(payload["ok"])
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        block_runs = [
+            args for args in run_calls if (args.get("target") or {}).get("blocks")
+        ]
+        self.assertEqual(5, len(block_runs))
+        self.assertTrue(all(args["stages"] == ["translate"] for args in block_runs))
+        self.assertEqual(
+            {
+                "22222222-2222-2222-2222-222222222222",
+                "44444444-4444-4444-4444-444444444444",
+                "55555555-5555-5555-5555-555555555555",
+                "66666666-6666-6666-6666-666666666666",
+                "88888888-8888-8888-8888-888888888888",
+            },
+            {args["target"]["blocks"][0] for args in block_runs},
+        )
+        self.assertIn("translate_retry=4/5", output.getvalue())
+
+    def test_translate_tekil_blok_hepsi_basarisizsa_hata_verir(self):
+        self.mock.translate_schema_failures = 2
+        self.mock.block_translate_failures = {
+            "22222222-2222-2222-2222-222222222222",
+            "44444444-4444-4444-4444-444444444444",
+            "55555555-5555-5555-5555-555555555555",
+            "66666666-6666-6666-6666-666666666666",
+            "88888888-8888-8888-8888-888888888888",
+        }
+        bridge, _ = self.start_bridge()
+        with self.assertRaises(koharu_bridge.BridgeError) as caught:
+            bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint", "translate"],
+                True,
+                mode="full",
+            )
+        self.assertEqual("koharu_run_failed", caught.exception.code)
+
+    def test_ogkalu_yolunda_translate_sema_hatasi_kurtarilir(self):
+        fake = FakeOgkaluDetector([_box(400, 500, 200, 80, score=0.9)])
+        self.mock.recognize_texts = ["EXTRA TEXT"]
+        self.mock.translate_texts = ["EKSTRA METIN"]
+        self.mock.translate_schema_failures = 1
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["detect", "recognize", "inpaint", "translate"],
+            True,
+            mode="full",
+        )
+        self.assertTrue(payload["ok"])
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(["detect"], run_calls[0]["stages"])
+        self.assertEqual(["recognize", "inpaint", "translate"], run_calls[1]["stages"])
+        self.assertEqual(["translate"], run_calls[2]["stages"])
+        self.assertEqual({"pages": [PAGE_ID]}, run_calls[2]["target"])
+        extra = [b for b in payload["bubbles"] if b["text"] == "EXTRA TEXT"]
+        self.assertEqual(1, len(extra))
+        self.assertEqual("EKSTRA METIN", extra[0]["translated_text"])
 
     def test_son_iki_gecici_sayfa_tamponda_kalir(self):
         bridge, base = self.start_bridge()

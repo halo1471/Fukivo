@@ -65,6 +65,17 @@ class BridgeError(Exception):
         self.detail = detail
 
 
+TRANSLATE_SCHEMA_MARKERS = ("output schema", "translate failed")
+
+
+def is_translate_schema_failure(error):
+    """Koharu translate asamasi sema hatasi mi? (kurtarma icin)"""
+    if not isinstance(error, BridgeError):
+        return False
+    text = ("%s %s" % (error.code or "", error.detail or "")).lower()
+    return any(marker in text for marker in TRANSLATE_SCHEMA_MARKERS)
+
+
 # ----------------------------------------------------------- ogkalu fallback
 
 
@@ -566,6 +577,60 @@ class KoharuBridge:
                 raise BridgeError("koharu_run_" + str(kind or "failed"), 500, json.dumps(outcome)[:500])
         raise BridgeError("koharu_timeout", 504)
 
+    def _run_stages(self, client, target, stages):
+        run_id = client.call_json("run", {"target": target, "stages": stages})
+        self._wait_run(client, run_id)
+
+    def _run_with_translate_recovery(self, client, page_id, stages, hybrid):
+        """Translate sema hatasinda sayfa, sonra blok bazli yeniden dener.
+
+        Koharu bazi sayfalarda LLM'in fazladan anahtar uretmesi yuzunden tum
+        translate run'ini 'output schema' hatasiyla dusurur. Tek blokta model
+        semayi bozamaz; bu yuzden sayfa tekrari basarisizsa her metin blogu
+        ayri ayri cevrilir. Tek blok hatasi digerlerini durdurmaz.
+        """
+        try:
+            self._run_stages(client, {"pages": [page_id]}, stages)
+            return
+        except BridgeError as error:
+            if "translate" not in stages or not is_translate_schema_failure(error):
+                raise
+        print(
+            "[bridge] translate sema hatasi; sayfa bazli tekrar deneniyor",
+            flush=True,
+        )
+        try:
+            self._run_stages(client, {"pages": [page_id]}, ["translate"])
+            hybrid["translate_retry"] = "page"
+            print("[bridge] translate_retry=page (sayfa tekrari basarili)", flush=True)
+            return
+        except BridgeError as error:
+            if not is_translate_schema_failure(error):
+                raise
+            last_error = error
+        page = client.call_json("get_page", {"page": page_id}) or {}
+        block_ids = [
+            block.get("id")
+            for block in self._page_blocks(page)
+            if block.get("id") and has_meaningful_text(self._rich_text(block.get("source")))
+        ]
+        recovered = 0
+        for block_id in block_ids:
+            try:
+                self._run_stages(client, {"blocks": [block_id]}, ["translate"])
+                recovered += 1
+            except BridgeError as error:
+                # Tek blok hatasi diger bloklarin cevrilmesini engellemez.
+                last_error = error
+        hybrid["translate_retry"] = "%d/%d" % (recovered, len(block_ids))
+        print(
+            "[bridge] translate_retry=%d/%d (blok bazli fallback)"
+            % (recovered, len(block_ids)),
+            flush=True,
+        )
+        if block_ids and recovered == 0:
+            raise last_error
+
     def _remove_page(self, client, page_id):
         try:
             client.call_tool(
@@ -713,11 +778,9 @@ class KoharuBridge:
             hybrid["added"] += 1
         remaining_stages = [stage for stage in requested if stage != "detect"]
         if remaining_stages:
-            run_id = client.call_json(
-                "run",
-                {"target": {"pages": [page_id]}, "stages": remaining_stages},
+            self._run_with_translate_recovery(
+                client, page_id, remaining_stages, hybrid
             )
-            self._wait_run(client, run_id)
         page = client.call_json("get_page", {"page": page_id}) or {}
         if not added:
             return page
@@ -800,14 +863,7 @@ class KoharuBridge:
                 client, page_id, image_path, stages, hybrid
             )
         else:
-            run_id = client.call_json(
-                "run",
-                {
-                    "target": {"pages": [page_id]},
-                    "stages": stages,
-                },
-            )
-            self._wait_run(client, run_id)
+            self._run_with_translate_recovery(client, page_id, stages, hybrid)
             page = client.call_json("get_page", {"page": page_id}) or {}
         os.makedirs(out_dir, exist_ok=True)
         client.call_json(
