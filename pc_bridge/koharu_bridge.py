@@ -7,7 +7,8 @@ sirasiyla import -> run(detect, recognize, inpaint) -> wait -> get_page ->
 export cagrilarini yapar, tespit kutularini + OCR metnini + temizlenmis sayfayi
 geri dondurur ve gecici sayfayi Koharu projesinden siler.
 
-Yalniz Python 3 standart kutuphanesi kullanilir.
+Cekirdek akis yalniz Python 3 standart kutuphanesiyle calisir. Ogkalu fallback
+opsiyoneldir; numpy/PIL (veya cv2) ve onnxruntime yalniz kuruluysa devreye girer.
 """
 
 import argparse
@@ -35,6 +36,23 @@ ALLOWED_MIME = {
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
 }
+DEFAULT_ONNX_MODEL = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "app",
+    "src",
+    "main",
+    "assets",
+    "bubble_detector.onnx",
+)
+OGKALU_TEXT_CLASS = 1
+OGKALU_MIN_SCORE = 0.55
+OGKALU_SLICE_HEIGHT = 1000
+OGKALU_SLICE_OVERLAP = 300
+OGKALU_SLICE_IOU = 0.50
+OGKALU_SINGLE_PASS_MAX_HEIGHT = 2200
+OGKALU_MAX_AREA = 400000
+MISSED_IOU = 0.25
+MISSED_IOA = 0.45
 
 
 class BridgeError(Exception):
@@ -45,6 +63,284 @@ class BridgeError(Exception):
         self.code = code
         self.status = status
         self.detail = detail
+
+
+# ----------------------------------------------------------- ogkalu fallback
+
+
+def box_iou(a, b):
+    """Iki kutunun kesisim / birlesim orani."""
+    ax1, ay1 = float(a.get("x", 0)), float(a.get("y", 0))
+    ax2, ay2 = ax1 + float(a.get("width", 0)), ay1 + float(a.get("height", 0))
+    bx1, by1 = float(b.get("x", 0)), float(b.get("y", 0))
+    bx2, by2 = bx1 + float(b.get("width", 0)), by1 + float(b.get("height", 0))
+    iw = max(0.0, min(ax2, bx2) - max(ax1, bx1))
+    ih = max(0.0, min(ay2, by2) - max(ay1, by1))
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+def box_ioa(a, b):
+    """Aday kutunun (`a`) ne kadari mevcut kutunun (`b`) icinde."""
+    ax1, ay1 = float(a.get("x", 0)), float(a.get("y", 0))
+    ax2, ay2 = ax1 + float(a.get("width", 0)), ay1 + float(a.get("height", 0))
+    bx1, by1 = float(b.get("x", 0)), float(b.get("y", 0))
+    bx2, by2 = bx1 + float(b.get("width", 0)), by1 + float(b.get("height", 0))
+    iw = max(0.0, min(ax2, bx2) - max(ax1, bx1))
+    ih = max(0.0, min(ay2, by2) - max(ay1, by1))
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    return inter / area_a if area_a > 0 else 0.0
+
+
+def has_meaningful_text(text):
+    """Bos veya yalniz noktalama olan OCR metni anlamsiz sayilir."""
+    if not isinstance(text, str):
+        return False
+    return any(ch.isalnum() for ch in text)
+
+
+def _dedupe_boxes(boxes, iou_threshold=OGKALU_SLICE_IOU):
+    kept = []
+    for box in sorted(boxes, key=lambda item: float(item.get("score", 0)), reverse=True):
+        if any(box_iou(box, other) >= iou_threshold for other in kept):
+            continue
+        kept.append(box)
+    return kept
+
+
+def _normalize_koharu_box(value):
+    if not isinstance(value, dict):
+        return None
+    if all(key in value for key in ("x", "y", "width", "height")):
+        return value
+    bounds = value.get("bounds")
+    if isinstance(bounds, dict):
+        return bounds
+    for field in ("source", "translation"):
+        frame = (value.get(field) or {}).get("frame")
+        if isinstance(frame, dict):
+            bounds = (frame.get("box") or {}).get("bounds")
+            if isinstance(bounds, dict):
+                return bounds
+    return None
+
+
+def find_missed_boxes(candidates, koharu_boxes, page_width, page_height):
+    """Koharu'nun kacirdigi yuksek guvenli ogkalu cls=1 kutularini dondurur."""
+    page_w = float(page_width or 0)
+    page_h = float(page_height or 0)
+    known = [box for box in (_normalize_koharu_box(item) for item in (koharu_boxes or [])) if box]
+    filtered = []
+    for candidate in candidates or []:
+        cls = candidate.get("cls", candidate.get("class_index", candidate.get("label", OGKALU_TEXT_CLASS)))
+        if isinstance(cls, str):
+            if cls not in ("1", "text_bubble"):
+                continue
+        elif int(cls) != OGKALU_TEXT_CLASS:
+            continue
+        score = float(candidate.get("score", 0))
+        if score < OGKALU_MIN_SCORE:
+            continue
+        x = float(candidate.get("x", 0))
+        y = float(candidate.get("y", 0))
+        width = float(candidate.get("width", 0))
+        height = float(candidate.get("height", 0))
+        if width <= 0 or height <= 0:
+            continue
+        x1 = max(0, int(round(x)))
+        y1 = max(0, int(round(y)))
+        x2 = int(round(x + width))
+        y2 = int(round(y + height))
+        if page_w > 0:
+            x1 = min(x1, int(page_w))
+            x2 = min(x2, int(page_w))
+        if page_h > 0:
+            y1 = min(y1, int(page_h))
+            y2 = min(y2, int(page_h))
+        if x2 <= x1 or y2 <= y1:
+            continue
+        filtered.append(
+            {
+                "x": x1,
+                "y": y1,
+                "width": x2 - x1,
+                "height": y2 - y1,
+                "score": score,
+            }
+        )
+    missed = []
+    for candidate in _dedupe_boxes(filtered, OGKALU_SLICE_IOU):
+        if any(
+            box_iou(candidate, known_box) >= MISSED_IOU
+            or box_ioa(candidate, known_box) >= MISSED_IOA
+            for known_box in known
+        ):
+            continue
+        missed.append(candidate)
+    return missed
+
+
+class OgkaluFallbackDetector:
+    """Opsiyonel ogkalu RT-DETR dedektoru. Bagimlilik/model yoksa sessizce kapali kalir."""
+
+    def __init__(self, model_path=None):
+        self.model_path = model_path or DEFAULT_ONNX_MODEL
+        self.enabled = False
+        self._np = None
+        self._pil_image = None
+        self._cv2 = None
+        self._session = None
+        self._image_input = None
+        self._size_input = None
+        self._output_names = []
+        try:
+            import numpy as np
+
+            self._np = np
+        except Exception:
+            return
+        try:
+            from PIL import Image
+
+            self._pil_image = Image
+        except Exception:
+            try:
+                import cv2
+
+                self._cv2 = cv2
+            except Exception:
+                return
+        if not self.model_path or not os.path.isfile(self.model_path):
+            return
+        try:
+            import onnxruntime as ort
+
+            self._session = ort.InferenceSession(
+                self.model_path, providers=["CPUExecutionProvider"]
+            )
+            inputs = [item.name for item in self._session.get_inputs()]
+            self._image_input = "images" if "images" in inputs else (inputs[0] if inputs else "images")
+            self._size_input = (
+                "orig_target_sizes"
+                if "orig_target_sizes" in inputs
+                else (inputs[1] if len(inputs) > 1 else "orig_target_sizes")
+            )
+            self._output_names = [item.name for item in self._session.get_outputs()]
+        except Exception:
+            self._session = None
+            return
+        self.enabled = True
+
+    @staticmethod
+    def slice_ranges(height):
+        height = int(height)
+        if height <= OGKALU_SINGLE_PASS_MAX_HEIGHT:
+            return [(0, height)]
+        ranges = []
+        start = 0
+        while True:
+            if start + OGKALU_SLICE_HEIGHT >= height:
+                ranges.append((max(0, height - OGKALU_SLICE_HEIGHT), height))
+                break
+            ranges.append((start, start + OGKALU_SLICE_HEIGHT))
+            start += OGKALU_SLICE_HEIGHT - OGKALU_SLICE_OVERLAP
+        return ranges
+
+    def _load_image(self, image_path):
+        if self._pil_image is not None:
+            return self._pil_image.open(image_path).convert("RGB")
+        array = self._cv2.imread(image_path, self._cv2.IMREAD_COLOR)
+        if array is None:
+            raise ValueError("gorsel okunamadi")
+        return self._cv2.cvtColor(array, self._cv2.COLOR_BGR2RGB)
+
+    def _size(self, image):
+        if self._pil_image is not None:
+            return image.size
+        return int(image.shape[1]), int(image.shape[0])
+
+    def _crop(self, image, top, bottom):
+        if self._pil_image is not None:
+            return image.crop((0, top, image.size[0], bottom))
+        return image[top:bottom, :, :]
+
+    def _preprocess(self, image):
+        if self._pil_image is not None:
+            resized = image.resize((640, 640), self._pil_image.BILINEAR)
+            array = self._np.asarray(resized, dtype=self._np.float32) / 255.0
+        else:
+            resized = self._cv2.resize(image, (640, 640), interpolation=self._cv2.INTER_LINEAR)
+            array = resized.astype(self._np.float32) / 255.0
+        return self._np.ascontiguousarray(self._np.transpose(array, (2, 0, 1))[None, ...])
+
+    def _infer_slice(self, crop, slice_width, slice_height, offset_y, page_width, page_height):
+        images = self._preprocess(crop)
+        sizes = self._np.array([[slice_width, slice_height]], dtype=self._np.int64)
+        outputs = self._session.run(
+            self._output_names,
+            {self._image_input: images, self._size_input: sizes},
+        )
+        output = dict(zip(self._output_names, outputs))
+        labels = output.get("labels")
+        boxes = output.get("boxes")
+        scores = output.get("scores")
+        if labels is None or boxes is None or scores is None:
+            return []
+        labels = labels[0]
+        boxes = boxes[0]
+        scores = scores[0]
+        result = []
+        for index in range(len(scores)):
+            score = float(scores[index])
+            if score < OGKALU_MIN_SCORE:
+                continue
+            if int(labels[index]) != OGKALU_TEXT_CLASS:
+                continue
+            x1, y1, x2, y2 = [float(value) for value in boxes[index]]
+            gx1 = max(0.0, min(float(page_width), x1))
+            gx2 = max(0.0, min(float(page_width), x2))
+            gy1 = max(0.0, min(float(page_height), y1 + offset_y))
+            gy2 = max(0.0, min(float(page_height), y2 + offset_y))
+            if gx2 <= gx1 or gy2 <= gy1:
+                continue
+            result.append(
+                {
+                    "x": gx1,
+                    "y": gy1,
+                    "width": gx2 - gx1,
+                    "height": gy2 - gy1,
+                    "score": score,
+                    "cls": OGKALU_TEXT_CLASS,
+                }
+            )
+        return result
+
+    def detect(self, image_path):
+        if not self.enabled:
+            return []
+        try:
+            image = self._load_image(image_path)
+        except Exception:
+            return []
+        width, height = self._size(image)
+        boxes = []
+        for top, bottom in self.slice_ranges(height):
+            crop = image if (top == 0 and bottom == height) else self._crop(image, top, bottom)
+            try:
+                boxes.extend(
+                    self._infer_slice(crop, width, bottom - top, top, width, height)
+                )
+            except Exception:
+                continue
+        return _dedupe_boxes(boxes, OGKALU_SLICE_IOU)
 
 
 # --------------------------------------------------------------------------- MCP
@@ -197,12 +493,21 @@ class KoharuMcp:
 
 
 class KoharuBridge:
-    def __init__(self, koharu_url, tmp_dir, token="", koharu_timeout=60.0, run_timeout=240.0):
+    def __init__(
+        self,
+        koharu_url,
+        tmp_dir,
+        token="",
+        koharu_timeout=60.0,
+        run_timeout=240.0,
+        ogkalu_detector=None,
+    ):
         self.koharu_url = koharu_url
         self.tmp_dir = os.path.abspath(tmp_dir)
         self.token = token
         self.koharu_timeout = koharu_timeout
         self.run_timeout = run_timeout
+        self.ogkalu_detector = ogkalu_detector
         self.lock = threading.Lock()
         self._client = None
         # Son 2 gecici sayfa Koharu projesinde tutulur; ani remove_page
@@ -293,6 +598,234 @@ class KoharuBridge:
             for page_id in pages:
                 self._remove_page(client, page_id)
 
+    def _ogkalu_active(self):
+        detector = self.ogkalu_detector
+        return detector is not None and bool(getattr(detector, "enabled", True))
+
+    @staticmethod
+    def _drop_layer_from_page(page, layer_id):
+        def prune(items):
+            kept = []
+            for item in items or []:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("id") == layer_id:
+                    continue
+                if item.get("children"):
+                    item["children"] = prune(item["children"])
+                kept.append(item)
+            return kept
+
+        page["layers"] = prune(page.get("layers") or [])
+        return page
+
+    @staticmethod
+    def _page_blocks(page):
+        blocks = []
+
+        def walk(layer):
+            if not isinstance(layer, dict):
+                return
+            if layer.get("kind") == "block":
+                blocks.append(layer)
+            for child in layer.get("children") or []:
+                walk(child)
+
+        for layer in (page or {}).get("layers") or []:
+            walk(layer)
+        return blocks
+
+    def _process_ogkalu_locked(self, client, page_id, image_path, stages, hybrid):
+        requested = list(stages)
+        if "detect" in requested:
+            run_id = client.call_json(
+                "run",
+                {"target": {"pages": [page_id]}, "stages": ["detect"]},
+            )
+            self._wait_run(client, run_id)
+        page = client.call_json("get_page", {"page": page_id}) or {}
+        size = page.get("size") or {}
+        page_width = int(size.get("width") or 0)
+        page_height = int(size.get("height") or 0)
+        try:
+            candidates = self.ogkalu_detector.detect(image_path) or []
+        except Exception as error:
+            print("[bridge] ogkalu dedektor hatasi: %s" % error, flush=True)
+            candidates = []
+        koharu_boxes = [
+            self._block_box(block)
+            for block in self._page_blocks(page)
+            if self._block_box(block) is not None
+        ]
+        missed = find_missed_boxes(candidates, koharu_boxes, page_width, page_height)
+        added = []
+        base_index = len(page.get("layers") or [])
+        for offset, rect in enumerate(missed):
+            bounds = {
+                "x": int(rect["x"]),
+                "y": int(rect["y"]),
+                "width": int(rect["width"]),
+                "height": int(rect["height"]),
+            }
+            layer = {
+                "kind": "block",
+                "role": "text",
+                "source": {
+                    "content": [],
+                    "frame": {
+                        "box": {
+                            "bounds": bounds,
+                            "fit": "shrink",
+                            "anchor": "start",
+                        }
+                    },
+                    "direction": "horizontal",
+                    "language": "und",
+                },
+            }
+            change = client.call_json(
+                "edit",
+                {
+                    "label": "Bridge ogkalu add_layer",
+                    "ops": [
+                        {
+                            "op": "add_layer",
+                            "page": page_id,
+                            "index": base_index + offset,
+                            "layer": layer,
+                        }
+                    ],
+                },
+            )
+            created = (change or {}).get("created") or []
+            block_id = created[0].get("id") if len(created) >= 1 else None
+            cleanup_id = created[2].get("id") if len(created) >= 3 else None
+            if not block_id or not cleanup_id:
+                print(
+                    "[Bridge] ogkalu add_layer yaniti eksik: %s"
+                    % json.dumps(change)[:200],
+                    flush=True,
+                )
+                continue
+            added.append(
+                {"block_id": block_id, "cleanup_id": cleanup_id, "rect": bounds}
+            )
+            hybrid["added"] += 1
+        remaining_stages = [stage for stage in requested if stage != "detect"]
+        if remaining_stages:
+            run_id = client.call_json(
+                "run",
+                {"target": {"pages": [page_id]}, "stages": remaining_stages},
+            )
+            self._wait_run(client, run_id)
+        page = client.call_json("get_page", {"page": page_id}) or {}
+        if not added:
+            return page
+        blocks_by_id = {
+            block.get("id"): block for block in self._page_blocks(page)
+        }
+        for entry in added:
+            block = blocks_by_id.get(entry["block_id"])
+            text = self._rich_text((block or {}).get("source"))
+            if not has_meaningful_text(text):
+                hybrid["skipped_empty"] += 1
+                try:
+                    client.call_json(
+                        "edit",
+                        {
+                            "label": "Bridge ogkalu remove empty block",
+                            "ops": [
+                                {
+                                    "op": "remove_layer",
+                                    "layer": entry["block_id"],
+                                }
+                            ],
+                        },
+                    )
+                    self._drop_layer_from_page(page, entry["block_id"])
+                except Exception as error:
+                    print(
+                        "[bridge] ogkalu bos blok silinemedi %s: %s"
+                        % (entry["block_id"], error),
+                        flush=True,
+                    )
+                continue
+            rect = entry["rect"]
+            width, height = int(rect["width"]), int(rect["height"])
+            if width * height > OGKALU_MAX_AREA:
+                print(
+                    "[Bridge] ogkalu area inpaint atlandi: kutu cok buyuk %dx%d (%d px)"
+                    % (width, height, width * height),
+                    flush=True,
+                )
+                continue
+            try:
+                run_id = client.call_json(
+                    "run",
+                    {
+                        "target": {
+                            "area": {
+                                "page": page_id,
+                                "area": {
+                                    "rect": rect,
+                                    "pixels": [255] * (width * height),
+                                },
+                                "prompt": None,
+                                "onto": {"layer": entry["cleanup_id"]},
+                            }
+                        },
+                        "stages": ["inpaint"],
+                    },
+                )
+                self._wait_run(client, run_id)
+                hybrid["inpainted"] += 1
+            except Exception as error:
+                print(
+                    "[bridge] ogkalu area inpaint hatasi %s: %s"
+                    % (entry["block_id"], error),
+                    flush=True,
+                )
+        return page
+
+    def _process_page_locked(self, client, image_path, out_dir, stages, include_sfx, mode):
+        stages = list(stages)
+        hybrid = {"added": 0, "inpainted": 0, "skipped_empty": 0}
+        change = client.call_json("import", {"paths": [image_path]})
+        page_id = self._created_page_id(change)
+        if not page_id:
+            raise BridgeError("koharu_import_failed", 500, json.dumps(change)[:500])
+        self._remember_page_locked(client, page_id)
+        if self._ogkalu_active():
+            page = self._process_ogkalu_locked(
+                client, page_id, image_path, stages, hybrid
+            )
+        else:
+            run_id = client.call_json(
+                "run",
+                {
+                    "target": {"pages": [page_id]},
+                    "stages": stages,
+                },
+            )
+            self._wait_run(client, run_id)
+            page = client.call_json("get_page", {"page": page_id}) or {}
+        os.makedirs(out_dir, exist_ok=True)
+        client.call_json(
+            "export",
+            {
+                "destination": out_dir,
+                "pages": [page_id],
+                "format": {"images": "png"},
+            },
+        )
+        cleaned_path = self._find_export(out_dir)
+        if cleaned_path is None:
+            raise BridgeError("koharu_export_missing", 500)
+        with open(cleaned_path, "rb") as file:
+            cleaned = file.read()
+        width, height, bubbles, stats = self._analyze_page(page, include_sfx)
+        return cleaned, width, height, bubbles, stats, hybrid
+
     def process_page(self, image_bytes, mime, stages, include_sfx, mode="clean"):
         extension = ALLOWED_MIME.get(mime)
         if extension is None:
@@ -301,7 +834,6 @@ class KoharuBridge:
         request_id = uuid.uuid4().hex
         image_path = os.path.join(self.tmp_dir, "req_%s%s" % (request_id, extension))
         out_dir = os.path.join(self.tmp_dir, "out_%s" % request_id)
-        page_id = None
         with open(image_path, "wb") as file:
             file.write(image_bytes)
         try:
@@ -309,51 +841,26 @@ class KoharuBridge:
                 client = None
                 try:
                     client = self._client_locked()
-                    change = client.call_json("import", {"paths": [image_path]})
-                    page_id = self._created_page_id(change)
-                    if not page_id:
-                        raise BridgeError("koharu_import_failed", 500, json.dumps(change)[:500])
-                    self._remember_page_locked(client, page_id)
-                    run_id = client.call_json(
-                        "run",
-                        {
-                            "target": {"pages": [page_id]},
-                            "stages": list(stages),
-                        },
+                    cleaned, width, height, bubbles, stats, hybrid = self._process_page_locked(
+                        client, image_path, out_dir, stages, include_sfx, mode
                     )
-                    self._wait_run(client, run_id)
-                    page = client.call_json("get_page", {"page": page_id}) or {}
-                    os.makedirs(out_dir, exist_ok=True)
-                    client.call_json(
-                        "export",
-                        {
-                            "destination": out_dir,
-                            "pages": [page_id],
-                            "format": {"images": "png"},
-                        },
-                    )
-                    cleaned_path = self._find_export(out_dir)
-                    if cleaned_path is None:
-                        raise BridgeError("koharu_export_missing", 500)
-                    with open(cleaned_path, "rb") as file:
-                        cleaned = file.read()
-                    width, height, bubbles, stats = self._analyze_page(page, include_sfx)
                 except Exception:
                     self._reset_client_locked()
                     raise
             duration_ms = int((time.time() - started) * 1000)
             translated = sum(1 for bubble in bubbles if bubble.get("translated_text"))
             print(
-                "[Bridge] mode=%s %dx%d -> Koharu blocks=%d, sent=%d (sfx=%d, skipped=%d), "
-                "translated=%d in %d ms"
+                "[Bridge] mode=%s %dx%d -> Koharu blocks=%d, ogkalu_added=%d "
+                "(inpainted=%d, skipped_empty=%d), sent=%d, translated=%d in %d ms"
                 % (
                     mode,
                     width,
                     height,
                     stats["blocks"],
+                    hybrid["added"],
+                    hybrid["inpainted"],
+                    hybrid["skipped_empty"],
                     stats["sent"],
-                    stats["sfx"],
-                    stats["skipped"],
                     translated,
                     duration_ms,
                 ),
@@ -621,7 +1128,7 @@ def local_ipv4_addresses():
     return sorted(addresses)
 
 
-def main(argv=None):
+def build_argument_parser():
     parser = argparse.ArgumentParser(description="Koharu PC Bridge")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8787)
@@ -630,19 +1137,35 @@ def main(argv=None):
     parser.add_argument("--tmp-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmp"))
     parser.add_argument("--koharu-timeout", type=float, default=60.0)
     parser.add_argument("--run-timeout", type=float, default=240.0)
+    parser.add_argument("--onnx-model", default=DEFAULT_ONNX_MODEL)
+    parser.add_argument("--no-ogkalu", action="store_true")
+    return parser
+
+
+def main(argv=None):
+    parser = build_argument_parser()
     args = parser.parse_args(argv)
 
+    detector = None
+    if not args.no_ogkalu:
+        detector = OgkaluFallbackDetector(args.onnx_model)
     bridge = KoharuBridge(
         koharu_url=args.koharu_url,
         tmp_dir=args.tmp_dir,
         token=args.token,
         koharu_timeout=args.koharu_timeout,
         run_timeout=args.run_timeout,
+        ogkalu_detector=detector,
     )
     server = ThreadingHTTPServer((args.host, args.port), make_handler(bridge))
     server.daemon_threads = True
     print("Koharu PC Bridge v%d" % BRIDGE_VERSION, flush=True)
     print("Koharu MCP: %s" % args.koharu_url, flush=True)
+    print(
+        "Ogkalu fallback: %s"
+        % ("ACIK" if detector is not None and detector.enabled else "kapali"),
+        flush=True,
+    )
     if args.token:
         print("Token korumasi: ACIK (X-Bridge-Token)", flush=True)
     print("Telefon ayarlarina girilecek adresler:", flush=True)

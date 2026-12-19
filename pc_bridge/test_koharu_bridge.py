@@ -7,12 +7,15 @@ dogrulama, Koharu kapaliyken 503 ve tmp dosyasinin finally'de silinmesi.
 """
 
 import base64
+import copy
+import io
 import json
 import os
 import shutil
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import error as urlerror
 from urllib import request as urlrequest
@@ -106,6 +109,11 @@ class MockKoharuMcpServer:
         self.removed_pages = []
         self.imported_pages = []
         self.exported = []
+        self.added_blocks = []
+        self.removed_layers = []
+        self.recognize_texts = []
+        self.translate_texts = []
+        self._added_counter = 0
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -176,6 +184,21 @@ class MockKoharuMcpServer:
                     "history": {"steps": [], "at": 0},
                 }
             elif name == "run":
+                stages = arguments.get("stages") or []
+                if "recognize" in stages:
+                    for entry in self.added_blocks:
+                        if entry["removed"]:
+                            continue
+                        if not koharu_bridge.KoharuBridge._rich_text(entry["layer"].get("source")):
+                            text = self.recognize_texts.pop(0) if self.recognize_texts else ""
+                            entry["layer"]["source"]["content"] = [{"insert": text}]
+                if "translate" in stages and self.translate_texts:
+                    for entry in self.added_blocks:
+                        if entry["removed"]:
+                            continue
+                        if not entry["layer"].get("translation"):
+                            text = self.translate_texts.pop(0)
+                            entry["layer"]["translation"] = {"content": [{"insert": text}]}
                 result = str(RUN_ID)
             elif name == "wait":
                 result = [
@@ -186,7 +209,13 @@ class MockKoharuMcpServer:
                     }
                 ]
             elif name == "get_page":
-                result = PAGE_JSON
+                page = copy.deepcopy(PAGE_JSON)
+                page["layers"].extend(
+                    copy.deepcopy(entry["layer"])
+                    for entry in self.added_blocks
+                    if not entry["removed"]
+                )
+                result = page
             elif name == "export":
                 destination = arguments["destination"]
                 os.makedirs(destination, exist_ok=True)
@@ -196,10 +225,59 @@ class MockKoharuMcpServer:
                 self.exported.append(path)
                 result = ["req.png"]
             elif name == "edit":
+                created = []
                 for op in arguments.get("ops") or []:
                     if op.get("op") == "remove_page":
                         self.removed_pages.append(op.get("page"))
-                result = {"revision": 2, "created": [], "layers": []}
+                    elif op.get("op") == "add_layer":
+                        self._added_counter += 1
+                        base = self._added_counter * 3
+                        block_id = "aaaaaaaa-0000-0000-0000-%012d" % (base - 2)
+                        mask_id = "aaaaaaaa-0000-0000-0000-%012d" % (base - 1)
+                        cleanup_id = "aaaaaaaa-0000-0000-0000-%012d" % base
+                        layer = op.get("layer") or {}
+                        rect = (
+                            ((layer.get("source") or {}).get("frame") or {})
+                            .get("box", {})
+                            .get("bounds")
+                        )
+                        self.added_blocks.append(
+                            {
+                                "block_id": block_id,
+                                "mask_id": mask_id,
+                                "cleanup_id": cleanup_id,
+                                "rect": rect,
+                                "removed": False,
+                                "layer": {
+                                    "id": block_id,
+                                    "kind": "block",
+                                    "role": layer.get("role", "text"),
+                                    "source": {
+                                        "content": [],
+                                        "frame": {"box": {"bounds": rect}},
+                                    },
+                                    "children": [],
+                                },
+                            }
+                        )
+                        created.extend(
+                            [
+                                {"kind": "layer", "id": block_id, "label": None},
+                                {"kind": "layer", "id": mask_id, "label": None},
+                                {"kind": "layer", "id": cleanup_id, "label": None},
+                            ]
+                        )
+                    elif op.get("op") == "remove_layer":
+                        target = op.get("layer")
+                        self.removed_layers.append(target)
+                        for entry in self.added_blocks:
+                            if entry["block_id"] == target:
+                                entry["removed"] = True
+                result = {
+                    "revision": 2,
+                    "created": created,
+                    "layers": [c["id"] for c in created[::3]],
+                }
             else:
                 return self._reply_error(payload["id"], -32601, "unknown tool " + str(name))
             return self._reply(payload["id"], {"content": [{"type": "text", "text": json.dumps(result)}]})
@@ -221,6 +299,23 @@ class MockKoharuMcpServer:
         return "application/json", json.dumps(message), headers
 
 
+class FakeOgkaluDetector:
+    """Testler icin gercek ONNX oturumu olmadan sabit aday kutulari dondurur."""
+
+    def __init__(self, boxes):
+        self.enabled = True
+        self.boxes = list(boxes)
+        self.paths = []
+
+    def detect(self, image_path):
+        self.paths.append(image_path)
+        return list(self.boxes)
+
+
+def _box(x, y, width, height, score=0.9, cls=1):
+    return {"x": x, "y": y, "width": width, "height": height, "score": score, "cls": cls}
+
+
 class BridgeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="koharu_bridge_test_")
@@ -229,14 +324,17 @@ class BridgeTest(unittest.TestCase):
         self.addCleanup(self.mock.stop)
         self.servers = []
 
-    def start_bridge(self, token="", koharu_url=None):
-        bridge = koharu_bridge.KoharuBridge(
-            koharu_url=koharu_url or self.mock.url,
-            tmp_dir=self.tmp,
-            token=token,
-            koharu_timeout=5.0,
-            run_timeout=5.0,
-        )
+    def start_bridge(self, token="", koharu_url=None, ogkalu_detector=None):
+        kwargs = {
+            "koharu_url": koharu_url or self.mock.url,
+            "tmp_dir": self.tmp,
+            "token": token,
+            "koharu_timeout": 5.0,
+            "run_timeout": 5.0,
+        }
+        if ogkalu_detector is not None:
+            kwargs["ogkalu_detector"] = ogkalu_detector
+        bridge = koharu_bridge.KoharuBridge(**kwargs)
         server = ThreadingHTTPServer(("127.0.0.1", 0), koharu_bridge.make_handler(bridge))
         server.daemon_threads = True
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -382,6 +480,230 @@ class BridgeTest(unittest.TestCase):
         with self.assertRaises(urlerror.HTTPError) as caught:
             self.post_image(base + "/process_page?stages=detect,render")
         self.assertEqual(400, caught.exception.code)
+
+    def test_ogkalu_mevcut_bloku_tekrar_eklemez(self):
+        fake = FakeOgkaluDetector([_box(12, 22, 90, 36, score=0.9)])
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["detect", "recognize", "inpaint"],
+            True,
+            mode="clean",
+        )
+        self.assertTrue(payload["ok"])
+        self.assertEqual([], self.mock.added_blocks)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(["detect"], run_calls[0]["stages"])
+        self.assertEqual(["recognize", "inpaint"], run_calls[1]["stages"])
+        self.assertFalse(any("area" in (args.get("target") or {}) for args in run_calls))
+        # Son get_page, kalan asamalarin run'undan sonra olmali.
+        run_positions = [
+            index for index, (name, _) in enumerate(self.mock.calls) if name == "run"
+        ]
+        get_positions = [
+            index for index, (name, _) in enumerate(self.mock.calls) if name == "get_page"
+        ]
+        self.assertGreater(get_positions[-1], run_positions[-1])
+
+    def test_add_layer_dolu_ocr_area_inpaint_cleanup(self):
+        fake = FakeOgkaluDetector([_box(400, 500, 200, 80, score=0.9)])
+        self.mock.recognize_texts = ["EXTRA TEXT"]
+        self.mock.translate_texts = ["EKSTRA METIN"]
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["detect", "recognize", "inpaint", "translate"],
+            True,
+            mode="full",
+        )
+        self.assertEqual("full", payload["mode"])
+        self.assertEqual(1, len(fake.paths))
+        self.assertEqual(1, len(self.mock.added_blocks))
+        entry = self.mock.added_blocks[0]
+        self.assertEqual(
+            {"x": 400, "y": 500, "width": 200, "height": 80}, entry["rect"]
+        )
+        edit_calls = [args for name, args in self.mock.calls if name == "edit"]
+        add_ops = [
+            op
+            for args in edit_calls
+            for op in args.get("ops") or []
+            if op.get("op") == "add_layer"
+        ]
+        self.assertEqual(1, len(add_ops))
+        bounds = add_ops[0]["layer"]["source"]["frame"]["box"]["bounds"]
+        self.assertEqual((400, 500, 200, 80), tuple(bounds[k] for k in ("x", "y", "width", "height")))
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        area_runs = [
+            args for args in run_calls if "area" in (args.get("target") or {})
+        ]
+        self.assertEqual(1, len(area_runs))
+        self.assertEqual(["inpaint"], area_runs[0]["stages"])
+        area = area_runs[0]["target"]["area"]
+        self.assertEqual(PAGE_ID, area["page"])
+        self.assertEqual(
+            {"x": 400, "y": 500, "width": 200, "height": 80}, area["area"]["rect"]
+        )
+        self.assertEqual(200 * 80, len(area["area"]["pixels"]))
+        self.assertEqual(200 * 80, sum(1 for p in area["area"]["pixels"] if p == 255))
+        self.assertIsNone(area["prompt"])
+        self.assertEqual({"layer": entry["cleanup_id"]}, area["onto"])
+        self.assertEqual(["detect"], run_calls[0]["stages"])
+        self.assertEqual(["recognize", "inpaint", "translate"], run_calls[1]["stages"])
+        extra = [b for b in payload["bubbles"] if b["text"] == "EXTRA TEXT"]
+        self.assertEqual(1, len(extra))
+        self.assertEqual("EKSTRA METIN", extra[0]["translated_text"])
+        self.assertEqual((400, 500, 600, 580), (extra[0]["left"], extra[0]["top"], extra[0]["right"], extra[0]["bottom"]))
+
+    def test_add_layer_bos_noktalama_ocr_area_inpaint_yok(self):
+        fake = FakeOgkaluDetector([_box(400, 500, 200, 80, score=0.9)])
+        self.mock.recognize_texts = ["... ?"]
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            payload = bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint", "translate"],
+                True,
+                mode="full",
+            )
+        self.assertEqual(1, len(self.mock.added_blocks))
+        block_id = self.mock.added_blocks[0]["block_id"]
+        self.assertIn(block_id, self.mock.removed_layers)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertFalse(any("area" in (args.get("target") or {}) for args in run_calls))
+        self.assertNotIn("EXTRA", [b["text"] for b in payload["bubbles"]])
+        self.assertEqual(5, len(payload["bubbles"]))
+        self.assertIn("ogkalu_added=1 (inpainted=0, skipped_empty=1)", output.getvalue())
+
+    def test_add_layer_buyuk_kutu_area_inpaint_atlanir(self):
+        fake = FakeOgkaluDetector([_box(0, 600, 800, 600, score=0.9)])
+        self.mock.recognize_texts = ["BIG TEXT"]
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            payload = bridge.process_page(
+                PNG_BYTES,
+                "image/png",
+                ["detect", "recognize", "inpaint"],
+                True,
+                mode="clean",
+            )
+        self.assertEqual(1, len(self.mock.added_blocks))
+        self.assertNotIn(self.mock.added_blocks[0]["block_id"], self.mock.removed_layers)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertFalse(any("area" in (args.get("target") or {}) for args in run_calls))
+        self.assertIn("ogkalu_added=1 (inpainted=0, skipped_empty=0)", output.getvalue())
+
+    def test_no_ogkalu_detektor_yoksa_eski_davranis(self):
+        bridge, _ = self.start_bridge()
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["detect", "recognize", "inpaint", "translate"],
+            True,
+            mode="full",
+        )
+        self.assertTrue(payload["ok"])
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(1, len(run_calls))
+        self.assertEqual(
+            ["detect", "recognize", "inpaint", "translate"], run_calls[0]["stages"]
+        )
+        self.assertEqual({"pages": [PAGE_ID]}, run_calls[0]["target"])
+        edit_calls = [args for name, args in self.mock.calls if name == "edit"]
+        self.assertEqual([], edit_calls)
+
+    def test_ogkalu_devre_disi_detektor_eski_davranis(self):
+        detector = koharu_bridge.OgkaluFallbackDetector(
+            model_path=os.path.join(self.tmp, "olmayan-model.onnx")
+        )
+        self.assertFalse(detector.enabled)
+        bridge, _ = self.start_bridge(ogkalu_detector=detector)
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["detect", "recognize", "inpaint", "translate"],
+            True,
+            mode="full",
+        )
+        self.assertTrue(payload["ok"])
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(1, len(run_calls))
+        self.assertEqual(
+            ["detect", "recognize", "inpaint", "translate"], run_calls[0]["stages"]
+        )
+
+
+class OgkaluUnitTest(unittest.TestCase):
+    def test_find_missed_boxes_iou_ioa_dusuk_skor_ve_tekillestirme(self):
+        blocks = [{"x": 0, "y": 0, "width": 100, "height": 100}]
+        candidates = [
+            # IoU tam 0.25 -> Koharu bulmus say, atla.
+            _box(0, 0, 100, 100, score=0.9),
+            # 40x40 koharu 100x100 icinde: IoU 0.16 < 0.25, IoA 1.0 >= 0.45 -> atla.
+            _box(30, 30, 40, 40, score=0.9),
+            # Esik alti skor / yanlis sinif -> ele.
+            _box(300, 300, 80, 80, score=0.54),
+            _box(300, 300, 80, 80, score=0.99, cls=0),
+            _box(300, 300, 80, 80, score=0.99, cls=2),
+            # Kaçırılan kutu + düşük skorlu çakışık kopyası -> tek kutu (yüksek skor).
+            _box(400, 400, 100, 100, score=0.80),
+            _box(405, 405, 100, 100, score=0.92),
+        ]
+        found = koharu_bridge.find_missed_boxes(candidates, blocks, 800, 1200)
+        self.assertEqual(1, len(found))
+        self.assertEqual({"x": 405, "y": 405, "width": 100, "height": 100}, {
+            k: found[0][k] for k in ("x", "y", "width", "height")
+        })
+        self.assertAlmostEqual(0.92, found[0]["score"])
+        # Sayfa sinirlarina kenetleme.
+        clamped = koharu_bridge.find_missed_boxes(
+            [_box(-20, -10, 60, 50, score=0.9)], [], 800, 1200
+        )
+        self.assertEqual({"x": 0, "y": 0, "width": 40, "height": 40}, {
+            k: clamped[0][k] for k in ("x", "y", "width", "height")
+        })
+
+    def test_anlamli_metin_kontrolu(self):
+        for text in ("HELLO", "... A", "Turkce 12"):
+            self.assertTrue(koharu_bridge.has_meaningful_text(text), text)
+        for text in ("", "   ", "...", "...?", "!!", ".,!?", None):
+            self.assertFalse(koharu_bridge.has_meaningful_text(text), repr(text))
+
+    def test_slice_ranges_2200_uzerinde_1000_300(self):
+        self.assertEqual([(0, 1200)], koharu_bridge.OgkaluFallbackDetector.slice_ranges(1200))
+        self.assertEqual([(0, 2200)], koharu_bridge.OgkaluFallbackDetector.slice_ranges(2200))
+        ranges = koharu_bridge.OgkaluFallbackDetector.slice_ranges(2500)
+        self.assertEqual((0, 1000), ranges[0])
+        self.assertEqual(2500, ranges[-1][1])
+        for start, end in ranges:
+            self.assertEqual(1000, end - start)
+        for (_, prev_end), (next_start, _) in zip(ranges, ranges[1:]):
+            self.assertGreaterEqual(prev_end - next_start, 300)
+
+    def test_onnx_model_yoksa_sessizce_devre_disi(self):
+        detector = koharu_bridge.OgkaluFallbackDetector(
+            model_path=os.path.join(tempfile.gettempdir(), "olmayan-model-xyz.onnx")
+        )
+        self.assertFalse(detector.enabled)
+        self.assertEqual([], detector.detect("olmayan.png"))
+
+    def test_cli_bayraklari(self):
+        parser = koharu_bridge.build_argument_parser()
+        defaults = parser.parse_args([])
+        self.assertFalse(defaults.no_ogkalu)
+        self.assertTrue(
+            defaults.onnx_model.replace("\\", "/").endswith(
+                "app/src/main/assets/bubble_detector.onnx"
+            )
+        )
+        parsed = parser.parse_args(["--no-ogkalu", "--onnx-model", "x.onnx"])
+        self.assertTrue(parsed.no_ogkalu)
+        self.assertEqual("x.onnx", parsed.onnx_model)
 
 
 if __name__ == "__main__":
