@@ -44,6 +44,8 @@ class ChapterAnalysisRepositoryClearTest {
 
     private lateinit var db: PanelCeviriDatabase
     private lateinit var repo: ChapterAnalysisRepository
+    private lateinit var detectionSettings: DetectionSettingsStore
+    private lateinit var cleanCache: com.example.panelceviri.data.render.KoharuCleanPageCache
 
     @Before
     fun setUp() {
@@ -51,7 +53,8 @@ class ChapterAnalysisRepositoryClearTest {
         db = Room.inMemoryDatabaseBuilder(context, PanelCeviriDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val detectionSettings = DetectionSettingsStore(context)
+        detectionSettings = DetectionSettingsStore(context)
+        cleanCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context)
         val translationSettingsStore = TranslationSettingsStore(context.translationSettingsDataStore)
         repo = ChapterAnalysisRepository(
             chapterDao = db.chapterDao(),
@@ -75,7 +78,7 @@ class ChapterAnalysisRepositoryClearTest {
             ),
             analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
             koharuBridgeClient = KoharuBridgeClient(okhttp3.OkHttpClient()),
-            koharuCleanPageCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context),
+            koharuCleanPageCache = cleanCache,
         )
     }
 
@@ -233,5 +236,140 @@ class ChapterAnalysisRepositoryClearTest {
         assertTrue(db.renderPatchDao().getByChapter(chapterId).isEmpty())
         assertTrue(!patchFile.exists())
         assertTrue(db.detectedBubbleDao().getByChapter(chapterId).isEmpty())
+    }
+
+    private data class TwoPageSeed(
+        val chapterId: Long,
+        val page1: String,
+        val page2: String,
+    )
+
+    private suspend fun seedTwoPages(status: String, translated: Boolean): TwoPageSeed {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folderId = db.folderDao().insert(FolderEntity(name = "F2", createdAt = 0L))
+        val chapterId = db.chapterDao().insert(
+            ChapterEntity(
+                folderId = folderId,
+                title = "B2",
+                pageCount = 2,
+                status = status,
+                createdAt = 0L,
+            ),
+        )
+        val stamp = System.nanoTime()
+        val page1 = java.io.File(context.cacheDir, "koharu-page1-$stamp.png")
+            .apply { writeBytes(byteArrayOf(1, 2, 3)) }.absolutePath
+        val page2 = java.io.File(context.cacheDir, "koharu-page2-$stamp.png")
+            .apply { writeBytes(byteArrayOf(1, 2, 3)) }.absolutePath
+        db.pageDao().insertAll(
+            listOf(
+                com.example.panelceviri.data.local.entity.PageEntity(
+                    chapterId = chapterId,
+                    index = 0,
+                    originalPath = page1,
+                    width = 4,
+                    height = 4,
+                    hash = "two-hash-1-$stamp",
+                ),
+                com.example.panelceviri.data.local.entity.PageEntity(
+                    chapterId = chapterId,
+                    index = 1,
+                    originalPath = page2,
+                    width = 4,
+                    height = 4,
+                    hash = "two-hash-2-$stamp",
+                ),
+            ),
+        )
+        for ((index, pagePath) in listOf(page1, page2).withIndex()) {
+            db.detectedBubbleDao().upsert(
+                DetectedBubbleEntity.fromDomain(
+                    DetectedBubble(
+                        id = "b-$index",
+                        chapterId = chapterId,
+                        pagePath = pagePath,
+                        pageIndex = index,
+                        box = BubbleBox(0, 0, 4, 4),
+                        type = BubbleType.BUBBLE,
+                        detectionSource = DetectionSource.ONNX,
+                        ocrText = "OCR-$index",
+                        translatedText = if (translated) "TR-$index" else null,
+                    ),
+                ),
+            )
+            db.pageReviewDao().upsert(
+                PageReviewEntity(
+                    pagePath = pagePath,
+                    chapterId = chapterId,
+                    isApproved = true,
+                    updatedAt = 0L,
+                ),
+            )
+            cleanCache.put(pagePath, byteArrayOf(1, 2, 3))
+            cleanCache.putFullRendered(pagePath, byteArrayOf(4, 5, 6))
+        }
+        return TwoPageSeed(chapterId, page1, page2)
+    }
+
+    @Test
+    fun `clearKoharuDetection tek sayfayi temizler diger sayfayi korur`() = runBlocking {
+        val seed = seedTwoPages(ChapterStatus.ANALYZED, translated = true)
+        assertTrue(cleanCache.get(seed.page1) != null)
+        assertTrue(cleanCache.getFullRendered(seed.page1) != null)
+
+        val result = repo.clearKoharuDetection(seed.chapterId, 0)
+
+        assertTrue(result.message.contains("Sayfa 1"))
+        assertEquals(1, result.processedPages)
+        assertTrue(db.detectedBubbleDao().getByPage(seed.page1).isEmpty())
+        assertEquals(1, db.detectedBubbleDao().getByPage(seed.page2).size)
+        assertTrue(db.pageReviewDao().getByChapter(seed.chapterId).none { it.pagePath == seed.page1 })
+        assertTrue(db.pageReviewDao().getByChapter(seed.chapterId).any { it.pagePath == seed.page2 })
+        assertEquals(null, cleanCache.get(seed.page1))
+        assertEquals(null, cleanCache.getFullRendered(seed.page1))
+        assertTrue(cleanCache.get(seed.page2) != null)
+        assertTrue(cleanCache.getFullRendered(seed.page2) != null)
+        assertEquals(ChapterStatus.ANALYZED, db.chapterDao().getById(seed.chapterId)?.status)
+    }
+
+    @Test
+    fun `clearKoharuTranslations tek sayfada ceviri siler algilama ve temiz onbellegi korur`() =
+        runBlocking {
+            val seed = seedTwoPages(ChapterStatus.TRANSLATED, translated = true)
+            val result = repo.clearKoharuTranslations(seed.chapterId, 0)
+
+            assertTrue(result.message.contains("Sayfa 1"))
+            val page1Bubbles = db.detectedBubbleDao().getByPage(seed.page1)
+            assertEquals(1, page1Bubbles.size)
+            assertEquals("OCR-0", page1Bubbles[0].ocrText)
+            assertEquals(null, page1Bubbles[0].translatedText)
+            val page2Bubbles = db.detectedBubbleDao().getByPage(seed.page2)
+            assertEquals("TR-1", page2Bubbles[0].translatedText)
+            assertEquals(null, cleanCache.getFullRendered(seed.page1))
+            assertTrue(cleanCache.get(seed.page1) != null)
+            assertTrue(cleanCache.get(seed.page2) != null)
+            assertTrue(cleanCache.getFullRendered(seed.page2) != null)
+            assertEquals(ChapterStatus.TRANSLATED, db.chapterDao().getById(seed.chapterId)?.status)
+        }
+
+    @Test
+    fun `runKoharuPipeline kopru kapaliyken net turkce hata doner`() = runBlocking {
+        detectionSettings.setKoharuBridgeEnabled(false)
+        val result = repo.runKoharuPipeline(1L, null, setOf("detect", "recognize"))
+
+        assertTrue(result.isError)
+        assertTrue(result.message.contains("Koharu köprüsü kapalı"))
+    }
+
+    @Test
+    fun `runKoharuPipeline inpaint translate kayitli blok yoksa bilgi doner`() = runBlocking {
+        detectionSettings.setKoharuBridgeEnabled(true)
+        val seed = seedTwoPages(ChapterStatus.ANALYZED, translated = false)
+        db.detectedBubbleDao().deleteByChapter(seed.chapterId)
+
+        val result = repo.runKoharuPipeline(seed.chapterId, null, setOf("inpaint", "translate"))
+
+        assertEquals(false, result.isError)
+        assertTrue(result.message.contains("kayıtlı algılama/OCR bloğu yok"))
     }
 }

@@ -89,6 +89,7 @@ fun DownloadsLibraryScreen(
     onOpenDownloads: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
     val archiveViewModel: ArchiveViewModel = hiltViewModel()
     val archiveState by archiveViewModel.state.collectAsStateWithLifecycle()
     val archiveShareIntent by archiveViewModel.shareIntent.collectAsStateWithLifecycle()
@@ -115,6 +116,7 @@ fun DownloadsLibraryScreen(
     var pendingExport by remember { mutableStateOf<PendingArchiveExport?>(null) }
     var exportDestination by remember { mutableStateOf<PendingArchiveExport?>(null) }
     var importSourceOpen by remember { mutableStateOf(false) }
+    var koharuChapter by remember { mutableStateOf<Chapter?>(null) }
 
     // SAF: MIME `application/octet-stream` seçilir; Android dosya adına `.zip` eklemez.
     val createArchiveLauncher = rememberLauncherForActivityResult(
@@ -184,6 +186,7 @@ fun DownloadsLibraryScreen(
                     } else {
                         "Akıllı dilimleme uygulanmadı (webtoon değil veya ayar kapalı)."
                     }
+                is LibraryNotice.KoharuResult -> notice.message
             },
         )
         viewModel.clearNotice()
@@ -434,6 +437,11 @@ fun DownloadsLibraryScreen(
                                     onRename = { chapterRenameTarget = chapter },
                                     onMove = { chapterMoveTarget = chapter },
                                     onDelete = { chapterDeleteTarget = chapter },
+                                    koharuBridgeEnabled = koharuBridgeEnabled,
+                                    onOpenKoharuBridge = {
+                                        koharuChapter = chapter
+                                        viewModel.openKoharuBridgeSheet()
+                                    },
                                     onExport = {
                                         exportTarget = ArchiveExportTarget(
                                             selection = ArchiveExportSelection.Chapters(
@@ -662,6 +670,34 @@ fun DownloadsLibraryScreen(
         )
     }
 
+    koharuChapter?.let { chapter ->
+        val koharuHealth by viewModel.koharuHealth.collectAsStateWithLifecycle()
+        val koharuRunning by viewModel.koharuRunning.collectAsStateWithLifecycle()
+        val koharuMessage by viewModel.koharuMessage.collectAsStateWithLifecycle()
+        val koharuMessageIsError by viewModel.koharuMessageIsError.collectAsStateWithLifecycle()
+        LaunchedEffect(koharuBridgeEnabled) { viewModel.refreshKoharuHealth() }
+        KoharuBridgeSheet(
+            chapterTitle = chapter.title,
+            pageCount = chapter.pageCount,
+            bridgeEnabled = koharuBridgeEnabled,
+            health = koharuHealth,
+            running = koharuRunning,
+            message = koharuMessage,
+            messageIsError = koharuMessageIsError,
+            onDismiss = { koharuChapter = null },
+            onRefreshHealth = { viewModel.refreshKoharuHealth() },
+            onRunPipeline = { pageIndex, stages ->
+                viewModel.runKoharuPipeline(chapter.id, pageIndex, stages)
+            },
+            onClearDetection = { pageIndex ->
+                viewModel.clearKoharuDetection(chapter.id, pageIndex)
+            },
+            onClearTranslations = { pageIndex ->
+                viewModel.clearKoharuTranslations(chapter.id, pageIndex)
+            },
+        )
+    }
+
     if (archiveState.busy) {
         ArchiveBusyDialog(title = archiveState.title, detail = archiveState.detail)
     }
@@ -880,6 +916,8 @@ private fun ChapterRow(
     onMove: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit = {},
+    koharuBridgeEnabled: Boolean = true,
+    onOpenKoharuBridge: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var showClearDetectionConfirm by remember { mutableStateOf(false) }
@@ -1009,6 +1047,11 @@ private fun ChapterRow(
                             onSmartStitch = {
                                 menuOpen = false
                                 onSmartStitchChapter()
+                            },
+                            koharuBridgeEnabled = koharuBridgeEnabled,
+                            onKoharuBridge = {
+                                menuOpen = false
+                                onOpenKoharuBridge()
                             },
                         )
                         DropdownMenuItem(

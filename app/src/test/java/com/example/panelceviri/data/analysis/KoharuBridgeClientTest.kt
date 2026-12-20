@@ -44,6 +44,7 @@ class KoharuBridgeClientTest {
     private var lastProcessQuery: String? = null
     private var lastProcessBody: ByteArray? = null
     private var lastProcessContentType: String? = null
+    private var lastProcessBlocksHeader: String? = null
 
     @Before
     fun setUp() {
@@ -60,6 +61,7 @@ class KoharuBridgeClientTest {
                     lastProcessQuery = request.query
                     lastProcessContentType = request.headers["content-type"]
                     lastProcessBody = request.body
+                    lastProcessBlocksHeader = request.headers["x-bridge-blocks"]
                     MiniResponse(processStatus, "application/json", processBody)
                 }
                 else -> MiniResponse(404, "application/json", """{"ok":false}""")
@@ -125,6 +127,66 @@ class KoharuBridgeClientTest {
         assertEquals("cmVuZGVy", response.renderedImageBase64)
         assertEquals("MERHABA", response.bubbles[0].translatedText)
         assertNull(response.inpaintedImageBase64)
+    }
+
+    @Test
+    fun `stages sorgusu sirali gonderilir ve bilinmeyen stage elenir`() = runBlocking {
+        val response = client.processPage(
+            baseUrl = baseUrl(),
+            token = "",
+            pagePath = pageFile().absolutePath,
+            includeSfx = true,
+            stages = setOf("translate", "inpaint", "detect", "recognize", "render"),
+        )
+        assertNotNull(response)
+        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("stages=detect,recognize,inpaint,translate"))
+        assertTrue("sorgu: $lastProcessQuery", !lastProcessQuery!!.contains("mode="))
+        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("include_sfx=1"))
+        assertNull(lastProcessBlocksHeader)
+    }
+
+    @Test
+    fun `bloklar base64 json header olarak gonderilir`() = runBlocking {
+        val blocks = listOf(
+            KoharuBlockDto(
+                left = 10,
+                top = 20,
+                right = 110,
+                bottom = 60,
+                text = "HELLO",
+                isSfx = true,
+            ),
+        )
+        val response = client.processPage(
+            baseUrl = baseUrl(),
+            token = "",
+            pagePath = pageFile().absolutePath,
+            includeSfx = true,
+            stages = setOf("inpaint", "translate"),
+            blocks = blocks,
+        )
+        assertNotNull(response)
+        val decoded = String(
+            java.util.Base64.getDecoder().decode(lastProcessBlocksHeader!!),
+            Charsets.UTF_8,
+        )
+        assertTrue("bloklar: $decoded", decoded.contains("\"text\":\"HELLO\""))
+        assertTrue("bloklar: $decoded", decoded.contains("\"is_sfx\":true"))
+        assertTrue("bloklar: $decoded", decoded.contains("\"right\":110"))
+    }
+
+    @Test
+    fun `bos blok listesi header gondermez`() = runBlocking {
+        client.processPage(
+            baseUrl = baseUrl(),
+            token = "",
+            pagePath = pageFile().absolutePath,
+            includeSfx = false,
+            stages = setOf("detect", "recognize"),
+            blocks = emptyList(),
+        )
+        assertNull(lastProcessBlocksHeader)
+        assertTrue("sorgu: $lastProcessQuery", lastProcessQuery!!.contains("stages=detect,recognize"))
     }
 
     @Test

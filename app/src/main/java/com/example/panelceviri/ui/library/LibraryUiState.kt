@@ -67,4 +67,7 @@ sealed interface LibraryNotice {
 
     /** SmartStitch özeti: [pages] yeni güvenli sayfa; 0 ise uygulanmadı. */
     data class SmartStitchSummary(val pages: Int) : LibraryNotice
+
+    /** Koharu işlem hattı veya temizleme sonucu mesajı. */
+    data class KoharuResult(val message: String, val isError: Boolean) : LibraryNotice
 }

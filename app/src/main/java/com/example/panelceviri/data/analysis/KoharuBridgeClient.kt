@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
@@ -37,6 +38,17 @@ data class KoharuBubbleDto(
     @SerialName("translated_text") val translatedText: String? = null,
     @SerialName("is_sfx") val isSfx: Boolean = false,
     @SerialName("text_color") val textColor: String? = null,
+)
+
+/** `inpaint,translate` gibi tespit içermeyen aşamalarda Koharu'ya geri konan mevcut blok. */
+@Serializable
+data class KoharuBlockDto(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val text: String,
+    @SerialName("is_sfx") val isSfx: Boolean = false,
 )
 
 /** `POST /process_page` yanıtı. */
@@ -146,6 +158,8 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
         pagePath: String,
         includeSfx: Boolean,
         fullTranslate: Boolean = false,
+        stages: Set<String>? = null,
+        blocks: List<KoharuBlockDto>? = null,
     ): KoharuPageResponse? = withContext(Dispatchers.IO) {
         if (inCooldown()) return@withContext null
         val file = File(pagePath)
@@ -156,12 +170,27 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
             "jpg", "jpeg" -> "image/jpeg"
             else -> return@withContext null
         }
+        val orderedStages = stages.orEmpty()
+            .filter { it in STAGE_ORDER }
+            .sortedBy { STAGE_ORDER.indexOf(it) }
+        val stageOrModeQuery = if (orderedStages.isNotEmpty()) {
+            "stages=" + orderedStages.joinToString(",")
+        } else {
+            "mode=" + if (fullTranslate) "full" else "clean"
+        }
         val url = baseUrl.trimEnd('/') + PROCESS_PATH +
-            "?mode=" + if (fullTranslate) "full" else "clean" +
+            "?" + stageOrModeQuery +
             "&include_sfx=" + if (includeSfx) "1" else "0"
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .apply { if (token.isNotBlank()) header(TOKEN_HEADER, token) }
+        if (!blocks.isNullOrEmpty()) {
+            val encodedBlocks = java.util.Base64.getEncoder().encodeToString(
+                json.encodeToString(blocks).toByteArray(Charsets.UTF_8),
+            )
+            requestBuilder.header(BLOCKS_HEADER, encodedBlocks)
+        }
+        val request = requestBuilder
             .post(file.readBytes().toRequestBody(mime.toMediaType()))
             .build()
         try {
@@ -186,7 +215,9 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
         const val COOLDOWN_MS = 20_000L
         const val HEALTH_CACHE_MS = 15_000L
         const val TOKEN_HEADER = "X-Bridge-Token"
+        const val BLOCKS_HEADER = "X-Bridge-Blocks"
         const val HEALTH_PATH = "/health"
         const val PROCESS_PATH = "/process_page"
+        val STAGE_ORDER = listOf("detect", "recognize", "inpaint", "translate")
     }
 }

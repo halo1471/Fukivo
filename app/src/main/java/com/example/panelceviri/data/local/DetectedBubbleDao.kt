@@ -83,6 +83,13 @@ interface DetectedBubbleDao {
     )
     suspend fun clearTranslations(chapterId: Long)
 
+    /** Tek sayfa çevirisini temizle: yalnız o sayfanın baloncukları sıfırlanır. */
+    @Query(
+        "UPDATE detected_bubbles SET translatedText = NULL, translateOverride = NULL, " +
+            "isTranslationManual = 0 WHERE pagePath = :pagePath",
+    )
+    suspend fun clearTranslationsByPage(pagePath: String)
+
     @Query("DELETE FROM detected_bubbles WHERE id = :id")
     suspend fun deleteById(id: String)
 

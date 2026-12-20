@@ -716,17 +716,19 @@ class KoharuBridge:
         size = page.get("size") or {}
         page_width = int(size.get("width") or 0)
         page_height = int(size.get("height") or 0)
-        try:
-            candidates = self.ogkalu_detector.detect(image_path) or []
-        except Exception as error:
-            print("[bridge] ogkalu dedektor hatasi: %s" % error, flush=True)
-            candidates = []
-        koharu_boxes = [
-            self._block_box(block)
-            for block in self._page_blocks(page)
-            if self._block_box(block) is not None
-        ]
-        missed = find_missed_boxes(candidates, koharu_boxes, page_width, page_height)
+        missed = []
+        if "detect" in requested:
+            try:
+                candidates = self.ogkalu_detector.detect(image_path) or []
+            except Exception as error:
+                print("[bridge] ogkalu dedektor hatasi: %s" % error, flush=True)
+                candidates = []
+            koharu_boxes = [
+                self._block_box(block)
+                for block in self._page_blocks(page)
+                if self._block_box(block) is not None
+            ]
+            missed = find_missed_boxes(candidates, koharu_boxes, page_width, page_height)
         added = []
         base_index = len(page.get("layers") or [])
         for offset, rect in enumerate(missed):
@@ -817,6 +819,8 @@ class KoharuBridge:
                         flush=True,
                     )
                 continue
+            if "inpaint" not in requested:
+                continue
             rect = entry["rect"]
             width, height = int(rect["width"]), int(rect["height"])
             if width * height > OGKALU_MAX_AREA:
@@ -854,7 +858,64 @@ class KoharuBridge:
                 )
         return page
 
-    def _process_page_locked(self, client, image_path, out_dir, stages, include_sfx, mode):
+    def _restore_blocks(self, client, page_id, blocks):
+        """Mevcut algilanmis bloklari taze Koharu sayfasina geri koyar.
+
+        Her istek ham gorseli yeni sayfa olarak ice aktardigi icin
+        `inpaint,translate` gibi tespit icermeyen Stage'lerde bloklar yoktur.
+        """
+        ops = []
+        for item in blocks or []:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            try:
+                left = int(item.get("left", 0))
+                top = int(item.get("top", 0))
+                right = int(item.get("right", left + 1))
+                bottom = int(item.get("bottom", top + 1))
+            except (TypeError, ValueError):
+                continue
+            layer = {
+                "kind": "block",
+                "role": "sfx" if item.get("is_sfx") else "text",
+                "source": {
+                    "content": [{"insert": text}],
+                    "frame": {
+                        "box": {
+                            "bounds": {
+                                "x": left,
+                                "y": top,
+                                "width": max(1, right - left),
+                                "height": max(1, bottom - top),
+                            },
+                            "fit": "shrink",
+                            "anchor": "start",
+                        }
+                    },
+                    "direction": "horizontal",
+                    "language": "und",
+                },
+            }
+            ops.append(
+                {
+                    "op": "add_layer",
+                    "page": page_id,
+                    "index": len(ops),
+                    "layer": layer,
+                }
+            )
+        if ops:
+            client.call_json(
+                "edit",
+                {"label": "Bridge restore blocks", "ops": ops},
+            )
+
+    def _process_page_locked(
+        self, client, image_path, out_dir, stages, include_sfx, mode, blocks=None
+    ):
         stages = list(stages)
         hybrid = {"added": 0, "inpainted": 0, "skipped_empty": 0}
         change = client.call_json("import", {"paths": [image_path]})
@@ -862,6 +923,8 @@ class KoharuBridge:
         if not page_id:
             raise BridgeError("koharu_import_failed", 500, json.dumps(change)[:500])
         self._remember_page_locked(client, page_id)
+        if blocks and "detect" not in stages:
+            self._restore_blocks(client, page_id, blocks)
         if self._ogkalu_active():
             page = self._process_ogkalu_locked(
                 client, page_id, image_path, stages, hybrid
@@ -869,24 +932,26 @@ class KoharuBridge:
         else:
             self._run_with_translate_recovery(client, page_id, stages, hybrid)
             page = client.call_json("get_page", {"page": page_id}) or {}
-        os.makedirs(out_dir, exist_ok=True)
-        client.call_json(
-            "export",
-            {
-                "destination": out_dir,
-                "pages": [page_id],
-                "format": {"images": "png"},
-            },
-        )
-        cleaned_path = self._find_export(out_dir)
-        if cleaned_path is None:
-            raise BridgeError("koharu_export_missing", 500)
-        with open(cleaned_path, "rb") as file:
-            cleaned = file.read()
+        cleaned = None
+        if any(stage in stages for stage in ("inpaint", "translate")):
+            os.makedirs(out_dir, exist_ok=True)
+            client.call_json(
+                "export",
+                {
+                    "destination": out_dir,
+                    "pages": [page_id],
+                    "format": {"images": "png"},
+                },
+            )
+            cleaned_path = self._find_export(out_dir)
+            if cleaned_path is None:
+                raise BridgeError("koharu_export_missing", 500)
+            with open(cleaned_path, "rb") as file:
+                cleaned = file.read()
         width, height, bubbles, stats = self._analyze_page(page, include_sfx)
         return cleaned, width, height, bubbles, stats, hybrid
 
-    def process_page(self, image_bytes, mime, stages, include_sfx, mode="clean"):
+    def process_page(self, image_bytes, mime, stages, include_sfx, mode="clean", blocks=None):
         extension = ALLOWED_MIME.get(mime)
         if extension is None:
             raise BridgeError("unsupported_media_type", 415)
@@ -902,7 +967,7 @@ class KoharuBridge:
                 try:
                     client = self._client_locked()
                     cleaned, width, height, bubbles, stats, hybrid = self._process_page_locked(
-                        client, image_path, out_dir, stages, include_sfx, mode
+                        client, image_path, out_dir, stages, include_sfx, mode, blocks=blocks
                     )
                 except Exception:
                     self._reset_client_locked()
@@ -935,9 +1000,12 @@ class KoharuBridge:
                 "bubbles": bubbles,
                 "inpainted_mime": "image/png",
             }
-            if mode == "full":
-                # translate aşaması sonrası export: Koharu'nun kendi font ve
-                # yerleşimiyle bitmiş sayfa.
+            if cleaned is None:
+                # detect,recognize: export/inpaint atlandi, sayfa gorseli yok.
+                payload["is_full_rendered"] = False
+            elif "translate" in stages:
+                # translate asamasi sonrasi export: Koharu'nun kendi font ve
+                # yerlesimiyle bitmis sayfa.
                 payload["rendered_image_base64"] = base64.b64encode(cleaned).decode("ascii")
                 payload["is_full_rendered"] = True
             else:
@@ -1130,25 +1198,42 @@ def make_handler(bridge):
                 return
             body = self.rfile.read(length)
             query = parse_qs(parsed.query)
-            mode = (query.get("mode") or [""])[0].strip().lower()
-            if mode and mode not in ALLOWED_MODES:
+            mode_raw = (query.get("mode") or [""])[0].strip().lower()
+            if mode_raw and mode_raw not in ALLOWED_MODES:
                 self._json(400, {"ok": False, "error": "bad_mode"})
                 return
-            if mode:
-                # mode=full: Koharu tam hattı (çeviri dahil) -> bitmiş sayfa render'ı.
+            stages_raw = (query.get("stages") or [""])[0].strip()
+            if stages_raw:
+                stages = [s.strip() for s in stages_raw.split(",") if s.strip()]
+                mode = "full" if "translate" in stages else "clean"
+            elif mode_raw:
+                # mode=full: Koharu tam hatti (ceviri dahil) -> bitmis sayfa render'i.
+                mode = mode_raw
                 stages = ["detect", "recognize", "inpaint"] + (
                     ["translate"] if mode == "full" else []
                 )
             else:
                 mode = "clean"
-                stages_raw = (query.get("stages") or ["detect,recognize,inpaint"])[0]
-                stages = [s.strip() for s in stages_raw.split(",") if s.strip()]
+                stages = ["detect", "recognize", "inpaint"]
             if not stages or any(s not in ALLOWED_STAGES for s in stages):
                 self._json(400, {"ok": False, "error": "bad_stages"})
                 return
+            blocks = None
+            blocks_header = self.headers.get("X-Bridge-Blocks")
+            if blocks_header:
+                try:
+                    decoded = base64.b64decode(blocks_header).decode("utf-8")
+                    blocks = json.loads(decoded)
+                    if not isinstance(blocks, list):
+                        raise ValueError("blocks must be a list")
+                except Exception:
+                    self._json(400, {"ok": False, "error": "bad_blocks"})
+                    return
             include_sfx = (query.get("include_sfx") or ["1"])[0] not in ("0", "false", "no")
             try:
-                result = bridge.process_page(body, mime, stages, include_sfx, mode=mode)
+                result = bridge.process_page(
+                    body, mime, stages, include_sfx, mode=mode, blocks=blocks
+                )
             except BridgeError as error:
                 self._json(
                     error.status,

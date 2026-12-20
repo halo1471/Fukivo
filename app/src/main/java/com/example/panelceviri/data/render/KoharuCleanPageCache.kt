@@ -54,6 +54,14 @@ class KoharuCleanPageCache @Inject constructor(
         deleteGenerationCounter.incrementAndGet()
     }
 
+    /** Çeviri temizliğinde yalnız bitmiş render katmanını siler; temiz sayfa kalır. */
+    fun deleteFullForPages(pagePaths: List<String>) {
+        for (pagePath in pagePaths) {
+            runCatching { File(root, key(Layer.FULL, pagePath) + ".png").delete() }
+        }
+        deleteGenerationCounter.incrementAndGet()
+    }
+
     fun clearAll() {
         runCatching { root.deleteRecursively() }
         deleteGenerationCounter.incrementAndGet()

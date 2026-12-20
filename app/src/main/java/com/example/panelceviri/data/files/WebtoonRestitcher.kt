@@ -33,9 +33,19 @@ internal fun moveFileSafely(source: File, target: File): Boolean {
  */
 internal fun deleteFileSafely(file: File): Boolean {
     if (!file.exists()) return true
-    if (file.delete()) return true
-    System.gc()
-    return file.delete() || !file.exists()
+    repeat(5) { attempt ->
+        if (file.delete() || !file.exists()) return true
+        if (attempt < 4) {
+            System.gc()
+            try {
+                Thread.sleep(20)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return !file.exists()
+            }
+        }
+    }
+    return !file.exists()
 }
 
 /**

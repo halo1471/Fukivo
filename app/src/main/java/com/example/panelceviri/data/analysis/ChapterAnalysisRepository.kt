@@ -69,6 +69,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+/** Koharu işlem hattı / temizleme sonucu; UI mesaj ve hata durumunu gösterir. */
+data class KoharuOperationResult(
+    val processedPages: Int = 0,
+    val skippedPages: Int = 0,
+    val translatedBubbles: Int = 0,
+    val message: String,
+    val isError: Boolean = false,
+)
+
 /** Kuyruk tarafından kullanılan analiz motoru sözleşmesi. */
 const val KOHARU_BRIDGE_DETECTOR_NAME = "Koharu PC Bridge"
 
@@ -274,6 +283,238 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         renderPatchCache.deleteFiles(patchPaths)
         koharuCleanPageCache.deleteForPages(pagePaths)
+    }
+
+    /** Koharu algılama/OCR verisini temizler; [pageIndex] null ise tüm bölüm. */
+    suspend fun clearKoharuDetection(chapterId: Long, pageIndex: Int? = null): KoharuOperationResult {
+        val pages = pageDao.getByChapter(chapterId).sortedBy { it.index }
+        val targets = if (pageIndex == null) pages else listOfNotNull(pages.getOrNull(pageIndex))
+        if (targets.isEmpty()) {
+            return KoharuOperationResult(message = "Temizlenecek sayfa bulunamadı.", isError = true)
+        }
+        val pagePaths = targets.map { it.originalPath }
+        val pageHashes = targets.map { it.hash }
+        val patchPaths = mutableListOf<String>()
+        database.withTransaction {
+            if (pageIndex == null) {
+                patchPaths += renderPatchDao.getFilePathsByChapter(chapterId)
+                renderPatchDao.deleteByChapter(chapterId)
+                bubbleDao.deleteByChapter(chapterId)
+                stitchDao.deleteByChapter(chapterId)
+                pageReviewDao.deleteByChapter(chapterId)
+                chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+            } else {
+                for (target in targets) {
+                    val patches = renderPatchDao.getByPage(target.originalPath)
+                    patchPaths += patches.map { it.patchFilePath }
+                    patches.forEach { renderPatchDao.deleteByKey(it.patchKey) }
+                    bubbleDao.deleteByPage(target.originalPath)
+                    pageReviewDao.delete(target.originalPath)
+                }
+                for (entity in stitchDao.getByChapter(chapterId)) {
+                    if (decodeStitchParts(entity).any { it.pagePath in pagePaths }) {
+                        stitchDao.delete(entity.groupId)
+                    }
+                }
+                if (bubbleDao.getByChapter(chapterId).isEmpty()) {
+                    chapterDao.updateStatus(chapterId, ChapterStatus.RAW)
+                }
+            }
+            translationCacheStore.deleteByPageHashes(pageHashes)
+        }
+        renderPatchCache.deleteFiles(patchPaths)
+        koharuCleanPageCache.deleteForPages(pagePaths)
+        val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
+        return KoharuOperationResult(
+            processedPages = targets.size,
+            message = "Koharu algılama & OCR temizlendi ($scope).",
+        )
+    }
+
+    /** Koharu çevirilerini temizler; algılama/OCR korunur, [pageIndex] null ise tüm bölüm. */
+    suspend fun clearKoharuTranslations(chapterId: Long, pageIndex: Int? = null): KoharuOperationResult {
+        val pages = pageDao.getByChapter(chapterId).sortedBy { it.index }
+        val targets = if (pageIndex == null) pages else listOfNotNull(pages.getOrNull(pageIndex))
+        if (targets.isEmpty()) {
+            return KoharuOperationResult(message = "Temizlenecek sayfa bulunamadı.", isError = true)
+        }
+        val pagePaths = targets.map { it.originalPath }
+        val pageHashes = targets.map { it.hash }
+        var patchPaths: List<String> = emptyList()
+        database.withTransaction {
+            if (pageIndex == null) {
+                patchPaths = renderPatchDao.getFilePathsByChapter(chapterId)
+                renderPatchDao.deleteByChapter(chapterId)
+                bubbleDao.clearTranslations(chapterId)
+                translationCacheStore.deleteByPageHashes(pageHashes)
+                chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+            } else {
+                val paths = mutableListOf<String>()
+                for (target in targets) {
+                    val patches = renderPatchDao.getByPage(target.originalPath)
+                    paths += patches.map { it.patchFilePath }
+                    patches.forEach { renderPatchDao.deleteByKey(it.patchKey) }
+                    bubbleDao.clearTranslationsByPage(target.originalPath)
+                }
+                patchPaths = paths
+                translationCacheStore.deleteByPageHashes(pageHashes)
+                if (bubbleDao.getByChapter(chapterId).none { !it.translatedText.isNullOrBlank() }) {
+                    chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+                }
+            }
+        }
+        renderPatchCache.deleteFiles(patchPaths)
+        koharuCleanPageCache.deleteFullForPages(pagePaths)
+        val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
+        return KoharuOperationResult(
+            processedPages = targets.size,
+            message = "Koharu çevirileri temizlendi ($scope).",
+        )
+    }
+
+    /**
+     * Koharu köprüsünde seçilen işlem hattını çalıştırır. [pageIndex] null ise
+     * tüm sayfalar; `inpaint,translate` mevcut bloklarla geri yüklenir.
+     */
+    suspend fun runKoharuPipeline(
+        chapterId: Long,
+        pageIndex: Int?,
+        stages: Set<String>,
+    ): KoharuOperationResult = withContext(Dispatchers.IO) {
+        val orderedStages = stages.filter { it in KoharuBridgeClient.STAGE_ORDER }
+        if (orderedStages.isEmpty() || orderedStages.size != stages.size) {
+            return@withContext KoharuOperationResult(
+                message = "Geçersiz Koharu işlem hattı aşamaları.",
+                isError = true,
+            )
+        }
+        if (!detectionSettings.koharuBridgeEnabledNow()) {
+            return@withContext KoharuOperationResult(
+                message = "Koharu köprüsü kapalı. Ayarlar'dan 'PC Hızlandırma (Koharu Bridge)' seçeneğini açın.",
+                isError = true,
+            )
+        }
+        val bridgeUrl = detectionSettings.koharuBridgeUrlNow().trim()
+        if (bridgeUrl.isBlank()) {
+            return@withContext KoharuOperationResult(
+                message = "Koharu köprüsü adresi boş. Ayarlar'dan sunucu adresini girin.",
+                isError = true,
+            )
+        }
+        val token = detectionSettings.koharuBridgeTokenNow()
+        koharuBridgeClient.resetCooldown()
+        val allPages = pageDao.getByChapter(chapterId).sortedBy { it.index }
+        val pages = if (pageIndex == null) allPages else listOfNotNull(allPages.getOrNull(pageIndex))
+        if (pages.isEmpty()) {
+            return@withContext KoharuOperationResult(
+                message = if (pageIndex == null) "Bölümde sayfa bulunamadı." else "Sayfa bulunamadı.",
+                isError = true,
+            )
+        }
+        val blocksOnly = "detect" !in stages && "recognize" !in stages
+        var processed = 0
+        var skipped = 0
+        var translated = 0
+        var failure: String? = null
+        for (page in pages) {
+            if (!File(page.originalPath).isFile) {
+                skipped++
+                continue
+            }
+            val existingEntities = bubbleDao.getByPage(page.originalPath)
+            val blocks = existingEntities
+                .filter { !it.isIgnored && !it.ocrText.isNullOrBlank() }
+                .map { entity ->
+                    KoharuBlockDto(
+                        left = entity.left,
+                        top = entity.top,
+                        right = entity.right,
+                        bottom = entity.bottom,
+                        text = entity.ocrText!!.trim(),
+                        isSfx = BubbleType.fromStorage(entity.type) == BubbleType.SFX,
+                    )
+                }
+            if (blocksOnly && blocks.isEmpty()) {
+                skipped++
+                continue
+            }
+            val (pageWidth, pageHeight) = resolveDimensions(
+                page.originalPath,
+                page.width,
+                page.height,
+            )
+            val response = koharuBridgeClient.processPage(
+                baseUrl = bridgeUrl,
+                token = token,
+                pagePath = page.originalPath,
+                includeSfx = true,
+                stages = stages,
+                blocks = if (blocksOnly) blocks else null,
+            )
+            if (response == null) {
+                failure = "Koharu köprüsüne ulaşılamadı (PC kapalı veya Koharu açık değil)."
+                break
+            }
+            if (blocksOnly && response.bubbles.isEmpty()) {
+                skipped++
+                continue
+            }
+            val existing = existingEntities.map { it.toDomain() }
+            val manualPreserved = existing.filter { it.isManual }
+            val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
+            val result = finishFromKoharu(
+                response = response,
+                chapterId = chapterId,
+                pagePath = page.originalPath,
+                pageIndex = page.index,
+                pageWidth = pageWidth,
+                pageHeight = pageHeight,
+                manualPreserved = manualPreserved,
+                ignoredExisting = ignoredExisting,
+                startedAt = System.currentTimeMillis(),
+                trace = TraceSession.NOOP,
+                pageNumber = page.index + 1,
+            )
+            translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
+            processed++
+        }
+        if (failure == null && processed > 0) {
+            when {
+                "translate" in stages -> {
+                    val hasTranslation = bubbleDao.getByChapter(chapterId)
+                        .any { !it.translatedText.isNullOrBlank() }
+                    chapterDao.updateStatus(
+                        chapterId,
+                        if (hasTranslation) ChapterStatus.TRANSLATED else ChapterStatus.ANALYZED,
+                    )
+                }
+                "detect" in stages || "recognize" in stages ->
+                    chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZED)
+            }
+        }
+        val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
+        val skippedSuffix = if (skipped > 0) " Atlanan: $skipped." else ""
+        val message = when {
+            failure != null -> "$failure İşlenen sayfa: $processed/${pages.size}."
+            processed == 0 && blocksOnly && skipped > 0 ->
+                "Bu kapsamda kayıtlı algılama/OCR bloğu yok. Önce 'Sadece Algılama + OCR' çalıştırın."
+            processed == 0 -> "İşlenecek sayfa bulunamadı ($scope)."
+            blocksOnly ->
+                "Koharu doldurma + çeviri: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$skippedSuffix"
+            "translate" in stages ->
+                "Koharu tam hattı: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$skippedSuffix"
+            "inpaint" in stages ->
+                "Koharu doldurma: $processed sayfa işlendi ($scope).$skippedSuffix"
+            else ->
+                "Koharu algılama + OCR: $processed sayfa işlendi ($scope).$skippedSuffix"
+        }
+        KoharuOperationResult(
+            processedPages = processed,
+            skippedPages = skipped,
+            translatedBubbles = translated,
+            message = message,
+            isError = failure != null,
+        )
     }
 
     override suspend fun onCancelled(chapterId: Long) {

@@ -105,6 +105,7 @@ class MockKoharuMcpServer:
     def __init__(self, sse=False, run_outcome="done"):
         self.sse = sse
         self.run_outcome = run_outcome
+        self.page = copy.deepcopy(PAGE_JSON)
         self.calls = []
         self.removed_pages = []
         self.imported_pages = []
@@ -227,7 +228,7 @@ class MockKoharuMcpServer:
                     }
                 ]
             elif name == "get_page":
-                page = copy.deepcopy(PAGE_JSON)
+                page = copy.deepcopy(self.page)
                 page["layers"].extend(
                     copy.deepcopy(entry["layer"])
                     for entry in self.added_blocks
@@ -270,10 +271,13 @@ class MockKoharuMcpServer:
                                     "id": block_id,
                                     "kind": "block",
                                     "role": layer.get("role", "text"),
-                                    "source": {
-                                        "content": [],
-                                        "frame": {"box": {"bounds": rect}},
-                                    },
+                                    "source": copy.deepcopy(
+                                        layer.get("source")
+                                        or {
+                                            "content": [],
+                                            "frame": {"box": {"bounds": rect}},
+                                        }
+                                    ),
                                     "children": [],
                                 },
                             }
@@ -463,6 +467,98 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("inpainted_image_base64", payload)
         run_calls = [args for name, args in self.mock.calls if name == "run"]
         self.assertNotIn("translate", run_calls[-1]["stages"])
+
+    def test_process_page_detect_recognize_inpaint_ve_export_atlar(self):
+        _, base = self.start_bridge()
+        with self.post_image(base + "/process_page?stages=detect,recognize") as response:
+            payload = json.loads(response.read())
+        self.assertFalse(payload["is_full_rendered"])
+        self.assertNotIn("inpainted_image_base64", payload)
+        self.assertNotIn("rendered_image_base64", payload)
+        self.assertEqual(5, len(payload["bubbles"]))
+        self.assertEqual([], self.mock.exported)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(["detect", "recognize"], run_calls[-1]["stages"])
+        self.assertNotIn("inpaint", run_calls[-1]["stages"])
+
+    def test_process_page_inpaint_translate_mevcut_bloklarla_guvenli(self):
+        self.mock.page["layers"] = []
+        self.mock.translate_texts = ["CEVIRI"]
+        _, base = self.start_bridge()
+        blocks = [
+            {
+                "left": 10,
+                "top": 20,
+                "right": 110,
+                "bottom": 60,
+                "text": "HELLO",
+                "is_sfx": False,
+            }
+        ]
+        header = base64.b64encode(json.dumps(blocks).encode("utf-8")).decode("ascii")
+        request = urlrequest.Request(
+            base + "/process_page?stages=inpaint,translate",
+            data=PNG_BYTES,
+            headers={
+                "Content-Type": "image/png",
+                "X-Bridge-Blocks": header,
+            },
+            method="POST",
+        )
+        with urlrequest.urlopen(request, timeout=20) as response:
+            payload = json.loads(response.read())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["is_full_rendered"])
+        self.assertIn("rendered_image_base64", payload)
+        self.assertEqual(1, len(payload["bubbles"]))
+        self.assertEqual("HELLO", payload["bubbles"][0]["text"])
+        self.assertEqual("CEVIRI", payload["bubbles"][0]["translated_text"])
+        self.assertEqual(1, len(self.mock.exported))
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertEqual(["inpaint", "translate"], run_calls[-1]["stages"])
+
+    def test_process_page_inpaint_translate_bloksuz_guvenli(self):
+        self.mock.page["layers"] = []
+        _, base = self.start_bridge()
+        with self.post_image(base + "/process_page?stages=inpaint,translate") as response:
+            payload = json.loads(response.read())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["is_full_rendered"])
+        self.assertEqual([], payload["bubbles"])
+        self.assertEqual(1, len(self.mock.exported))
+
+    def test_process_page_gecersiz_bloklar_400(self):
+        _, base = self.start_bridge()
+        request = urlrequest.Request(
+            base + "/process_page?stages=inpaint,translate",
+            data=PNG_BYTES,
+            headers={
+                "Content-Type": "image/png",
+                "X-Bridge-Blocks": "!!!bozuk!!!",
+            },
+            method="POST",
+        )
+        with self.assertRaises(urlerror.HTTPError) as caught:
+            urlrequest.urlopen(request, timeout=20)
+        self.assertEqual(400, caught.exception.code)
+        payload = json.loads(caught.exception.read())
+        self.assertEqual("bad_blocks", payload["error"])
+
+    def test_ogkalu_detect_yokken_inpaint_translate_blok_eklemez(self):
+        fake = FakeOgkaluDetector([_box(400, 500, 200, 80, score=0.9)])
+        self.mock.page["layers"] = []
+        bridge, _ = self.start_bridge(ogkalu_detector=fake)
+        payload = bridge.process_page(
+            PNG_BYTES,
+            "image/png",
+            ["inpaint", "translate"],
+            True,
+            mode="clean",
+        )
+        self.assertTrue(payload["ok"])
+        self.assertEqual([], fake.paths)
+        self.assertEqual([], self.mock.added_blocks)
+        self.assertEqual([], payload["bubbles"])
 
     def test_koharu_kapaliyken_503(self):
         _, base = self.start_bridge(koharu_url="http://127.0.0.1:9/mcp")

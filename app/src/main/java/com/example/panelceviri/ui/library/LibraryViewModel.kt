@@ -6,11 +6,17 @@ import com.example.panelceviri.domain.library.InvalidMoveException
 import com.example.panelceviri.extension.ExtensionManager
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.repository.LibraryRepository
+import com.example.panelceviri.data.analysis.DetectionSettingsStore
+import com.example.panelceviri.data.analysis.KoharuBridgeClient
+import com.example.panelceviri.data.analysis.KoharuHealthResult
+import com.example.panelceviri.data.analysis.KoharuOperationResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -25,6 +31,8 @@ class LibraryViewModel @Inject constructor(
     private val extensionManager: ExtensionManager,
     private val translationQueue: com.example.panelceviri.data.analysis.ChapterTranslationQueue,
     private val analysisRepository: com.example.panelceviri.data.analysis.ChapterAnalysisRepository,
+    private val detectionSettings: DetectionSettingsStore,
+    private val koharuBridgeClient: KoharuBridgeClient,
 ) : ViewModel() {
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
@@ -165,6 +173,80 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             val pages = runCatching { analysisRepository.restitchChapter(chapterId) }.getOrDefault(0)
             notice.value = LibraryNotice.SmartStitchSummary(pages)
+        }
+    }
+
+    // ------------------------------------------------------- Koharu PC köprüsü
+
+    /** Koharu köprüsü ayarı; sheet'te "Köprü kapalı" bilgisi için canlı akış. */
+    val koharuBridgeEnabled: StateFlow<Boolean> = detectionSettings.koharuBridgeEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _koharuHealth = MutableStateFlow<KoharuHealthResult?>(null)
+    val koharuHealth: StateFlow<KoharuHealthResult?> = _koharuHealth.asStateFlow()
+
+    private val _koharuRunning = MutableStateFlow(false)
+    val koharuRunning: StateFlow<Boolean> = _koharuRunning.asStateFlow()
+
+    private val _koharuMessage = MutableStateFlow<String?>(null)
+    val koharuMessage: StateFlow<String?> = _koharuMessage.asStateFlow()
+
+    private val _koharuMessageIsError = MutableStateFlow(false)
+    val koharuMessageIsError: StateFlow<Boolean> = _koharuMessageIsError.asStateFlow()
+
+    /** Sheet açılışında eski mesajı temizler; sağlık durumu sheet açılınca tazelenir. */
+    fun openKoharuBridgeSheet() {
+        _koharuMessage.value = null
+        _koharuMessageIsError.value = false
+    }
+
+    fun refreshKoharuHealth() {
+        viewModelScope.launch {
+            val enabled = runCatching { detectionSettings.koharuBridgeEnabledNow() }
+                .getOrDefault(false)
+            if (!enabled) {
+                _koharuHealth.value = null
+                return@launch
+            }
+            val url = runCatching { detectionSettings.koharuBridgeUrlNow() }.getOrDefault("")
+            val token = runCatching { detectionSettings.koharuBridgeTokenNow() }.getOrDefault("")
+            _koharuHealth.value = runCatching {
+                koharuBridgeClient.checkHealth(url, token)
+            }.getOrNull()
+        }
+    }
+
+    fun runKoharuPipeline(chapterId: Long, pageIndex: Int?, stages: Set<String>) {
+        runKoharuOperation {
+            analysisRepository.runKoharuPipeline(chapterId, pageIndex, stages)
+        }
+    }
+
+    fun clearKoharuDetection(chapterId: Long, pageIndex: Int?) {
+        runKoharuOperation {
+            analysisRepository.clearKoharuDetection(chapterId, pageIndex)
+        }
+    }
+
+    fun clearKoharuTranslations(chapterId: Long, pageIndex: Int?) {
+        runKoharuOperation {
+            analysisRepository.clearKoharuTranslations(chapterId, pageIndex)
+        }
+    }
+
+    private fun runKoharuOperation(action: suspend () -> KoharuOperationResult) {
+        if (_koharuRunning.value) return
+        viewModelScope.launch {
+            _koharuRunning.value = true
+            _koharuMessage.value = null
+            _koharuMessageIsError.value = false
+            val result = runCatching { action() }.getOrNull()
+            val message = result?.message ?: "Koharu işlemi başarısız oldu."
+            val isError = result?.isError ?: true
+            _koharuMessage.value = message
+            _koharuMessageIsError.value = isError
+            _koharuRunning.value = false
+            notice.value = LibraryNotice.KoharuResult(message, isError)
         }
     }
 

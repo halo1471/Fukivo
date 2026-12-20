@@ -1,0 +1,360 @@
+package com.example.panelceviri.ui.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.panelceviri.data.analysis.KoharuHealthResult
+import com.example.panelceviri.ui.settings.SettingsSegmentedSelector
+
+/** Koharu sheet kapsamı: tüm sayfalar veya tek sayfa. */
+enum class KoharuPageScope {
+    ALL,
+    SINGLE,
+}
+
+/** Canlı durum rozeti tonu. */
+enum class KoharuBridgeStatus {
+    READY,
+    KOHARU_CLOSED,
+    BRIDGE_DISABLED,
+    UNREACHABLE,
+}
+
+fun koharuBridgeStatus(
+    bridgeEnabled: Boolean,
+    health: KoharuHealthResult?,
+): KoharuBridgeStatus = when {
+    !bridgeEnabled -> KoharuBridgeStatus.BRIDGE_DISABLED
+    health == KoharuHealthResult.Ready -> KoharuBridgeStatus.READY
+    health == KoharuHealthResult.BridgeUpKoharuClosed -> KoharuBridgeStatus.KOHARU_CLOSED
+    else -> KoharuBridgeStatus.UNREACHABLE
+}
+
+fun koharuBridgeStatusLabel(
+    bridgeEnabled: Boolean,
+    health: KoharuHealthResult?,
+): String = when (koharuBridgeStatus(bridgeEnabled, health)) {
+    KoharuBridgeStatus.READY -> "Hazır"
+    KoharuBridgeStatus.KOHARU_CLOSED -> "Koharu kapalı"
+    KoharuBridgeStatus.BRIDGE_DISABLED -> "Köprü kapalı"
+    KoharuBridgeStatus.UNREACHABLE -> "Ulaşılamadı"
+}
+
+/** Bölüm menüsünden açılan "Koharu İşlem Hattı" alt sayfası. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KoharuBridgeSheet(
+    chapterTitle: String,
+    pageCount: Int,
+    bridgeEnabled: Boolean,
+    health: KoharuHealthResult?,
+    running: Boolean,
+    message: String?,
+    messageIsError: Boolean,
+    onDismiss: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onRunPipeline: (pageIndex: Int?, stages: Set<String>) -> Unit,
+    onClearDetection: (pageIndex: Int?) -> Unit,
+    onClearTranslations: (pageIndex: Int?) -> Unit,
+) {
+    var scope by remember { mutableStateOf(KoharuPageScope.ALL) }
+    var pageNumber by remember { mutableStateOf(1) }
+    var confirmClearDetection by remember { mutableStateOf(false) }
+    var confirmClearTranslations by remember { mutableStateOf(false) }
+    val maxPage = pageCount.coerceAtLeast(1)
+    val currentPage = pageNumber.coerceIn(1, maxPage)
+    val selectedPageIndex = if (scope == KoharuPageScope.SINGLE) currentPage - 1 else null
+    val scopeLabel = if (scope == KoharuPageScope.ALL) "Tüm sayfalar" else "Sayfa $currentPage"
+    val status = koharuBridgeStatus(bridgeEnabled, health)
+    val badgeContainer = when (status) {
+        KoharuBridgeStatus.READY -> MaterialTheme.colorScheme.primaryContainer
+        KoharuBridgeStatus.BRIDGE_DISABLED -> MaterialTheme.colorScheme.surfaceContainerHighest
+        KoharuBridgeStatus.KOHARU_CLOSED,
+        KoharuBridgeStatus.UNREACHABLE,
+        -> MaterialTheme.colorScheme.errorContainer
+    }
+    val badgeContent = when (status) {
+        KoharuBridgeStatus.READY -> MaterialTheme.colorScheme.onPrimaryContainer
+        KoharuBridgeStatus.BRIDGE_DISABLED -> MaterialTheme.colorScheme.onSurface
+        KoharuBridgeStatus.KOHARU_CLOSED,
+        KoharuBridgeStatus.UNREACHABLE,
+        -> MaterialTheme.colorScheme.onErrorContainer
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Koharu İşlem Hattı",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = chapterTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeContainer,
+                ) {
+                    Text(
+                        text = koharuBridgeStatusLabel(bridgeEnabled, health),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeContent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!bridgeEnabled) {
+                    Text(
+                        text = "Köprü kapalı — Ayarlar'dan açın",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Text(
+                        text = "PC'deki Koharu sunucusu Wi-Fi üzerinden kullanılır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                TextButton(
+                    onClick = onRefreshHealth,
+                    enabled = !running,
+                ) {
+                    Text("Durumu Yenile")
+                }
+            }
+
+            Text(
+                text = "Kapsam",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            SettingsSegmentedSelector(
+                options = KoharuPageScope.entries,
+                selected = scope,
+                label = { option ->
+                    if (option == KoharuPageScope.ALL) "Tüm sayfalar" else "Tek sayfa"
+                },
+                onSelect = { scope = it },
+                enabled = !running,
+            )
+            if (scope == KoharuPageScope.SINGLE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { pageNumber = (currentPage - 1).coerceAtLeast(1) },
+                        enabled = !running && currentPage > 1,
+                    ) {
+                        Text("-")
+                    }
+                    Text(
+                        text = "Sayfa $currentPage / $maxPage",
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { pageNumber = (currentPage + 1).coerceAtMost(maxPage) },
+                        enabled = !running && currentPage < maxPage,
+                    ) {
+                        Text("+")
+                    }
+                }
+            }
+
+            Text(
+                text = "İşlem hattı",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Button(
+                onClick = {
+                    onRunPipeline(
+                        selectedPageIndex,
+                        linkedSetOf("detect", "recognize", "inpaint", "translate"),
+                    )
+                },
+                enabled = bridgeEnabled && !running,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Tümünü çalıştır")
+            }
+            OutlinedButton(
+                onClick = {
+                    onRunPipeline(selectedPageIndex, linkedSetOf("detect", "recognize"))
+                },
+                enabled = bridgeEnabled && !running,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Sadece Algılama + OCR")
+            }
+            OutlinedButton(
+                onClick = {
+                    onRunPipeline(selectedPageIndex, linkedSetOf("inpaint", "translate"))
+                },
+                enabled = bridgeEnabled && !running,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Sadece Doldurma + Çeviri")
+            }
+
+            Text(
+                text = "Temizleme",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            OutlinedButton(
+                onClick = { confirmClearDetection = true },
+                enabled = !running,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Koharu algılama & OCR temizle")
+            }
+            OutlinedButton(
+                onClick = { confirmClearTranslations = true },
+                enabled = !running,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Koharu çevirilerini temizle")
+            }
+
+            if (running) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Koharu işlem hattı çalışıyor…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            message?.let { text ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (messageIsError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (messageIsError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmClearDetection) {
+        AlertDialog(
+            onDismissRequest = { confirmClearDetection = false },
+            title = { Text("Koharu algılama & OCR temizlensin mi?") },
+            text = {
+                Text(
+                    "Seçili kapsamda ($scopeLabel) algılama/OCR verileri ve Koharu " +
+                        "temiz sayfa önbelleği silinir. Orijinal sayfalar değişmez.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearDetection = false
+                        onClearDetection(selectedPageIndex)
+                    },
+                ) {
+                    Text("Temizle")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearDetection = false }) {
+                    Text("Vazgeç")
+                }
+            },
+        )
+    }
+
+    if (confirmClearTranslations) {
+        AlertDialog(
+            onDismissRequest = { confirmClearTranslations = false },
+            title = { Text("Koharu çevirileri temizlensin mi?") },
+            text = {
+                Text(
+                    "Seçili kapsamda ($scopeLabel) çeviriler ve bitmiş render önbelleği " +
+                        "silinir; algılama/OCR verileri korunur.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearTranslations = false
+                        onClearTranslations(selectedPageIndex)
+                    },
+                ) {
+                    Text("Temizle")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearTranslations = false }) {
+                    Text("Vazgeç")
+                }
+            },
+        )
+    }
+}
