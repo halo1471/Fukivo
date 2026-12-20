@@ -675,6 +675,7 @@ fun DownloadsLibraryScreen(
         val koharuRunning by viewModel.koharuRunning.collectAsStateWithLifecycle()
         val koharuMessage by viewModel.koharuMessage.collectAsStateWithLifecycle()
         val koharuMessageIsError by viewModel.koharuMessageIsError.collectAsStateWithLifecycle()
+        val koharuProgress by viewModel.koharuProgress.collectAsStateWithLifecycle()
         LaunchedEffect(koharuBridgeEnabled) { viewModel.refreshKoharuHealth() }
         KoharuBridgeSheet(
             chapterTitle = chapter.title,
@@ -684,6 +685,8 @@ fun DownloadsLibraryScreen(
             running = koharuRunning,
             message = koharuMessage,
             messageIsError = koharuMessageIsError,
+            progress = koharuProgress,
+            onCancel = { viewModel.cancelKoharu() },
             onDismiss = { koharuChapter = null },
             onRefreshHealth = { viewModel.refreshKoharuHealth() },
             onRunPipeline = { pageIndex, stages ->

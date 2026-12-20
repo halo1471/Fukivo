@@ -10,9 +10,12 @@ import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.data.analysis.KoharuBridgeClient
 import com.example.panelceviri.data.analysis.KoharuHealthResult
 import com.example.panelceviri.data.analysis.KoharuOperationResult
+import com.example.panelceviri.data.analysis.KoharuProgress
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -194,6 +197,17 @@ class LibraryViewModel @Inject constructor(
     private val _koharuMessageIsError = MutableStateFlow(false)
     val koharuMessageIsError: StateFlow<Boolean> = _koharuMessageIsError.asStateFlow()
 
+    private val _koharuProgress = MutableStateFlow<KoharuProgress?>(null)
+    val koharuProgress: StateFlow<KoharuProgress?> = _koharuProgress.asStateFlow()
+
+    private var koharuJob: Job? = null
+
+    /** Çalışan Koharu işlemini iptal eder; tamamlanan sayfalar kaydedilmiş kalır. */
+    fun cancelKoharu() {
+        _koharuProgress.update { it?.copy(isCancelling = true) }
+        koharuJob?.cancel()
+    }
+
     /** Sheet açılışında eski mesajı temizler; sağlık durumu sheet açılınca tazelenir. */
     fun openKoharuBridgeSheet() {
         _koharuMessage.value = null
@@ -218,7 +232,9 @@ class LibraryViewModel @Inject constructor(
 
     fun runKoharuPipeline(chapterId: Long, pageIndex: Int?, stages: Set<String>) {
         runKoharuOperation {
-            analysisRepository.runKoharuPipeline(chapterId, pageIndex, stages)
+            analysisRepository.runKoharuPipeline(chapterId, pageIndex, stages) { progress ->
+                _koharuProgress.value = progress
+            }
         }
     }
 
@@ -236,17 +252,33 @@ class LibraryViewModel @Inject constructor(
 
     private fun runKoharuOperation(action: suspend () -> KoharuOperationResult) {
         if (_koharuRunning.value) return
-        viewModelScope.launch {
+        koharuJob = viewModelScope.launch {
             _koharuRunning.value = true
             _koharuMessage.value = null
             _koharuMessageIsError.value = false
-            val result = runCatching { action() }.getOrNull()
-            val message = result?.message ?: "Koharu işlemi başarısız oldu."
-            val isError = result?.isError ?: true
-            _koharuMessage.value = message
-            _koharuMessageIsError.value = isError
-            _koharuRunning.value = false
-            notice.value = LibraryNotice.KoharuResult(message, isError)
+            _koharuProgress.value = null
+            try {
+                val result = action()
+                _koharuMessage.value = result.message
+                _koharuMessageIsError.value = result.isError
+                notice.value = LibraryNotice.KoharuResult(result.message, result.isError)
+            } catch (cancellation: CancellationException) {
+                val progress = _koharuProgress.value
+                val done = progress?.completedCount ?: 0
+                val total = progress?.totalCount ?: 0
+                val message = "İptal edildi — $done/$total sayfa kaydedildi"
+                _koharuMessage.value = message
+                _koharuMessageIsError.value = false
+                notice.value = LibraryNotice.KoharuResult(message, false)
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _koharuMessage.value = "Koharu işlemi başarısız oldu."
+                _koharuMessageIsError.value = true
+            } finally {
+                _koharuProgress.value = null
+                _koharuRunning.value = false
+                koharuJob = null
+            }
         }
     }
 

@@ -7,6 +7,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -39,7 +43,10 @@ class KoharuBridgeClientTest {
     """.trimIndent()
 
     private var healthRequests = 0
+    @Volatile
     private var processRequests = 0
+    @Volatile
+    private var processDelayMs = 0L
     private var lastToken: String? = null
     private var lastProcessQuery: String? = null
     private var lastProcessBody: ByteArray? = null
@@ -62,6 +69,8 @@ class KoharuBridgeClientTest {
                     lastProcessContentType = request.headers["content-type"]
                     lastProcessBody = request.body
                     lastProcessBlocksHeader = request.headers["x-bridge-blocks"]
+                    val delayMs = processDelayMs
+                    if (delayMs > 0) Thread.sleep(delayMs)
                     MiniResponse(processStatus, "application/json", processBody)
                 }
                 else -> MiniResponse(404, "application/json", """{"ok":false}""")
@@ -200,23 +209,26 @@ class KoharuBridgeClientTest {
     }
 
     @Test
-    fun `ulasilamazlik sonrasi devre kesici hizli null doner sifirlaninca tekrar dener`() =
-        runBlocking {
-            val page = pageFile().absolutePath
-            // Kapali port: connect hatasi -> devre kesici acilir.
-            assertNull(client.processPage("http://127.0.0.1:1", "", page, includeSfx = true))
-            // Acik sunucuya hemen ikinci cagri: cooldown nedeniyle istek gitmemeli.
-            val before = processRequests
-            assertNull(client.processPage(baseUrl(), "", page, includeSfx = true))
-            assertEquals(before, processRequests)
-            // Sifirlaninca tekrar dener.
-            client.resetCooldown()
-            assertNotNull(client.processPage(baseUrl(), "", page, includeSfx = true))
-            assertEquals(before + 1, processRequests)
+    fun `job iptali aktif http istegini keser ve devre kesiciyi acmaz`() = runBlocking {
+        processDelayMs = 2_000
+        val page = pageFile().absolutePath
+        val job = launch(Dispatchers.IO) {
+            client.processPage(baseUrl(), "", page, includeSfx = true)
         }
+        // İstek sunucuya ulaşana kadar bekle; iptal gerçekten uçuştaki çağrıyı kessin.
+        while (processRequests == 0) delay(10)
+        val started = System.currentTimeMillis()
+        job.cancelAndJoin()
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue("iptal $elapsed ms sürdü", elapsed < 1_000)
+        // Devre kesici açılmadı: sonraki istek yine sunucuya gider.
+        processDelayMs = 0
+        assertNotNull(client.processPage(baseUrl(), "", page, includeSfx = true))
+        assertEquals(2, processRequests)
+    }
 }
 
-private data class MiniRequest(
+internal data class MiniRequest(
     val method: String,
     val path: String,
     val query: String,
@@ -224,13 +236,13 @@ private data class MiniRequest(
     val body: ByteArray,
 )
 
-private data class MiniResponse(val status: Int, val contentType: String, val body: String)
+internal data class MiniResponse(val status: Int, val contentType: String, val body: String)
 
 /**
  * Testler için minik HTTP/1.1 sunucusu: istek satırı + başlıklar + gövdeyi okur,
  * `Connection: close` ile tek yanıt yazıp bağlantıyı kapatır.
  */
-private class MiniHttpServer(
+internal class MiniHttpServer(
     private val handler: (MiniRequest) -> MiniResponse,
 ) : AutoCloseable {
 

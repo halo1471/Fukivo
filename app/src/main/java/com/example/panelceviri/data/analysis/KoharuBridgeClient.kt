@@ -5,7 +5,13 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -14,10 +20,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 /** `/health` sonucu: köprü hazır mı, Koharu kapalı mı, token yanlış mı, ağ yok mu? */
 sealed interface KoharuHealthResult {
@@ -193,18 +202,45 @@ class KoharuBridgeClient @Inject constructor(client: OkHttpClient) {
         val request = requestBuilder
             .post(file.readBytes().toRequestBody(mime.toMediaType()))
             .build()
-        try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                runCatching { json.decodeFromString<KoharuPageResponse>(body) }.getOrNull()
-            }
+        val call = http.newCall(request)
+        val response = try {
+            call.awaitResponse()
         } catch (error: IOException) {
+            // İptal kaynaklı IOException devre kesiciyi açmaz; iptal yukarı taşınır.
+            if (call.isCanceled() || !currentCoroutineContext().isActive) {
+                throw CancellationException("Koharu isteği iptal edildi")
+            }
             // Bağlantı/zaman aşımı: devre kesiciyi aç, bölüm boyunca bekleme olmasın.
             startCooldown()
-            null
+            return@withContext null
+        }
+        response.use {
+            if (!it.isSuccessful) return@withContext null
+            val body = it.body?.string() ?: return@withContext null
+            runCatching { json.decodeFromString<KoharuPageResponse>(body) }.getOrNull()
         }
     }
+
+    /**
+     * OkHttp çağrısını iptal edilebilir şekilde bekler: coroutine iptalinde
+     * `call.cancel()` çalışır, böylece PC'de süren uzun istek anında kesilir.
+     */
+    private suspend fun Call.awaitResponse(): Response =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { runCatching { cancel() } }
+            enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isCancelled) return
+                        continuation.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        continuation.resume(response) { _, value, _ -> value.close() }
+                    }
+                },
+            )
+        }
 
     companion object {
         const val CONNECT_TIMEOUT_SECONDS = 2L

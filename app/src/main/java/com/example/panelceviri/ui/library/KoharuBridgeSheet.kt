@@ -1,9 +1,13 @@
 package com.example.panelceviri.ui.library
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -31,7 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.panelceviri.data.analysis.KoharuHealthResult
+import com.example.panelceviri.data.analysis.KoharuProgress
 import com.example.panelceviri.ui.settings.SettingsSegmentedSelector
+import kotlin.math.roundToInt
 
 /** Koharu sheet kapsamı: tüm sayfalar veya tek sayfa. */
 enum class KoharuPageScope {
@@ -101,6 +107,8 @@ fun KoharuBridgeSheet(
     initialScope: KoharuPageScope = KoharuPageScope.ALL,
     initialPageNumber: Int = 1,
     singleScopeLabel: String = "Tek sayfa",
+    progress: KoharuProgress? = null,
+    onCancel: () -> Unit = {},
 ) {
     val maxPage = pageCount.coerceAtLeast(1)
     var scope by remember(initialScope) { mutableStateOf(initialScope) }
@@ -290,12 +298,16 @@ fun KoharuBridgeSheet(
             }
 
             if (running) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    text = "Koharu işlem hattı çalışıyor…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (progress != null) {
+                    KoharuProgressCard(progress = progress, onCancel = onCancel)
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Koharu işlem hattı çalışıyor…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             message?.let { text ->
                 Surface(
@@ -376,5 +388,70 @@ fun KoharuBridgeSheet(
                 }
             },
         )
+    }
+}
+
+/** İlerleme oranı 0..1; toplam bilinmiyorsa 0. */
+internal fun koharuProgressFraction(progress: KoharuProgress): Float =
+    if (progress.totalCount > 0) {
+        (progress.completedCount.toFloat() / progress.totalCount).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+/** İlerleme kartının alt metni: "Sayfa X / Y tamamlandı · %NN". */
+internal fun koharuProgressText(progress: KoharuProgress, fraction: Float): String =
+    "Sayfa ${progress.currentPageNumber} / ${progress.totalCount} tamamlandı · " +
+        "%${(fraction * 100).roundToInt()}"
+
+/** Canlı Koharu ilerleme kartı: başlık, yüzde, animasyonlu bar ve İptal et. */
+@Composable
+fun KoharuProgressCard(
+    progress: KoharuProgress,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val animatedFraction by animateFloatAsState(
+        targetValue = koharuProgressFraction(progress),
+        animationSpec = tween(durationMillis = 400),
+        label = "koharu-progress",
+    )
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = progress.stageLabel,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = koharuProgressText(progress, animatedFraction),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { animatedFraction },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !progress.isCancelling,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text(if (progress.isCancelling) "İptal ediliyor…" else "İptal et")
+                }
+            }
+        }
     }
 }

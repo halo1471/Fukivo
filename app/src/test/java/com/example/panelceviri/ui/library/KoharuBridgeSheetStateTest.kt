@@ -25,4 +25,24 @@ class KoharuBridgeSheetStateTest {
     fun `tum sayfalar kapsami dizin gondermez`() {
         assertEquals(null, koharuSelectedPageIndex(KoharuPageScope.ALL, 4, 10))
     }
+
+    @Test
+    fun `ilerleme orani ve metni sinirli hesaplanir`() {
+        val progress = com.example.panelceviri.data.analysis.KoharuProgress(
+            currentPageNumber = 3,
+            completedCount = 5,
+            totalCount = 10,
+            stageLabel = "Koharu · Tüm Hat",
+        )
+        assertEquals(0.5f, koharuProgressFraction(progress))
+        assertEquals("Sayfa 3 / 10 tamamlandı · %50", koharuProgressText(progress, 0.5f))
+        assertEquals(
+            0f,
+            koharuProgressFraction(progress.copy(totalCount = 0)),
+        )
+        assertEquals(
+            1f,
+            koharuProgressFraction(progress.copy(completedCount = 99)),
+        )
+    }
 }

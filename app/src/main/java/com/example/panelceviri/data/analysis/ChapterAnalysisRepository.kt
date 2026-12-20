@@ -78,6 +78,26 @@ data class KoharuOperationResult(
     val isError: Boolean = false,
 )
 
+/**
+ * Koharu işlem hattı ilerlemesi; UI canlı ilerleme kartını bununla çizer.
+ * [currentPageNumber] işlenen sayfanın 1 tabanlı numarasıdır.
+ */
+data class KoharuProgress(
+    val currentPageNumber: Int,
+    val completedCount: Int,
+    val totalCount: Int,
+    val stageLabel: String,
+    val isCancelling: Boolean = false,
+)
+
+/** Aşama kümesinden kısa işlem etiketi ("Koharu · Tüm Hat" gibi). */
+fun koharuOperationLabel(stages: Set<String>): String = when {
+    "detect" in stages && "translate" in stages -> "Koharu · Tüm Hat"
+    "inpaint" in stages -> "Doldurma + Çeviri"
+    "detect" in stages || "recognize" in stages -> "Algılama + OCR"
+    else -> "Koharu"
+}
+
 /** Kuyruk tarafından kullanılan analiz motoru sözleşmesi. */
 const val KOHARU_BRIDGE_DETECTOR_NAME = "Koharu PC Bridge"
 
@@ -375,11 +395,14 @@ class ChapterAnalysisRepository @Inject constructor(
     /**
      * Koharu köprüsünde seçilen işlem hattını çalıştırır. [pageIndex] null ise
      * tüm sayfalar; `inpaint,translate` mevcut bloklarla geri yüklenir.
+     * [onProgress] her sayfa öncesi/sonrası çağrılır. İptalde tamamlanmış
+     * sayfaların kayıtları korunur ve [CancellationException] yukarı fırlatılır.
      */
     suspend fun runKoharuPipeline(
         chapterId: Long,
         pageIndex: Int?,
         stages: Set<String>,
+        onProgress: (KoharuProgress) -> Unit = {},
     ): KoharuOperationResult = withContext(Dispatchers.IO) {
         val orderedStages = stages.filter { it in KoharuBridgeClient.STAGE_ORDER }
         if (orderedStages.isEmpty() || orderedStages.size != stages.size) {
@@ -412,71 +435,106 @@ class ChapterAnalysisRepository @Inject constructor(
             )
         }
         val blocksOnly = "detect" !in stages && "recognize" !in stages
+        val stageLabel = koharuOperationLabel(orderedStages.toSet())
         var processed = 0
         var skipped = 0
         var translated = 0
         var failure: String? = null
-        for (page in pages) {
-            if (!File(page.originalPath).isFile) {
-                skipped++
-                continue
-            }
-            val existingEntities = bubbleDao.getByPage(page.originalPath)
-            val blocks = existingEntities
-                .filter { !it.isIgnored && !it.ocrText.isNullOrBlank() }
-                .map { entity ->
-                    KoharuBlockDto(
-                        left = entity.left,
-                        top = entity.top,
-                        right = entity.right,
-                        bottom = entity.bottom,
-                        text = entity.ocrText!!.trim(),
-                        isSfx = BubbleType.fromStorage(entity.type) == BubbleType.SFX,
-                    )
+        var currentPageNumber = pages.first().index + 1
+        try {
+            for (page in pages) {
+                // İptal her sayfa başında yakalanır; yarım sayfa işlenmez.
+                currentCoroutineContext().ensureActive()
+                currentPageNumber = page.index + 1
+                onProgress(
+                    KoharuProgress(
+                        currentPageNumber = currentPageNumber,
+                        completedCount = processed,
+                        totalCount = pages.size,
+                        stageLabel = stageLabel,
+                    ),
+                )
+                if (!File(page.originalPath).isFile) {
+                    skipped++
+                    continue
                 }
-            if (blocksOnly && blocks.isEmpty()) {
-                skipped++
-                continue
+                val existingEntities = bubbleDao.getByPage(page.originalPath)
+                val blocks = existingEntities
+                    .filter { !it.isIgnored && !it.ocrText.isNullOrBlank() }
+                    .map { entity ->
+                        KoharuBlockDto(
+                            left = entity.left,
+                            top = entity.top,
+                            right = entity.right,
+                            bottom = entity.bottom,
+                            text = entity.ocrText!!.trim(),
+                            isSfx = BubbleType.fromStorage(entity.type) == BubbleType.SFX,
+                        )
+                    }
+                if (blocksOnly && blocks.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                val (pageWidth, pageHeight) = resolveDimensions(
+                    page.originalPath,
+                    page.width,
+                    page.height,
+                )
+                val response = koharuBridgeClient.processPage(
+                    baseUrl = bridgeUrl,
+                    token = token,
+                    pagePath = page.originalPath,
+                    includeSfx = true,
+                    stages = stages,
+                    blocks = if (blocksOnly) blocks else null,
+                )
+                if (response == null) {
+                    failure = "Koharu köprüsüne ulaşılamadı (PC kapalı veya Koharu açık değil)."
+                    break
+                }
+                if (blocksOnly && response.bubbles.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                val existing = existingEntities.map { it.toDomain() }
+                val manualPreserved = existing.filter { it.isManual }
+                val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
+                val result = finishFromKoharu(
+                    response = response,
+                    chapterId = chapterId,
+                    pagePath = page.originalPath,
+                    pageIndex = page.index,
+                    pageWidth = pageWidth,
+                    pageHeight = pageHeight,
+                    manualPreserved = manualPreserved,
+                    ignoredExisting = ignoredExisting,
+                    startedAt = System.currentTimeMillis(),
+                    trace = TraceSession.NOOP,
+                    pageNumber = page.index + 1,
+                )
+                translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
+                processed++
+                onProgress(
+                    KoharuProgress(
+                        currentPageNumber = currentPageNumber,
+                        completedCount = processed,
+                        totalCount = pages.size,
+                        stageLabel = stageLabel,
+                    ),
+                )
             }
-            val (pageWidth, pageHeight) = resolveDimensions(
-                page.originalPath,
-                page.width,
-                page.height,
+        } catch (cancellation: CancellationException) {
+            // Tamamlanan sayfalar DB'de ve önbellekte kalır; yalnız iptali bildir.
+            onProgress(
+                KoharuProgress(
+                    currentPageNumber = currentPageNumber,
+                    completedCount = processed,
+                    totalCount = pages.size,
+                    stageLabel = stageLabel,
+                    isCancelling = true,
+                ),
             )
-            val response = koharuBridgeClient.processPage(
-                baseUrl = bridgeUrl,
-                token = token,
-                pagePath = page.originalPath,
-                includeSfx = true,
-                stages = stages,
-                blocks = if (blocksOnly) blocks else null,
-            )
-            if (response == null) {
-                failure = "Koharu köprüsüne ulaşılamadı (PC kapalı veya Koharu açık değil)."
-                break
-            }
-            if (blocksOnly && response.bubbles.isEmpty()) {
-                skipped++
-                continue
-            }
-            val existing = existingEntities.map { it.toDomain() }
-            val manualPreserved = existing.filter { it.isManual }
-            val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
-            val result = finishFromKoharu(
-                response = response,
-                chapterId = chapterId,
-                pagePath = page.originalPath,
-                pageIndex = page.index,
-                pageWidth = pageWidth,
-                pageHeight = pageHeight,
-                manualPreserved = manualPreserved,
-                ignoredExisting = ignoredExisting,
-                startedAt = System.currentTimeMillis(),
-                trace = TraceSession.NOOP,
-                pageNumber = page.index + 1,
-            )
-            translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
-            processed++
+            throw cancellation
         }
         if (failure == null && processed > 0) {
             when {

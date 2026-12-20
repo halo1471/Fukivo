@@ -125,6 +125,19 @@ class ReaderViewModel @Inject constructor(
     private val _koharuMessageIsError = MutableStateFlow(false)
     val koharuMessageIsError: StateFlow<Boolean> = _koharuMessageIsError.asStateFlow()
 
+    private val _koharuProgress =
+        MutableStateFlow<com.example.panelceviri.data.analysis.KoharuProgress?>(null)
+    val koharuProgress: StateFlow<com.example.panelceviri.data.analysis.KoharuProgress?> =
+        _koharuProgress.asStateFlow()
+
+    private var koharuJob: Job? = null
+
+    /** Çalışan Koharu işlemini iptal eder; tamamlanan sayfalar kaydedilmiş kalır. */
+    fun cancelKoharu() {
+        _koharuProgress.update { it?.copy(isCancelling = true) }
+        koharuJob?.cancel()
+    }
+
     /** Okuyucudan hizli erisim icin performans/pil modu (varsa). */
     val performanceMode: StateFlow<String> = (detectionSettings?.performanceMode
         ?: kotlinx.coroutines.flow.flowOf(
@@ -167,7 +180,9 @@ class ReaderViewModel @Inject constructor(
 
     fun runKoharuPipeline(pageIndex: Int?, stages: Set<String>) {
         runKoharuOperation { repository, chapterId ->
-            repository.runKoharuPipeline(chapterId, pageIndex, stages)
+            repository.runKoharuPipeline(chapterId, pageIndex, stages) { progress ->
+                _koharuProgress.value = progress
+            }
         }
     }
 
@@ -206,11 +221,28 @@ class ReaderViewModel @Inject constructor(
             _koharuRunning.value = true
             _koharuMessage.value = null
             _koharuMessageIsError.value = false
-            val result = runCatching { action(repository, chapterId) }.getOrNull()
-            _koharuMessage.value = result?.message ?: "Koharu işlemi başarısız oldu."
-            _koharuMessageIsError.value = result?.isError ?: true
-            _koharuRunning.value = false
-            refreshAfterKoharuOperation()
+            _koharuProgress.value = null
+            try {
+                val result = action(repository, chapterId)
+                _koharuMessage.value = result.message
+                _koharuMessageIsError.value = result.isError
+            } catch (cancellation: CancellationException) {
+                val progress = _koharuProgress.value
+                val done = progress?.completedCount ?: 0
+                val total = progress?.totalCount ?: 0
+                _koharuMessage.value = "İptal edildi — $done/$total sayfa kaydedildi"
+                _koharuMessageIsError.value = false
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _koharuMessage.value = "Koharu işlemi başarısız oldu."
+                _koharuMessageIsError.value = true
+            } finally {
+                _koharuProgress.value = null
+                _koharuRunning.value = false
+                koharuJob = null
+                // İptal veya tamamlanma: aktif sayfa hemen tazelenir.
+                refreshAfterKoharuOperation()
+            }
         }
     }
 
