@@ -27,7 +27,6 @@ private val KOHARU_BRIDGE_ENABLED = booleanPreferencesKey("koharu_bridge_enabled
 private val KOHARU_BRIDGE_URL = stringPreferencesKey("koharu_bridge_url")
 private val KOHARU_BRIDGE_TOKEN = stringPreferencesKey("koharu_bridge_token")
 private val KOHARU_BRIDGE_FULL_PIPELINE = booleanPreferencesKey("koharu_bridge_full_pipeline")
-private val KOHARU_BRIDGE_AUTO_ON_READ = booleanPreferencesKey("koharu_bridge_auto_on_read")
 
 val Context.detectionSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "detection_settings",
@@ -223,23 +222,6 @@ class DetectionSettingsStore @Inject constructor(
     suspend fun setKoharuBridgeFullPipeline(enabled: Boolean) {
         context.detectionSettingsDataStore.edit { preferences ->
             preferences[KOHARU_BRIDGE_FULL_PIPELINE] = enabled
-        }
-    }
-
-    /**
-     * Okuyucuda otomatik işleme: "Çevir"e basmadan mevcut + sonraki 2 sayfa
-     * hazırlanır. Varsayılan **true**; PC/Koharu hazır değilse sessizce durur.
-     */
-    val koharuBridgeAutoOnRead: Flow<Boolean> = context.detectionSettingsDataStore.data
-        .catch { emit(emptyPreferences()) }
-        .map { preferences -> preferences[KOHARU_BRIDGE_AUTO_ON_READ] ?: true }
-        .catch { emit(true) }
-
-    suspend fun koharuBridgeAutoOnReadNow(): Boolean = koharuBridgeAutoOnRead.first()
-
-    suspend fun setKoharuBridgeAutoOnRead(enabled: Boolean) {
-        context.detectionSettingsDataStore.edit { preferences ->
-            preferences[KOHARU_BRIDGE_AUTO_ON_READ] = enabled
         }
     }
 

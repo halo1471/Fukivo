@@ -81,7 +81,6 @@ fun SettingsScreen(
     val koharuBridgeUrl by viewModel.koharuBridgeUrl.collectAsStateWithLifecycle()
     val koharuBridgeToken by viewModel.koharuBridgeToken.collectAsStateWithLifecycle()
     val koharuBridgeFullPipeline by viewModel.koharuBridgeFullPipeline.collectAsStateWithLifecycle()
-    val koharuBridgeAutoOnRead by viewModel.koharuBridgeAutoOnRead.collectAsStateWithLifecycle()
     val koharuHealth by viewModel.koharuHealth.collectAsStateWithLifecycle()
     val koharuTesting by viewModel.koharuTesting.collectAsStateWithLifecycle()
     val ocrEngineMode by viewModel.ocrEngineMode.collectAsStateWithLifecycle()
@@ -449,19 +448,6 @@ fun SettingsScreen(
                     Switch(
                         checked = koharuBridgeFullPipeline,
                         onCheckedChange = viewModel::setKoharuBridgeFullPipeline,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Okurken otomatik işle (mevcut + sonraki 2 sayfa)",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = koharuBridgeAutoOnRead,
-                        onCheckedChange = viewModel::setKoharuBridgeAutoOnRead,
                     )
                 }
                 Row(

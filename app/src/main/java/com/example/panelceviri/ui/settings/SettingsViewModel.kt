@@ -207,20 +207,9 @@ class SettingsViewModel @Inject constructor(
         detectionSettingsStore.koharuBridgeFullPipeline
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    /** Okuyucuda otomatik işleme (mevcut + sonraki 2 sayfa). Varsayılan true. */
-    val koharuBridgeAutoOnRead: StateFlow<Boolean> =
-        detectionSettingsStore.koharuBridgeAutoOnRead
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-
     fun setKoharuBridgeFullPipeline(enabled: Boolean) {
         viewModelScope.launch {
             runCatching { detectionSettingsStore.setKoharuBridgeFullPipeline(enabled) }
-        }
-    }
-
-    fun setKoharuBridgeAutoOnRead(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { detectionSettingsStore.setKoharuBridgeAutoOnRead(enabled) }
         }
     }
 

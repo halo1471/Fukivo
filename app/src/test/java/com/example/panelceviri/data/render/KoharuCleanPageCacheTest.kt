@@ -81,8 +81,7 @@ class KoharuCleanPageCacheTest {
         assertFalse(store.koharuBridgeEnabledNow())
         assertEquals(DetectionSettingsStore.KOHARU_DEFAULT_URL, store.koharuBridgeUrlNow())
         assertEquals("", store.koharuBridgeTokenNow())
-        // Tam mod ve okurken otomatik işleme varsayılan açık.
+        // Tam mod varsayılan açık.
         assertTrue(store.koharuBridgeFullPipelineNow())
-        assertTrue(store.koharuBridgeAutoOnReadNow())
     }
 }
