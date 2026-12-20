@@ -515,7 +515,16 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual("CEVIRI", payload["bubbles"][0]["translated_text"])
         self.assertEqual(1, len(self.mock.exported))
         run_calls = [args for name, args in self.mock.calls if name == "run"]
-        self.assertEqual(["inpaint", "translate"], run_calls[-1]["stages"])
+        self.assertEqual(["inpaint", "translate"], run_calls[0]["stages"])
+        area_runs = [
+            args for args in run_calls if "area" in (args.get("target") or {})
+        ]
+        self.assertEqual(1, len(area_runs))
+        self.assertEqual(["inpaint"], area_runs[0]["stages"])
+        self.assertEqual(
+            {"layer": self.mock.added_blocks[0]["cleanup_id"]},
+            area_runs[0]["target"]["area"]["onto"],
+        )
 
     def test_process_page_inpaint_translate_bloksuz_guvenli(self):
         self.mock.page["layers"] = []
@@ -526,6 +535,80 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(payload["is_full_rendered"])
         self.assertEqual([], payload["bubbles"])
         self.assertEqual(1, len(self.mock.exported))
+
+    def _post_blocks(self, base, blocks, stages="inpaint,translate"):
+        header = base64.b64encode(json.dumps(blocks).encode("utf-8")).decode("ascii")
+        request = urlrequest.Request(
+            base + "/process_page?stages=" + stages,
+            data=PNG_BYTES,
+            headers={
+                "Content-Type": "image/png",
+                "X-Bridge-Blocks": header,
+            },
+            method="POST",
+        )
+        with urlrequest.urlopen(request, timeout=20) as response:
+            return json.loads(response.read())
+
+    def test_blocks_restore_sonrasi_area_inpaint_cleanup(self):
+        self.mock.page["layers"] = []
+        self.mock.translate_texts = ["CEVIRI"]
+        _, base = self.start_bridge()
+        payload = self._post_blocks(
+            base,
+            [
+                {
+                    "left": 10,
+                    "top": 20,
+                    "right": 110,
+                    "bottom": 60,
+                    "text": "HELLO",
+                    "is_sfx": False,
+                }
+            ],
+        )
+        self.assertTrue(payload["ok"])
+        self.assertEqual(1, len(self.mock.added_blocks))
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        area_runs = [
+            args for args in run_calls if "area" in (args.get("target") or {})
+        ]
+        self.assertEqual(1, len(area_runs))
+        area = area_runs[0]["target"]["area"]
+        self.assertEqual((100, 40), (area["area"]["rect"]["width"], area["area"]["rect"]["height"]))
+        self.assertEqual(100 * 40, len(area["area"]["pixels"]))
+        self.assertEqual({"layer": self.mock.added_blocks[0]["cleanup_id"]}, area["onto"])
+        # Alan inpaint'i export'tan once calisir.
+        names = [name for name, _ in self.mock.calls]
+        area_index = next(
+            index
+            for index, (name, args) in enumerate(self.mock.calls)
+            if name == "run" and "area" in (args.get("target") or {})
+        )
+        self.assertLess(area_index, names.index("export"))
+
+    def test_blocks_restore_bos_ocr_area_inpaint_atlanir(self):
+        self.mock.page["layers"] = []
+        _, base = self.start_bridge()
+        payload = self._post_blocks(
+            base,
+            [
+                {
+                    "left": 10,
+                    "top": 20,
+                    "right": 110,
+                    "bottom": 60,
+                    "text": "...",
+                    "is_sfx": False,
+                }
+            ],
+        )
+        self.assertTrue(payload["ok"])
+        self.assertEqual(1, len(self.mock.added_blocks))
+        block_id = self.mock.added_blocks[0]["block_id"]
+        self.assertNotIn(block_id, self.mock.removed_layers)
+        run_calls = [args for name, args in self.mock.calls if name == "run"]
+        self.assertFalse(any("area" in (args.get("target") or {}) for args in run_calls))
 
     def test_process_page_gecersiz_bloklar_400(self):
         _, base = self.start_bridge()
@@ -818,7 +901,8 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("ogkalu_added=1 (inpainted=0, skipped_empty=1)", output.getvalue())
 
     def test_add_layer_buyuk_kutu_area_inpaint_atlanir(self):
-        fake = FakeOgkaluDetector([_box(0, 600, 800, 600, score=0.9)])
+        # 800x1050 = 840000 px, OGKALU_MAX_AREA (800000) uzerinde.
+        fake = FakeOgkaluDetector([_box(0, 100, 800, 1050, score=0.9)])
         self.mock.recognize_texts = ["BIG TEXT"]
         bridge, _ = self.start_bridge(ogkalu_detector=fake)
         output = io.StringIO()
@@ -835,6 +919,7 @@ class BridgeTest(unittest.TestCase):
         run_calls = [args for name, args in self.mock.calls if name == "run"]
         self.assertFalse(any("area" in (args.get("target") or {}) for args in run_calls))
         self.assertIn("ogkalu_added=1 (inpainted=0, skipped_empty=0)", output.getvalue())
+        self.assertIn("alan inpaint atlandi", output.getvalue())
 
     def test_no_ogkalu_detektor_yoksa_eski_davranis(self):
         bridge, _ = self.start_bridge()

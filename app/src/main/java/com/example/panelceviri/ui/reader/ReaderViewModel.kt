@@ -79,6 +79,37 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+/** Tam-sayfa Koharu PNG'sinin decode tavanları (piksel). */
+internal const val MAX_FULL_RENDER_WIDTH = 1600
+internal const val MAX_FULL_RENDER_HEIGHT = 4096
+
+/**
+ * Hedef tavanlara sığan 2'nin katı örnekleme oranı.
+ * BitmapFactory `inSampleSize` yalnız 2'nin katlarını hızlı uygular.
+ */
+internal fun fullRenderSampleSize(
+    width: Int,
+    height: Int,
+    maxWidth: Int = MAX_FULL_RENDER_WIDTH,
+    maxHeight: Int = MAX_FULL_RENDER_HEIGHT,
+): Int {
+    if (width <= 0 || height <= 0) return 1
+    var sample = 1
+    while (width / sample > maxWidth || height / sample > maxHeight) sample *= 2
+    return sample
+}
+
+/** Tam-sayfa Koharu render'ını sınırlı örneklemeyle decode eder (OOM koruması). */
+internal fun decodeKoharuFullRender(path: String): android.graphics.Bitmap? = runCatching {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val options = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = fullRenderSampleSize(bounds.outWidth, bounds.outHeight)
+    }
+    android.graphics.BitmapFactory.decodeFile(path, options)
+}.getOrNull()
+
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
@@ -707,7 +738,7 @@ class ReaderViewModel @Inject constructor(
                 }
             ) {
                 val bitmap = runCatching {
-                    android.graphics.BitmapFactory.decodeFile(fullRendered.absolutePath)
+                    decodeKoharuFullRender(fullRendered.absolutePath)
                 }.getOrNull()
                 if (bitmap != null) {
                     val fullPage = com.example.panelceviri.domain.analysis.BubbleBox(

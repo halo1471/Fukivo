@@ -71,6 +71,9 @@ fun TranslationRenderOverlay(
         Canvas(modifier = Modifier.fillMaxSize()) {
             // 1. geçiş: yamalar.
             for (item in items) {
+                // Savunma: bir bitmap dışarıda geri dönüştürülmüşse çizmeyi atla,
+                // Canvas istisnası uygulamayı çökertmesin.
+                if (item.patchBitmap.isRecycled) continue
                 val dst = transform.pageToScreen(item.cropRect)
                 drawImage(
                     image = item.patchBitmap.asImageBitmap(),

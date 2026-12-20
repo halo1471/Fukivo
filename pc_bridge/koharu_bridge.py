@@ -50,7 +50,7 @@ OGKALU_SLICE_HEIGHT = 1000
 OGKALU_SLICE_OVERLAP = 300
 OGKALU_SLICE_IOU = 0.50
 OGKALU_SINGLE_PASS_MAX_HEIGHT = 2200
-OGKALU_MAX_AREA = 400000
+OGKALU_MAX_AREA = 800000
 MISSED_IOU = 0.25
 MISSED_IOA = 0.45
 
@@ -704,7 +704,9 @@ class KoharuBridge:
             walk(layer)
         return blocks
 
-    def _process_ogkalu_locked(self, client, page_id, image_path, stages, hybrid):
+    def _process_ogkalu_locked(
+        self, client, page_id, image_path, stages, hybrid, restored_entries=None
+    ):
         requested = list(stages)
         if "detect" in requested:
             run_id = client.call_json(
@@ -779,7 +781,12 @@ class KoharuBridge:
                 )
                 continue
             added.append(
-                {"block_id": block_id, "cleanup_id": cleanup_id, "rect": bounds}
+                {
+                    "block_id": block_id,
+                    "cleanup_id": cleanup_id,
+                    "rect": bounds,
+                    "remove_when_empty": True,
+                }
             )
             hybrid["added"] += 1
         remaining_stages = [stage for stage in requested if stage != "detect"]
@@ -788,36 +795,49 @@ class KoharuBridge:
                 client, page_id, remaining_stages, hybrid
             )
         page = client.call_json("get_page", {"page": page_id}) or {}
-        if not added:
+        entries = list(added) + list(restored_entries or [])
+        if not entries:
             return page
+        return self._finalize_added_blocks(client, page, entries, requested, hybrid)
+
+    def _finalize_added_blocks(self, client, page, entries, requested, hybrid):
+        """add_layer ile eklenen bloklarin orijinal metnini temizler.
+
+        Anlamli metin varsa ve `inpaint` istendiyse cleanup katmanina area
+        inpaint uygulanir; boylece Koharu'nun cevirisi altinda orijinal metin
+        kalmaz (cift metin yok). Bos/noktalama metinlerde cizim korunur,
+        inpaint atlanir.
+        """
         blocks_by_id = {
             block.get("id"): block for block in self._page_blocks(page)
         }
-        for entry in added:
+        page_id = page.get("id")
+        for entry in entries:
             block = blocks_by_id.get(entry["block_id"])
             text = self._rich_text((block or {}).get("source"))
             if not has_meaningful_text(text):
                 hybrid["skipped_empty"] += 1
-                try:
-                    client.call_json(
-                        "edit",
-                        {
-                            "label": "Bridge ogkalu remove empty block",
-                            "ops": [
-                                {
-                                    "op": "remove_layer",
-                                    "layer": entry["block_id"],
-                                }
-                            ],
-                        },
-                    )
-                    self._drop_layer_from_page(page, entry["block_id"])
-                except Exception as error:
-                    print(
-                        "[bridge] ogkalu bos blok silinemedi %s: %s"
-                        % (entry["block_id"], error),
-                        flush=True,
-                    )
+                if entry.get("remove_when_empty"):
+                    try:
+                        client.call_json(
+                            "edit",
+                            {
+                                "label": "Bridge remove empty block",
+                                "ops": [
+                                    {
+                                        "op": "remove_layer",
+                                        "layer": entry["block_id"],
+                                    }
+                                ],
+                            },
+                        )
+                        self._drop_layer_from_page(page, entry["block_id"])
+                    except Exception as error:
+                        print(
+                            "[bridge] bos blok silinemedi %s: %s"
+                            % (entry["block_id"], error),
+                            flush=True,
+                        )
                 continue
             if "inpaint" not in requested:
                 continue
@@ -825,8 +845,9 @@ class KoharuBridge:
             width, height = int(rect["width"]), int(rect["height"])
             if width * height > OGKALU_MAX_AREA:
                 print(
-                    "[Bridge] ogkalu area inpaint atlandi: kutu cok buyuk %dx%d (%d px)"
-                    % (width, height, width * height),
+                    "[Bridge] alan inpaint atlandi: kutu cok buyuk %dx%d "
+                    "(%d px > %d)"
+                    % (width, height, width * height, OGKALU_MAX_AREA),
                     flush=True,
                 )
                 continue
@@ -852,7 +873,7 @@ class KoharuBridge:
                 hybrid["inpainted"] += 1
             except Exception as error:
                 print(
-                    "[bridge] ogkalu area inpaint hatasi %s: %s"
+                    "[bridge] alan inpaint hatasi %s: %s"
                     % (entry["block_id"], error),
                     flush=True,
                 )
@@ -863,8 +884,11 @@ class KoharuBridge:
 
         Her istek ham gorseli yeni sayfa olarak ice aktardigi icin
         `inpaint,translate` gibi tespit icermeyen Stage'lerde bloklar yoktur.
+        Donen kayitlar `add_layer` ile olusan blok/cleanup kimliklerini tasir;
+        boylece orijinal metin alan inpaint'i ile silinebilir.
         """
         ops = []
+        rects = []
         for item in blocks or []:
             if not isinstance(item, dict):
                 continue
@@ -907,11 +931,43 @@ class KoharuBridge:
                     "layer": layer,
                 }
             )
-        if ops:
-            client.call_json(
-                "edit",
-                {"label": "Bridge restore blocks", "ops": ops},
+            rects.append(
+                {
+                    "x": left,
+                    "y": top,
+                    "width": max(1, right - left),
+                    "height": max(1, bottom - top),
+                }
             )
+        if not ops:
+            return []
+        change = client.call_json(
+            "edit",
+            {"label": "Bridge restore blocks", "ops": ops},
+        )
+        created = (change or {}).get("created") or []
+        entries = []
+        for index, rect in enumerate(rects):
+            # add_layer her blok icin block + mask + cleanup katmani uretir.
+            block = created[index * 3] if len(created) > index * 3 else None
+            cleanup = created[index * 3 + 2] if len(created) > index * 3 + 2 else None
+            block_id = (block or {}).get("id")
+            cleanup_id = (cleanup or {}).get("id")
+            if not block_id or not cleanup_id:
+                print(
+                    "[Bridge] restore add_layer yaniti eksik: index=%d" % index,
+                    flush=True,
+                )
+                continue
+            entries.append(
+                {
+                    "block_id": block_id,
+                    "cleanup_id": cleanup_id,
+                    "rect": rect,
+                    "remove_when_empty": False,
+                }
+            )
+        return entries
 
     def _process_page_locked(
         self, client, image_path, out_dir, stages, include_sfx, mode, blocks=None
@@ -923,15 +979,20 @@ class KoharuBridge:
         if not page_id:
             raise BridgeError("koharu_import_failed", 500, json.dumps(change)[:500])
         self._remember_page_locked(client, page_id)
+        restored = []
         if blocks and "detect" not in stages:
-            self._restore_blocks(client, page_id, blocks)
+            restored = self._restore_blocks(client, page_id, blocks)
         if self._ogkalu_active():
             page = self._process_ogkalu_locked(
-                client, page_id, image_path, stages, hybrid
+                client, page_id, image_path, stages, hybrid, restored_entries=restored
             )
         else:
             self._run_with_translate_recovery(client, page_id, stages, hybrid)
             page = client.call_json("get_page", {"page": page_id}) or {}
+            if restored and "inpaint" in stages:
+                page = self._finalize_added_blocks(
+                    client, page, restored, stages, hybrid
+                )
         cleaned = None
         if any(stage in stages for stage in ("inpaint", "translate")):
             os.makedirs(out_dir, exist_ok=True)

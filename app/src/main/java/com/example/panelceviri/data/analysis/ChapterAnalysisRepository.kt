@@ -98,6 +98,18 @@ fun koharuOperationLabel(stages: Set<String>): String = when {
     else -> "Koharu"
 }
 
+/**
+ * Koharu bloğundan gerçekçi tek satır yüksekliği tahmini.
+ *
+ * Koharu kutuları metin bloğu sınırıdır (baloncuk bölgesi değil): çok satırlı
+ * blokta kutu yüksekliği satır sayısına bölünür. Sonuç punto tavanını besler;
+ * 0 kalmak yazıyı sayfa genişliği tavanına mahkûm ediyordu.
+ */
+internal fun estimateKoharuLineHeight(boxHeight: Int, text: String): Int {
+    val lines = (text.count { it == '\n' } + 1).coerceAtLeast(1)
+    return (boxHeight / lines).coerceIn(14, 96)
+}
+
 /** Kuyruk tarafından kullanılan analiz motoru sözleşmesi. */
 const val KOHARU_BRIDGE_DETECTOR_NAME = "Koharu PC Bridge"
 
@@ -1316,6 +1328,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 ocrRawText = rawText,
                 ocrConfidence = 0.95f,
                 translatedText = item.translatedText?.trim()?.takeIf { it.isNotEmpty() },
+                maxLineHeightPx = estimateKoharuLineHeight(box.height, cleaned),
                 hasBubbleRegion = !item.isSfx,
                 isIgnored = ignored != null,
                 touchesTop = box.top <= EDGE_TOLERANCE_PX,

@@ -36,27 +36,21 @@ class OpenCvInpainter @Inject constructor(
      * yeniden render edilirse pahalı ONNX/OpenCV işi tekrarlanmaz. Girdi anahtarı
      * sayfa yolu + kutu + zorlanan yöntem + dosya değişim zamanıdır. Öğe teslim
      * edilirken önbellekten çıkarılır (bitmap sahipliği çağırana geçer).
+     *
+     * Tahliye edilen bitmap'ler ASLA `recycle()` edilmez: UI hâlâ çiziyor
+     * olabilir ("Canvas: trying to use a recycled bitmap" çökmesi). Bellek GC'ye
+     * bırakılır.
      */
-    private val inpaintCache = object : java.util.LinkedHashMap<String, InpaintResult>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, InpaintResult>?): Boolean {
-            if (size <= INPAINT_CACHE_MAX) return false
-            eldest?.value?.let { value ->
-                if (!value.patchBitmap.isRecycled) value.patchBitmap.recycle()
-                if (!value.maskBitmap.isRecycled) value.maskBitmap.recycle()
-            }
-            return true
-        }
-    }
+    private val inpaintCache = InpaintResultCache(INPAINT_CACHE_MAX)
 
     private fun cacheKey(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod): String =
         "$pagePath:${bubble.box.left},${bubble.box.top},${bubble.box.right},${bubble.box.bottom}" +
             ":${forcedMethod.name}:${File(pagePath).lastModified()}"
 
-    private fun takeCached(key: String): InpaintResult? =
-        synchronized(inpaintCache) { inpaintCache.remove(key) }
+    private fun takeCached(key: String): InpaintResult? = inpaintCache.take(key)
 
     private fun putCached(key: String, value: InpaintResult) {
-        synchronized(inpaintCache) { inpaintCache[key] = value }
+        inpaintCache.put(key, value)
     }
 
     /**
@@ -65,7 +59,7 @@ class OpenCvInpainter @Inject constructor(
      */
     override suspend fun prewarm(pagePath: String, bubble: DetectedBubble, forcedMethod: CleanMethod) {
         val key = cacheKey(pagePath, bubble, forcedMethod)
-        if (synchronized(inpaintCache) { inpaintCache.containsKey(key) }) return
+        if (inpaintCache.contains(key)) return
         // inpaint() sonucu hesaplayip önbelleğe koyar; dönen referansı yok sayarız.
         inpaint(pagePath, bubble, forcedMethod)
     }
@@ -351,6 +345,30 @@ class OpenCvInpainter @Inject constructor(
             return ready
         }
     }
+}
+
+/**
+ * Sınırlı LRU [InpaintResult] önbelleği.
+ *
+ * Tahliye yalnız kaydı düşürür; bitmap'leri **recycle etmez**. Aynı örnek
+ * çağırana teslim edilmiş olabileceği için sahiplik GC'ye bırakılır.
+ */
+internal class InpaintResultCache(private val maxSize: Int = 8) {
+
+    private val entries = object : LinkedHashMap<String, InpaintResult>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, InpaintResult>?): Boolean =
+            size > maxSize
+    }
+
+    fun take(key: String): InpaintResult? = synchronized(entries) { entries.remove(key) }
+
+    fun put(key: String, value: InpaintResult) {
+        synchronized(entries) { entries[key] = value }
+    }
+
+    fun contains(key: String): Boolean = synchronized(entries) { entries.containsKey(key) }
+
+    fun size(): Int = synchronized(entries) { entries.size }
 }
 
 /** OpenCV'siz deterministik temizleyici (testler ve OpenCV yoksa önizleme yedeği). */
