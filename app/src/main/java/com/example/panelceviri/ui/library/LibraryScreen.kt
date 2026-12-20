@@ -1012,88 +1012,33 @@ private fun ChapterRow(
             }
 
             if (!selectionMode) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = null,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        ChapterActionsMenuItems(
-                            onScan = {
-                                menuOpen = false
-                                onScanChapter()
-                            },
-                            onTranslate = {
-                                menuOpen = false
-                                onTranslateChapter()
-                            },
-                            onClearTranslation = {
-                                menuOpen = false
-                                onClearChapterTranslation()
-                            },
-                            onClearDetection = {
-                                menuOpen = false
-                                showClearDetectionConfirm = true
-                            },
-                            onExport = {
-                                menuOpen = false
-                                onExport()
-                            },
-                            onSmartStitch = {
-                                menuOpen = false
-                                onSmartStitchChapter()
-                            },
-                            koharuBridgeEnabled = koharuBridgeEnabled,
-                            onKoharuBridge = {
-                                menuOpen = false
-                                onOpenKoharuBridge()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_rename)) },
-                            leadingIcon = {
-                                Icon(imageVector = Icons.Filled.Edit, contentDescription = null)
-                            },
-                            onClick = {
-                                menuOpen = false
-                                onRename()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_move)) },
-                            onClick = {
-                                menuOpen = false
-                                onMove()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(R.string.library_delete),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                onDelete()
-                            },
-                        )
-                    }
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = null,
+                    )
                 }
             }
         }
+    }
+
+    if (menuOpen) {
+        ChapterActionsSheet(
+            chapter = chapter,
+            status = badge?.let { ChapterActionsStatus(label = it.label, tone = it.tone) },
+            koharuBridgeEnabled = koharuBridgeEnabled,
+            onDismiss = { menuOpen = false },
+            onScan = onScanChapter,
+            onTranslate = onTranslateChapter,
+            onKoharu = onOpenKoharuBridge,
+            onSmartStitch = onSmartStitchChapter,
+            onExport = onExport,
+            onRename = onRename,
+            onMove = onMove,
+            onClearTranslation = onClearChapterTranslation,
+            onClearDetection = { showClearDetectionConfirm = true },
+            onDelete = onDelete,
+        )
     }
 
     if (showClearDetectionConfirm) {
