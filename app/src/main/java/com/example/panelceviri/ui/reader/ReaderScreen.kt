@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -109,9 +110,12 @@ import com.example.panelceviri.domain.reader.readerColorMatrixValues
 import com.example.panelceviri.domain.reader.readerVolumeDirection
 import com.example.panelceviri.domain.reader.resolveReaderTapAction
 import com.example.panelceviri.domain.reader.resolveReaderVolumeAction
+import com.example.panelceviri.domain.translation.EngineProfileSummary
 import com.example.panelceviri.extension.HostEnvironment
 import com.example.panelceviri.extension.cloudflare.CloudflareActivity
 import com.example.panelceviri.ui.library.FolderPickerDialog
+import com.example.panelceviri.ui.library.KoharuBridgeSheet
+import com.example.panelceviri.ui.library.KoharuPageScope
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
 import java.util.UUID
@@ -124,6 +128,32 @@ import kotlinx.coroutines.launch
 /** Tek bir sayfa için çözülecek en büyük yükseklik (piksel). */
 private const val MAX_DECODE_HEIGHT_PX = 4096
 private val PENDING_PAGE_HEIGHT = 400.dp
+
+/** Aktif çeviri motorunun görünen adı (seçili ve etkin profil; yoksa ilk etkin). */
+internal fun activeTranslationEngineName(
+    profiles: List<EngineProfileSummary>,
+    activeProfileId: String?,
+): String? {
+    val active = profiles.firstOrNull { it.id == activeProfileId && it.enabled }
+        ?: profiles.firstOrNull { it.enabled }
+    return active?.name?.takeIf { it.isNotBlank() }
+}
+
+/** "Çevir" onay diyaloğunda gösterilen motor etiketi. */
+internal fun translateConfirmEngineLabel(
+    koharuBridgeEnabled: Boolean,
+    koharuBridgeFullPipeline: Boolean,
+    activeProfileName: String?,
+): String = when {
+    koharuBridgeEnabled && koharuBridgeFullPipeline -> "Koharu PC Bridge (Tam Mod)"
+    koharuBridgeEnabled -> "Koharu PC Bridge (Algılama + OCR) + Telefon içi çeviri"
+    activeProfileName.isNullOrBlank() -> "Telefon içi çeviri"
+    else -> "Telefon içi çeviri · $activeProfileName"
+}
+
+/** "Çevir" onay diyaloğunun kapsam + motor metni. */
+internal fun translateConfirmMessage(engineLabel: String): String =
+    "Kapsam: Aktif sayfa\nMotor: $engineLabel"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,6 +201,8 @@ fun ReaderScreen(
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
+    val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
+    val koharuBridgeFullPipeline by viewModel.koharuBridgeFullPipeline.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val settings = state.settings
@@ -227,6 +259,8 @@ fun ReaderScreen(
     var cloudflareRetryReload by remember(target) { mutableStateOf(false) }
     var showFolderPicker by remember(target) { mutableStateOf(false) }
     var showSettingsSheet by remember(target) { mutableStateOf(false) }
+    var showKoharuSheet by remember(target) { mutableStateOf(false) }
+    var showTranslateConfirm by remember(target) { mutableStateOf(false) }
     var settingsScope by remember(target) { mutableStateOf(ReaderSettingsScope.SERIES) }
     var pendingChapterAction by remember(target) { mutableStateOf<ReaderTapAction?>(null) }
     var selectedBubble by remember(target) { mutableStateOf<DetectedBubble?>(null) }
@@ -547,12 +581,15 @@ fun ReaderScreen(
                                     text = state.chapterTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (settings.showPageNumber) {
                                     Text(
                                         text = state.progressLabel,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -567,11 +604,26 @@ fun ReaderScreen(
                         },
                         actions = {
                             TextButton(
-                                onClick = { viewModel.translatePageAt(resolveActivePagePosition()) },
-                            ) { Text("Çevir") }
+                                onClick = { showTranslateConfirm = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text("Çevir", maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = {
+                                    viewModel.openKoharuBridgeSheet()
+                                    showKoharuSheet = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text("Koharu", maxLines = 1)
+                            }
                             if (state.sourceKind == ReaderSourceKind.STREAM) {
-                                TextButton(onClick = { showFolderPicker = true }) {
-                                    Text("Bu bölümü indir")
+                                IconButton(onClick = { showFolderPicker = true }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_download),
+                                        contentDescription = "Bu bölümü indir",
+                                    )
                                 }
                             }
                             IconButton(onClick = { showSettingsSheet = true }) {
@@ -967,6 +1019,64 @@ fun ReaderScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingChapterAction = null }) { Text("İptal") }
+                },
+            )
+        }
+
+        if (showTranslateConfirm) {
+            val engineLabel = translateConfirmEngineLabel(
+                koharuBridgeEnabled = koharuBridgeEnabled,
+                koharuBridgeFullPipeline = koharuBridgeFullPipeline,
+                activeProfileName = activeTranslationEngineName(
+                    profiles = state.translationProfiles,
+                    activeProfileId = state.translationSettings.activeProfileId,
+                ),
+            )
+            AlertDialog(
+                onDismissRequest = { showTranslateConfirm = false },
+                title = { Text("Çeviriyi başlat?") },
+                text = { Text(translateConfirmMessage(engineLabel)) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showTranslateConfirm = false
+                            viewModel.translatePageAt(resolveActivePagePosition())
+                        },
+                    ) { Text("Çevir") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTranslateConfirm = false }) { Text("İptal") }
+                },
+            )
+        }
+
+        if (showKoharuSheet) {
+            val koharuHealth by viewModel.koharuHealth.collectAsStateWithLifecycle()
+            val koharuRunning by viewModel.koharuRunning.collectAsStateWithLifecycle()
+            val koharuMessage by viewModel.koharuMessage.collectAsStateWithLifecycle()
+            val koharuMessageIsError by viewModel.koharuMessageIsError.collectAsStateWithLifecycle()
+            LaunchedEffect(koharuBridgeEnabled) { viewModel.refreshKoharuHealth() }
+            KoharuBridgeSheet(
+                chapterTitle = state.chapterTitle,
+                pageCount = state.pageCount,
+                bridgeEnabled = koharuBridgeEnabled,
+                health = koharuHealth,
+                running = koharuRunning,
+                message = koharuMessage,
+                messageIsError = koharuMessageIsError,
+                initialScope = KoharuPageScope.SINGLE,
+                initialPageNumber = (state.currentIndex + 1).coerceAtLeast(1),
+                singleScopeLabel = "Bu sayfa",
+                onDismiss = { showKoharuSheet = false },
+                onRefreshHealth = { viewModel.refreshKoharuHealth() },
+                onRunPipeline = { pageIndex, stages ->
+                    viewModel.runKoharuPipeline(pageIndex, stages)
+                },
+                onClearDetection = { pageIndex ->
+                    viewModel.clearKoharuDetection(pageIndex)
+                },
+                onClearTranslations = { pageIndex ->
+                    viewModel.clearKoharuTranslations(pageIndex)
                 },
             )
         }

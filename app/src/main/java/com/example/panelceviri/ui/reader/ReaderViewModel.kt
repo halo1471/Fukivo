@@ -98,7 +98,32 @@ class ReaderViewModel @Inject constructor(
     private val translatorResolver: TranslatorResolver? = null,
     private val detectionSettings: com.example.panelceviri.data.analysis.DetectionSettingsStore? = null,
     private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache? = null,
+    private val koharuBridgeClient: com.example.panelceviri.data.analysis.KoharuBridgeClient? = null,
 ) : ViewModel() {
+
+    /** Koharu köprüsü ayarı; okuyucudaki sheet için canlı akış. */
+    val koharuBridgeEnabled: StateFlow<Boolean> =
+        (detectionSettings?.koharuBridgeEnabled ?: kotlinx.coroutines.flow.flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Tam mod açık mı; "Çevir" onay diyaloğundaki motor etiketi için. */
+    val koharuBridgeFullPipeline: StateFlow<Boolean> =
+        (detectionSettings?.koharuBridgeFullPipeline ?: kotlinx.coroutines.flow.flowOf(true))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    private val _koharuHealth =
+        MutableStateFlow<com.example.panelceviri.data.analysis.KoharuHealthResult?>(null)
+    val koharuHealth: StateFlow<com.example.panelceviri.data.analysis.KoharuHealthResult?> =
+        _koharuHealth.asStateFlow()
+
+    private val _koharuRunning = MutableStateFlow(false)
+    val koharuRunning: StateFlow<Boolean> = _koharuRunning.asStateFlow()
+
+    private val _koharuMessage = MutableStateFlow<String?>(null)
+    val koharuMessage: StateFlow<String?> = _koharuMessage.asStateFlow()
+
+    private val _koharuMessageIsError = MutableStateFlow(false)
+    val koharuMessageIsError: StateFlow<Boolean> = _koharuMessageIsError.asStateFlow()
 
     /** Okuyucudan hizli erisim icin performans/pil modu (varsa). */
     val performanceMode: StateFlow<String> = (detectionSettings?.performanceMode
@@ -114,6 +139,93 @@ class ReaderViewModel @Inject constructor(
     fun setPerformanceMode(mode: String) {
         val store = detectionSettings ?: return
         viewModelScope.launch { runCatching { store.setPerformanceMode(mode) } }
+    }
+
+    // ------------------------------------------------------- Koharu PC köprüsü
+
+    fun openKoharuBridgeSheet() {
+        _koharuMessage.value = null
+        _koharuMessageIsError.value = false
+    }
+
+    fun refreshKoharuHealth() {
+        val settings = detectionSettings ?: return
+        val client = koharuBridgeClient ?: return
+        viewModelScope.launch {
+            val enabled = runCatching { settings.koharuBridgeEnabledNow() }.getOrDefault(false)
+            if (!enabled) {
+                _koharuHealth.value = null
+                return@launch
+            }
+            val url = runCatching { settings.koharuBridgeUrlNow() }.getOrDefault("")
+            val token = runCatching { settings.koharuBridgeTokenNow() }.getOrDefault("")
+            _koharuHealth.value = runCatching {
+                client.checkHealth(url, token)
+            }.getOrNull()
+        }
+    }
+
+    fun runKoharuPipeline(pageIndex: Int?, stages: Set<String>) {
+        runKoharuOperation { repository, chapterId ->
+            repository.runKoharuPipeline(chapterId, pageIndex, stages)
+        }
+    }
+
+    fun clearKoharuDetection(pageIndex: Int?) {
+        runKoharuOperation { repository, chapterId ->
+            repository.clearKoharuDetection(chapterId, pageIndex)
+        }
+    }
+
+    fun clearKoharuTranslations(pageIndex: Int?) {
+        runKoharuOperation { repository, chapterId ->
+            repository.clearKoharuTranslations(chapterId, pageIndex)
+        }
+    }
+
+    private fun runKoharuOperation(
+        action: suspend (
+            repository: ChapterAnalysisRepository,
+            chapterId: Long,
+        ) -> com.example.panelceviri.data.analysis.KoharuOperationResult,
+    ) {
+        if (_koharuRunning.value) return
+        val chapterId = _state.value.chapterId
+        if (chapterId <= 0L) {
+            _koharuMessage.value = "Koharu işlemleri için bölümün cihaza kayıtlı olması gerekir."
+            _koharuMessageIsError.value = true
+            return
+        }
+        val repository = analysisRepository
+        if (repository == null) {
+            _koharuMessage.value = "Koharu işlemleri bu kurulumda kullanılamıyor."
+            _koharuMessageIsError.value = true
+            return
+        }
+        viewModelScope.launch {
+            _koharuRunning.value = true
+            _koharuMessage.value = null
+            _koharuMessageIsError.value = false
+            val result = runCatching { action(repository, chapterId) }.getOrNull()
+            _koharuMessage.value = result?.message ?: "Koharu işlemi başarısız oldu."
+            _koharuMessageIsError.value = result?.isError ?: true
+            _koharuRunning.value = false
+            refreshAfterKoharuOperation()
+        }
+    }
+
+    /** Koharu işlemi sonrası aktif sayfanın baloncuk ve render katmanını tazeler. */
+    private fun refreshAfterKoharuOperation() {
+        val snapshot = _state.value
+        if (snapshot.pages.isEmpty()) return
+        val position = snapshot.currentIndex.coerceIn(0, snapshot.pages.lastIndex)
+        loadAnalysisBubblesForPage(position, force = true)
+        renderGeneration += 1
+        renderItemsJob?.cancel()
+        renderItemsJob = null
+        pendingRenderCenter = null
+        _state.update { it.copy(renderItemsByPage = emptyMap()) }
+        ensureRenderItemsForCurrentPage()
     }
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -417,19 +529,23 @@ class ReaderViewModel @Inject constructor(
     }
 
     /** Katman açıkken daha önce analiz edilmiş sayfanın kutularını yükler. */
-    fun loadAnalysisBubblesForPage(position: Int) {
+    fun loadAnalysisBubblesForPage(position: Int, force: Boolean = false) {
         val repository = analysisRepository ?: return
         val current = _state.value
         val page = current.pages.getOrNull(position) ?: return
-        if (page.path.isBlank() || current.analysisPagePath == page.path) return
+        if (page.path.isBlank() || (!force && current.analysisPagePath == page.path)) return
         viewModelScope.launch {
             val bubbles = runCatching { repository.getBubblesByPage(page.path) }
                 .getOrDefault(emptyList())
             _state.update { state ->
-                if (state.analysisPagePath == page.path && !state.cleanRead) {
+                if (!force && state.analysisPagePath == page.path && !state.cleanRead) {
                     state
                 } else if (bubbles.isEmpty()) {
-                    state.copy(analysisBubbles = emptyList(), analysisPagePath = page.path)
+                    state.copy(
+                        analysisBubbles = emptyList(),
+                        analysisPagePath = page.path,
+                        analysisPageIndex = page.index,
+                    )
                 } else {
                     state.copy(
                         analysisBubbles = bubbles.filter { it -> !it.isIgnored },

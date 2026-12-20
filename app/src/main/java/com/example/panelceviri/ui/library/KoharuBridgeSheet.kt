@@ -67,6 +67,21 @@ fun koharuBridgeStatusLabel(
     KoharuBridgeStatus.UNREACHABLE -> "Ulaşılamadı"
 }
 
+/** Sheet'te sayfa numarasını geçerli aralığa taşır. */
+internal fun koharuInitialPageNumber(requested: Int, pageCount: Int): Int =
+    requested.coerceIn(1, pageCount.coerceAtLeast(1))
+
+/** Tek sayfa kapsamında 0 tabanlı dizin; tüm sayfalarda null. */
+internal fun koharuSelectedPageIndex(
+    scope: KoharuPageScope,
+    pageNumber: Int,
+    pageCount: Int,
+): Int? = if (scope == KoharuPageScope.SINGLE) {
+    koharuInitialPageNumber(pageNumber, pageCount) - 1
+} else {
+    null
+}
+
 /** Bölüm menüsünden açılan "Koharu İşlem Hattı" alt sayfası. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,14 +98,19 @@ fun KoharuBridgeSheet(
     onRunPipeline: (pageIndex: Int?, stages: Set<String>) -> Unit,
     onClearDetection: (pageIndex: Int?) -> Unit,
     onClearTranslations: (pageIndex: Int?) -> Unit,
+    initialScope: KoharuPageScope = KoharuPageScope.ALL,
+    initialPageNumber: Int = 1,
+    singleScopeLabel: String = "Tek sayfa",
 ) {
-    var scope by remember { mutableStateOf(KoharuPageScope.ALL) }
-    var pageNumber by remember { mutableStateOf(1) }
+    val maxPage = pageCount.coerceAtLeast(1)
+    var scope by remember(initialScope) { mutableStateOf(initialScope) }
+    var pageNumber by remember(initialPageNumber) {
+        mutableStateOf(koharuInitialPageNumber(initialPageNumber, maxPage))
+    }
     var confirmClearDetection by remember { mutableStateOf(false) }
     var confirmClearTranslations by remember { mutableStateOf(false) }
-    val maxPage = pageCount.coerceAtLeast(1)
-    val currentPage = pageNumber.coerceIn(1, maxPage)
-    val selectedPageIndex = if (scope == KoharuPageScope.SINGLE) currentPage - 1 else null
+    val currentPage = koharuInitialPageNumber(pageNumber, maxPage)
+    val selectedPageIndex = koharuSelectedPageIndex(scope, pageNumber, maxPage)
     val scopeLabel = if (scope == KoharuPageScope.ALL) "Tüm sayfalar" else "Sayfa $currentPage"
     val status = koharuBridgeStatus(bridgeEnabled, health)
     val badgeContainer = when (status) {
@@ -177,7 +197,7 @@ fun KoharuBridgeSheet(
                 options = KoharuPageScope.entries,
                 selected = scope,
                 label = { option ->
-                    if (option == KoharuPageScope.ALL) "Tüm sayfalar" else "Tek sayfa"
+                    if (option == KoharuPageScope.ALL) "Tüm sayfalar" else singleScopeLabel
                 },
                 onSelect = { scope = it },
                 enabled = !running,
