@@ -3,7 +3,9 @@ package com.example.panelceviri.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -12,9 +14,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.example.panelceviri.domain.theme.AppPalette
 import com.example.panelceviri.domain.theme.ThemePreferences
 import com.example.panelceviri.domain.theme.resolvesToDark
+
+/** PanelCeviri köşe ölçeği: yumuşak kartlar ve tonal yüzeyler. */
+val PanelCeviriShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
 
 /** Paletin üç ana rengi (açık/koyu varyantlar Color.kt'de tanımlı). */
 private data class PaletteTones(val primary: Color, val secondary: Color, val tertiary: Color)
@@ -124,6 +136,8 @@ fun PanelCeviriTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = PanelCeviriTypography,
+        shapes = PanelCeviriShapes,
         content = content,
     )
 }
