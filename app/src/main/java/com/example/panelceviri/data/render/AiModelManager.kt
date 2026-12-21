@@ -34,10 +34,13 @@ data class ModelFileSpec(
 /**
  * AI temizleme modellerini uygulama özel depolamasında yönetir.
  *
- * Yol: `getExternalFilesDir("ai_models")/lama.onnx` (erişilemezse
- * `filesDir/ai_models/lama.onnx`). İndirme OkHttp ile akışlıdır, `.tmp`
- * üzerinden yazılır, SHA-256 doğrulanır ve atomik taşınır. Cihazda model
- * yoksa [isReady] false döner; çağıranlar sessizce mevcut yedeğe düşer.
+ * Birincil kök her Android sürümünde yazılabilir `filesDir/ai_models/`'tır
+ * (Baberu ve LaMa aynı kökü kullanır). Eski sürümlerden kalan
+ * `getExternalFilesDir("ai_models")` altındaki geçerli dosyalar yalnız okuma
+ * yedeği olarak kabul edilir; indirme ve silme her zaman birincil kökte
+ * çalışır. İndirme OkHttp ile akışlıdır, `.tmp` üzerinden yazılır, SHA-256
+ * doğrulanır ve atomik taşınır. Cihazda model yoksa [isReady] false döner;
+ * çağıranlar sessizce mevcut yedeğe düşer.
  *
  * Baberu OCR çok dosyalı bir pakettir (`ai_models/baberu/...`); her dosya
  * ayrı SHA-256 ile doğrulanır. LaMa durumu ([state]) ile Baberu durumu
@@ -49,6 +52,26 @@ class AiModelManager @Inject constructor(
     private val client: OkHttpClient,
 ) {
 
+    private var lamaSpecOverride: ModelFileSpec? = null
+    private var baberuFilesOverride: List<ModelFileSpec>? = null
+
+    /** Testler için küçük yerel sunucu modeli; üretimde birincil constructor kullanılır. */
+    internal constructor(
+        context: Context,
+        client: OkHttpClient,
+        lamaSpec: ModelFileSpec,
+        baberuFiles: List<ModelFileSpec>,
+    ) : this(context, client) {
+        lamaSpecOverride = lamaSpec
+        baberuFilesOverride = baberuFiles
+    }
+
+    private val lamaSpec: ModelFileSpec
+        get() = lamaSpecOverride ?: ModelFileSpec(MODEL_NAME, MODEL_URL, MODEL_SHA256, MODEL_BYTES)
+
+    private val baberuFiles: List<ModelFileSpec>
+        get() = baberuFilesOverride ?: BABERU_FILES
+
     private val _state = MutableStateFlow<AiModelState>(
         if (isReady()) AiModelState.Ready else AiModelState.NotDownloaded,
     )
@@ -59,31 +82,41 @@ class AiModelManager @Inject constructor(
     )
     val baberuState: StateFlow<AiModelState> = _baberuState.asStateFlow()
 
-    /** Model dosyası: önce dış depolama, orada yoksa iç depolama. */
+    /** Birincil yazılabilir kök: `filesDir/ai_models`. */
+    private fun primaryRoot(): File = File(context.filesDir, AI_MODELS_DIR)
+
+    /** Eski dış depolama kökü; yalnız okuma yedeği olarak kullanılır. */
+    private fun legacyRoot(): File? = context.getExternalFilesDir(AI_MODELS_DIR)
+
+    private fun primaryModelFile(): File = File(primaryRoot(), lamaSpec.relativePath)
+
+    private fun legacyModelFile(): File? = legacyRoot()?.let { File(it, lamaSpec.relativePath) }
+
+    private fun isValidModel(file: File?): Boolean =
+        file != null && file.isFile && file.length() == lamaSpec.bytes
+
+    /**
+     * Model dosyası: önce birincil `filesDir/ai_models`, geçerli değilse eski
+     * dış depolamadaki okunabilir yedek; ikisi de yoksa yazılabilir birincil yol.
+     */
     fun modelFile(): File {
-        val external = context.getExternalFilesDir(AI_MODELS_DIR)?.let { File(it, MODEL_NAME) }
-        val internal = File(context.filesDir, "$AI_MODELS_DIR/$MODEL_NAME")
-        return when {
-            external != null && external.isFile -> external
-            internal.isFile -> internal
-            external != null -> external
-            else -> internal
-        }
+        val primary = primaryModelFile()
+        if (isValidModel(primary)) return primary
+        val legacy = legacyModelFile()
+        if (isValidModel(legacy)) return legacy!!
+        return primary
     }
 
-    fun isReady(): Boolean = runCatching {
-        val file = modelFile()
-        file.isFile && file.length() == MODEL_BYTES
-    }.getOrDefault(false)
+    fun isReady(): Boolean = runCatching { isValidModel(modelFile()) }.getOrDefault(false)
 
-    /** Modeli indirir, SHA-256 doğrular ve atomik olarak yerleştirir. */
+    /** Modeli birincil köke indirir, SHA-256 doğrular ve atomik olarak yerleştirir. */
     suspend fun download(): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val target = modelFile()
+            val target = primaryModelFile()
             target.parentFile?.mkdirs()
             val tmp = File(target.parentFile, "${target.name}.tmp")
             _state.value = AiModelState.Downloading(0f)
-            val request = Request.Builder().url(MODEL_URL).build()
+            val request = Request.Builder().url(lamaSpec.url).build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
                 val body = response.body ?: error("boş gövde")
@@ -105,7 +138,7 @@ class AiModelManager @Inject constructor(
                 }
             }
             val actual = sha256(tmp)
-            if (actual != MODEL_SHA256) {
+            if (actual != lamaSpec.sha256) {
                 tmp.delete()
                 error("SHA-256 uyuşmuyor: $actual")
             }
@@ -122,51 +155,50 @@ class AiModelManager @Inject constructor(
     }
 
     suspend fun delete(): Boolean = withContext(Dispatchers.IO) {
-        val removed = runCatching {
-            listOf(
-                modelFile(),
-                File(context.filesDir, "$AI_MODELS_DIR/$MODEL_NAME"),
-                context.getExternalFilesDir(AI_MODELS_DIR)?.let { File(it, MODEL_NAME) },
-            ).filterNotNull().distinct().map { it.delete() }.any { it }
-        }.getOrDefault(false)
+        var removed = false
+        for (file in listOfNotNull(primaryModelFile(), legacyModelFile())) {
+            // Eski dış klasör silinemezse (EACCES) yut: birincil kök yeterli.
+            if (runCatching { file.delete() }.getOrDefault(false)) removed = true
+        }
         _state.value = if (isReady()) AiModelState.Ready else AiModelState.NotDownloaded
         removed
     }
 
     // ------------------------------------------------------------- Baberu OCR
 
-    /** Baberu paket klasörü: önce dış depolama, orada paket varsa iç depolama. */
+    private fun primaryBaberuDir(): File = File(primaryRoot(), BABERU_DIR)
+
+    private fun legacyBaberuDir(): File? = legacyRoot()?.let { File(it, BABERU_DIR) }
+
+    private fun isBaberuReadyIn(dir: File?): Boolean = dir != null && baberuFiles.all { spec ->
+        val file = File(dir, spec.relativePath)
+        file.isFile && file.length() == spec.bytes
+    }
+
+    /** Baberu paket klasörü: birincil kök, geçerli değilse eski dış yedek. */
     fun baberuDir(): File {
-        val external = context.getExternalFilesDir(AI_MODELS_DIR)?.let { File(it, BABERU_DIR) }
-        val internal = File(context.filesDir, "$AI_MODELS_DIR/$BABERU_DIR")
-        return when {
-            external != null && external.isDirectory -> external
-            internal.isDirectory -> internal
-            external != null -> external
-            else -> internal
-        }
+        val primary = primaryBaberuDir()
+        if (isBaberuReadyIn(primary)) return primary
+        val legacy = legacyBaberuDir()
+        if (isBaberuReadyIn(legacy)) return legacy!!
+        return primary
     }
 
     fun baberuFile(spec: ModelFileSpec): File = File(baberuDir(), spec.relativePath)
 
     /** Her dosya var ve boyutu beklenen değerde mi (ucuz kontrol; SHA indirmede). */
-    fun isBaberuReady(): Boolean = runCatching {
-        BABERU_FILES.all { spec ->
-            val file = baberuFile(spec)
-            file.isFile && file.length() == spec.bytes
-        }
-    }.getOrDefault(false)
+    fun isBaberuReady(): Boolean = runCatching { isBaberuReadyIn(baberuDir()) }.getOrDefault(false)
 
-    /** Baberu paketini indirir; her dosyayı SHA-256 doğrulayıp atomik yerleştirir. */
+    /** Baberu paketini birincil köke indirir; her dosyayı SHA-256 doğrulayıp atomik yerleştirir. */
     suspend fun downloadBaberu(): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val dir = baberuDir()
+            val dir = primaryBaberuDir()
             dir.mkdirs()
             _baberuState.value = AiModelState.Downloading(0f)
-            val totalBytes = BABERU_FILES.sumOf { it.bytes }.toFloat()
+            val totalBytes = baberuFiles.sumOf { it.bytes }.toFloat()
             var doneBytes = 0L
-            for (spec in BABERU_FILES) {
-                val target = baberuFile(spec)
+            for (spec in baberuFiles) {
+                val target = File(dir, spec.relativePath)
                 target.parentFile?.mkdirs()
                 if (target.isFile && target.length() == spec.bytes &&
                     sha256(target) == spec.sha256
@@ -215,7 +247,11 @@ class AiModelManager @Inject constructor(
     }
 
     suspend fun deleteBaberu(): Boolean = withContext(Dispatchers.IO) {
-        val removed = runCatching { baberuDir().deleteRecursively() }.getOrDefault(false)
+        var removed = false
+        for (dir in listOfNotNull(primaryBaberuDir(), legacyBaberuDir())) {
+            // Eski dış klasör silinemezse (EACCES) yut: birincil kök yeterli.
+            if (runCatching { dir.deleteRecursively() }.getOrDefault(false)) removed = true
+        }
         _baberuState.value = if (isBaberuReady()) AiModelState.Ready else AiModelState.NotDownloaded
         removed
     }
