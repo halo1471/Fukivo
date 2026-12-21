@@ -24,6 +24,7 @@ class ChapterTranslationQueueTranslationTest {
 
     private class FakeEngine : ChapterAnalysisEngine {
         val analyzed = mutableListOf<Long>()
+        val cancelled = mutableListOf<Long>()
 
         override suspend fun analyzeChapter(
             chapterId: Long,
@@ -51,7 +52,9 @@ class ChapterTranslationQueueTranslationTest {
 
         override suspend fun clearDetection(chapterId: Long) = Unit
 
-        override suspend fun onCancelled(chapterId: Long) = Unit
+        override suspend fun onCancelled(chapterId: Long) {
+            cancelled += chapterId
+        }
     }
 
     private class FakeRunner : ChapterTranslationRunner {
@@ -86,6 +89,36 @@ class ChapterTranslationQueueTranslationTest {
 
         assertEquals(listOf(emptySet<Int>()), runner.calls)
         assertTrue(engine.analyzed.isEmpty())
+    }
+
+    @Test
+    fun `ceviri iptalinde cancellation yutulmaz ilerleme temizlenir ve sonraki is calisir`() = runBlocking {
+        val engine = FakeEngine()
+        val hanging = object : ChapterTranslationRunner {
+            override suspend fun translateChapter(
+                chapterId: Long,
+                pageIndices: Set<Int>,
+                onProgress: suspend (AnalysisProgress) -> Unit,
+            ): ChapterTranslationSummary {
+                onProgress(AnalysisProgress(chapterId, "Çevriliyor", 40, 1, 3))
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val queue = ChapterTranslationQueue(engine, hanging)
+
+        assertTrue(queue.enqueue(9L, TranslationQueueMode.TRANSLATE))
+        waitUntil { queue.entries.value[9L]?.active == true }
+
+        queue.cancel(9L)
+        // CancellationException yutulmaz: onCancelled çağrılır ve giriş kalkar.
+        waitUntil { queue.entries.value[9L] == null }
+        assertEquals(listOf(9L), engine.cancelled)
+
+        val ok = FakeRunner()
+        val queue2 = ChapterTranslationQueue(engine, ok)
+        assertTrue(queue2.enqueue(10L, TranslationQueueMode.TRANSLATE))
+        waitUntil { queue2.entries.value.isEmpty() }
+        assertEquals(1, ok.calls.size)
     }
 
     @Test

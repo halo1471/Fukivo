@@ -171,6 +171,21 @@ class LibraryViewModel @Inject constructor(
     fun clearChapterDetection(chapterId: Long) =
         enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_DETECTION)
 
+    /**
+     * Süren analiz/çeviri işini iptal eder. Kuyruk girişi hemen kaldırılır
+     * (ilerleme çubuğu kapanır); o ana kadar kaydedilen sayfalar korunur.
+     */
+    fun cancelChapterWork(chapterId: Long) {
+        val entry = uiState.value.queueEntries[chapterId]
+        viewModelScope.launch {
+            runCatching { translationQueue.cancel(chapterId) }
+            notice.value = LibraryNotice.WorkCancelled(
+                completed = entry?.completedPages ?: 0,
+                total = entry?.totalPages ?: 0,
+            )
+        }
+    }
+
     /** Webtoon ise sayfaları akıllı dilimler; sonuç Snackbar ile bildirilir. */
     fun restitchChapter(chapterId: Long) {
         viewModelScope.launch {

@@ -172,6 +172,20 @@ class ReaderViewModel @Inject constructor(
         koharuJob?.cancel()
     }
 
+    /** Okuyucudaki süren sayfa analizini iptal eder; ilerleme durumu hemen temizlenir. */
+    fun cancelAnalysis() {
+        _state.update { it.copy(analysisInProgress = false, analysisError = "İptal edildi.") }
+        analysisJob?.cancel()
+    }
+
+    /** Okuyucudaki süren sayfa çevirisini iptal eder; biten baloncuk çevirileri korunur. */
+    fun cancelPageTranslation() {
+        _state.update {
+            it.copy(translatingPagePath = null, translationNotice = "İptal edildi.")
+        }
+        pageTranslationJob?.cancel()
+    }
+
     /** Okuyucudan hizli erisim icin performans/pil modu (varsa). */
     val performanceMode: StateFlow<String> = (detectionSettings?.performanceMode
         ?: kotlinx.coroutines.flow.flowOf(
@@ -342,6 +356,7 @@ class ReaderViewModel @Inject constructor(
     @Volatile
     private var pendingRenderCenter: Int? = null
     private var pageTranslationJob: Job? = null
+    private var analysisJob: Job? = null
     private var liveTranslateJob: Job? = null
     private val autoTranslatedPaths = mutableSetOf<String>()
     private var generation: Long = 0L
@@ -586,7 +601,8 @@ class ReaderViewModel @Inject constructor(
                 analysisPageIndex = page.index,
             )
         }
-        viewModelScope.launch {
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch {
             try {
                 val result = repository.analyzePage(
                     chapterId = chapterId,
@@ -610,6 +626,12 @@ class ReaderViewModel @Inject constructor(
                     ensureRenderItemsForCurrentPage()
                 }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                _state.update {
+                    it.copy(
+                        analysisInProgress = false,
+                        analysisError = "İptal edildi.",
+                    )
+                }
                 throw cancellation
             } catch (throwable: Throwable) {
                 _state.update {

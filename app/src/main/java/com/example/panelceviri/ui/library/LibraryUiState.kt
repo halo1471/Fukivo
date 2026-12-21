@@ -70,4 +70,7 @@ sealed interface LibraryNotice {
 
     /** Koharu işlem hattı veya temizleme sonucu mesajı. */
     data class KoharuResult(val message: String, val isError: Boolean) : LibraryNotice
+
+    /** Kullanıcı iptali: [completed] o ana kadar kaydedilen sayfa, [total] toplam sayfa. */
+    data class WorkCancelled(val completed: Int, val total: Int) : LibraryNotice
 }

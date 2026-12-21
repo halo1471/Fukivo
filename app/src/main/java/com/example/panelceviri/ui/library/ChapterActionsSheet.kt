@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -70,7 +71,9 @@ fun chapterActionsSummary(pageCount: Int, status: ChapterActionsStatus?): String
 fun ChapterActionsSheet(
     chapter: Chapter,
     status: ChapterActionsStatus?,
+    activeOperation: Boolean = false,
     koharuBridgeEnabled: Boolean,
+    onCancelOperation: () -> Unit = {},
     onDismiss: () -> Unit,
     onScan: () -> Unit,
     onTranslate: () -> Unit,
@@ -119,6 +122,19 @@ fun ChapterActionsSheet(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
             Spacer(Modifier.size(16.dp))
+
+            if (activeOperation) {
+                ChapterActionsGroup(title = "Süren işlem") {
+                    ChapterActionRow(
+                        icon = Icons.Rounded.Close,
+                        title = "İşlemi iptal et",
+                        subtitle = "Biten sayfalar korunur",
+                        contentColor = MaterialTheme.colorScheme.error,
+                        onClick = action(onCancelOperation),
+                    )
+                }
+                Spacer(Modifier.size(12.dp))
+            }
 
             // Grup 1: Çeviri & Algılama
             ChapterActionsGroup(title = "Çeviri & Algılama") {

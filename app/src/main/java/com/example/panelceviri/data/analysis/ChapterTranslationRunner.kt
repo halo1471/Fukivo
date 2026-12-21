@@ -12,6 +12,8 @@ import com.example.panelceviri.domain.translation.TranslationErrorClassifier
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Bölüm çevirisinin özeti. [failedPageIndices] 1 tabanlı sayfa sıralarıdır. */
 data class ChapterTranslationSummary(
@@ -90,6 +92,8 @@ class DefaultChapterTranslationRunner @Inject constructor(
             if (roundPages.isEmpty()) return
             val total = roundPages.size
             roundPages.forEachIndexed { index, page ->
+                // İptal anında sonraki sayfaya geçmeden dur; bitmiş sayfalar korunur.
+                currentCoroutineContext().ensureActive()
                 onProgress(
                     AnalysisProgress(
                         chapterId = chapterId,

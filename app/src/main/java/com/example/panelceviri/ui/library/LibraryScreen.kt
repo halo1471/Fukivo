@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -187,6 +188,12 @@ fun DownloadsLibraryScreen(
                         "Akıllı dilimleme uygulanmadı (webtoon değil veya ayar kapalı)."
                     }
                 is LibraryNotice.KoharuResult -> notice.message
+                is LibraryNotice.WorkCancelled ->
+                    if (notice.total > 0) {
+                        "İptal edildi (${notice.completed}/${notice.total} sayfa kaydedildi)"
+                    } else {
+                        "İptal edildi"
+                    }
             },
         )
         viewModel.clearNotice()
@@ -433,6 +440,7 @@ fun DownloadsLibraryScreen(
                                     onTranslateChapter = { viewModel.translateChapter(chapter.id) },
                                     onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
                                     onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
+                                    onCancelChapterWork = { viewModel.cancelChapterWork(chapter.id) },
                                     onSmartStitchChapter = { viewModel.restitchChapter(chapter.id) },
                                     onRename = { chapterRenameTarget = chapter },
                                     onMove = { chapterMoveTarget = chapter },
@@ -916,6 +924,7 @@ private fun ChapterRow(
     onTranslateChapter: () -> Unit = {},
     onClearChapterTranslation: () -> Unit = {},
     onClearChapterDetection: () -> Unit = {},
+    onCancelChapterWork: () -> Unit = {},
     onSmartStitchChapter: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -998,6 +1007,20 @@ private fun ChapterRow(
                             .padding(top = 4.dp),
                     )
                 }
+                if (badge?.tone == ChapterBadgeTone.ACTIVE) {
+                    TextButton(
+                        onClick = onCancelChapterWork,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "İptal",
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("İptal")
+                    }
+                }
                 if (badgeDetail != null) {
                     Text(
                         text = badgeDetail,
@@ -1031,7 +1054,9 @@ private fun ChapterRow(
         ChapterActionsSheet(
             chapter = chapter,
             status = badge?.let { ChapterActionsStatus(label = it.label, tone = it.tone) },
+            activeOperation = badge?.tone == ChapterBadgeTone.ACTIVE,
             koharuBridgeEnabled = koharuBridgeEnabled,
+            onCancelOperation = onCancelChapterWork,
             onDismiss = { menuOpen = false },
             onScan = onScanChapter,
             onTranslate = onTranslateChapter,

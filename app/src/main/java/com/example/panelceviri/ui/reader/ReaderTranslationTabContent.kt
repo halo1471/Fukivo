@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,6 +46,7 @@ fun ReaderTranslationTabContent(
     onAddGlossary: (String, String) -> Unit,
     onRemoveGlossary: (String) -> Unit,
     onAnalyzeCurrentPage: (() -> Unit)? = null,
+    onCancelAnalysis: (() -> Unit)? = null,
     onOpenBubbleEditor: (() -> Unit)? = null,
     onOpenPageBoundary: (() -> Unit)? = null,
     analysisInProgress: Boolean = false,
@@ -147,6 +151,16 @@ fun ReaderTranslationTabContent(
                     Text("Analiz ediliyor...")
                 } else {
                     Text("Bu sayfayı analiz et (debug)")
+                }
+            }
+            if (analysisInProgress && onCancelAnalysis != null) {
+                TextButton(onClick = onCancelAnalysis) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "İptal",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text("İptal", modifier = Modifier.padding(start = 4.dp))
                 }
             }
             if (analysisDetectorName != null || analysisDurationMs != null) {
