@@ -77,6 +77,7 @@ object TypesetLayoutEngine {
     const val ELLIPSE_WIDTH_FACTOR = 0.636f
     const val ELLIPSE_HEIGHT_FACTOR = 0.640f
     const val INNER_MARGIN_FRACTION = 0.06f
+    const val STROKE_SAFETY_FACTOR = 0.25f
 
     /** Yükseklik/genişlik bunun altındaysa ince yatay şerit sayılır (dikey pay ≤2 px). */
     const val THIN_STRIP_RATIO = 0.30f
@@ -245,10 +246,10 @@ object TypesetLayoutEngine {
                 }
             }
             if (!broke) {
-                val (brokenLines, brokenSpacing, brokenFits, _) =
-                    tryFit(text, textRect, manualSize, measurer, allowWordBreak = true)
+                val broken = fitWidthGuaranteed(text, textRect, manualSize, measurer, allowWordBreak = true)
                 return TypesetResult(
-                    manualSize, brokenLines, brokenSpacing, inner, inner, !brokenFits, true,
+                    broken.size, broken.attempt.lines, broken.attempt.spacing, inner, inner,
+                    !broken.attempt.fits, true,
                 )
             }
             return TypesetResult(manualSize, lines, spacing, inner, inner, true, false)
@@ -293,8 +294,11 @@ object TypesetLayoutEngine {
         }
 
         // Son çare: en küçük kademede karakter bölme (allowWordBreak=true).
-        val (lines, spacing, fits, _) = tryFit(text, textRect, smallest, measurer, allowWordBreak = true)
-        return TypesetResult(smallest, lines, spacing, inner, inner, !fits, true)
+        val last = fitWidthGuaranteed(text, textRect, smallest, measurer, allowWordBreak = true)
+        return TypesetResult(
+            last.size, last.attempt.lines, last.attempt.spacing, inner, inner,
+            !last.attempt.fits, true,
+        )
     }
 
     private fun effectiveTextRect(
@@ -355,6 +359,37 @@ object TypesetLayoutEngine {
         val usedWordBreak: Boolean,
     )
 
+    private data class SizedFit(val size: Float, val attempt: FitAttempt)
+
+    private fun effectiveWidth(textRect: BubbleBox, size: Float): Float =
+        (textRect.width - size * STROKE_SAFETY_FACTOR).coerceAtLeast(1f)
+
+    /**
+     * Yatay sigmayi garanti eder: en genis satir [effectiveWidth] degerini
+     * asarsa puntoyu oranli kucultup yeniden sarar (kirpma yok).
+     */
+    private fun fitWidthGuaranteed(
+        text: String,
+        textRect: BubbleBox,
+        initialSize: Float,
+        measurer: TextMeasurer,
+        allowWordBreak: Boolean,
+    ): SizedFit {
+        var size = initialSize.coerceAtLeast(1f)
+        var attempt = tryFit(text, textRect, size, measurer, allowWordBreak)
+        repeat(16) {
+            val effective = effectiveWidth(textRect, size)
+            val widest = attempt.lines.maxOfOrNull { measurer.widthPx(it, size) } ?: 0f
+            if (widest <= effective + 0.5f) return SizedFit(size, attempt)
+            val ratio = (effective / widest).coerceIn(0.5f, 0.98f)
+            val next = (size * ratio).coerceAtLeast(1f)
+            if (next >= size - 0.001f) return SizedFit(size, attempt)
+            size = next
+            attempt = tryFit(text, textRect, size, measurer, allowWordBreak)
+        }
+        return SizedFit(size, attempt)
+    }
+
     private fun tryFit(
         text: String,
         textRect: BubbleBox,
@@ -362,11 +397,12 @@ object TypesetLayoutEngine {
         measurer: TextMeasurer,
         allowWordBreak: Boolean,
     ): FitAttempt {
-        val lines = wrap(text, textRect.width.toFloat(), size, measurer, allowWordBreak)
         // stroke (textSize * 0.18) iki yana taşar: genişlik kapısında güvenlik payı.
-        val strokeSafety = size * 0.25f
+        val effective = effectiveWidth(textRect, size)
+        // Sarma ve denge kontrolu de ayni guvenli genisligi kullanir.
+        val lines = wrap(text, effective, size, measurer, allowWordBreak)
         val widthOk = lines.all {
-            measurer.widthPx(it, size) <= textRect.width - strokeSafety + 0.5f
+            measurer.widthPx(it, size) <= effective + 0.5f
         }
         if (!widthOk) {
             return FitAttempt(lines, LINE_SPACING_MIN, false, allowWordBreak)

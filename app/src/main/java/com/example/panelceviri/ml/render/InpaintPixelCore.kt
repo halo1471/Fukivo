@@ -68,6 +68,8 @@ data class InpaintCoreResult(
     val ringFlatness: Float? = null,
     /** Kutu içi çizim/orta-ton oranı (LaMa maske yarıçapı kararı için). */
     val artworkRatio: Float = 0f,
+    /** Kutu içi baskın zemine yakın piksel oranı (LaMa aday kararı için). */
+    val nearRatio: Float = 0f,
 )
 
 /**
@@ -475,6 +477,7 @@ object InpaintPixelCore {
             flatness = methodCounters.flatness,
             ringFlatness = methodCounters.ringFlatness,
             artworkRatio = methodCounters.artworkRatio ?: 0f,
+            nearRatio = methodCounters.nearRatio ?: 0f,
         )
     }
 

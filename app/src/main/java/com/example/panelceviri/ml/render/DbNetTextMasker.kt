@@ -68,12 +68,13 @@ class DbNetTextMasker @Inject constructor(
         crop: Bitmap,
         threshold: Float = DEFAULT_THRESHOLD,
         dilatePx: Int = DEFAULT_DILATE_PX,
+        lowContrast: Boolean = false,
     ): BooleanArray? = withContext(Dispatchers.Default) {
         if (crop.isRecycled || crop.width <= 0 || crop.height <= 0) return@withContext null
         if (!isAvailable()) return@withContext null
         semaphore.withPermit {
             if (!ensureSession()) return@withPermit null
-            val result = runCatching { runMask(crop, threshold, dilatePx) }
+            val result = runCatching { runMask(crop, threshold, dilatePx, lowContrast) }
                 .onFailure { Log.w(TAG, "DBNet maske çıkarımı başarısız", it) }
                 .getOrNull()
             idleGuard.touch()
@@ -81,7 +82,7 @@ class DbNetTextMasker @Inject constructor(
         }
     }
 
-    private fun runMask(crop: Bitmap, threshold: Float, dilatePx: Int): BooleanArray? {
+    private fun runMask(crop: Bitmap, threshold: Float, dilatePx: Int, lowContrast: Boolean): BooleanArray? {
         val maxSide = MAX_SIDE
         val scale = min(1f, maxSide.toFloat() / max(crop.width, crop.height))
         var width = (crop.width * scale).roundToInt().coerceAtLeast(32)
@@ -108,9 +109,7 @@ class DbNetTextMasker @Inject constructor(
                 val buffer = value.floatBuffer
                 val prob = FloatArray(buffer.remaining())
                 buffer.get(prob)
-                val binary = BooleanArray(outWidth * outHeight) { index ->
-                    prob.getOrElse(index) { 0f } > threshold
-                }
+                val binary = binarizeMaskProbabilities(prob, threshold, lowContrast)
                 maskBitmap = bitmapOf(binary, outWidth, outHeight)
                 val radius = dilatePx.coerceAtLeast(0)
                 val dilated = if (radius > 0) {
@@ -244,4 +243,34 @@ class DbNetTextMasker @Inject constructor(
         const val DEFAULT_DILATE_PX = 5
         const val SESSION_THREADS = 2
     }
+}
+
+internal const val DBNET_LOW_CONTRAST_THRESHOLD = 0.18f
+internal const val DBNET_ADAPTIVE_PEAK_RATIO = 0.35f
+internal const val DBNET_ADAPTIVE_MIN_THRESHOLD = 0.04f
+internal const val DBNET_ADAPTIVE_MIN_PEAK = 0.05f
+
+/**
+ * Olasilik haritasini esikler. [lowContrast] aciksa (FREE_TEXT/SFX) once
+ * [DBNET_LOW_CONTRAST_THRESHOLD] kullanilir; sonuc bos kalirsa tepe olasiligin
+ * %35'i (en az [DBNET_ADAPTIVE_MIN_THRESHOLD]) ile adaptif esik denenir.
+ */
+internal fun binarizeMaskProbabilities(
+    probabilities: FloatArray,
+    threshold: Float = 0.28f,
+    lowContrast: Boolean = false,
+): BooleanArray {
+    if (probabilities.isEmpty()) return BooleanArray(0)
+    val primary = if (lowContrast) minOf(threshold, DBNET_LOW_CONTRAST_THRESHOLD) else threshold
+    val direct = BooleanArray(probabilities.size) { probabilities[it] > primary }
+    if (!lowContrast || direct.any { it }) return direct
+    var peak = 0f
+    for (value in probabilities) if (value > peak) peak = value
+    if (peak <= DBNET_ADAPTIVE_MIN_PEAK) return direct
+    val adaptive = maxOf(
+        DBNET_ADAPTIVE_MIN_THRESHOLD,
+        peak * DBNET_ADAPTIVE_PEAK_RATIO,
+    ).coerceAtMost(peak * 0.9f)
+    val refined = BooleanArray(probabilities.size) { probabilities[it] > adaptive }
+    return if (refined.any { it }) refined else direct
 }

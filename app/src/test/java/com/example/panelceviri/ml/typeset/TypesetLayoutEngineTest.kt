@@ -16,6 +16,55 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `dar serbest metin kutusunda turkce cumle cok satira sarilir ve yatay kirpilmaz`() {
+        val box = BubbleBox(0, 0, 250, 70)
+        val text = "Bana \"baba\" de, ben en güçlü babayım!"
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text = text,
+                box = box,
+                shape = BubbleShapeKind.RECTANGLE,
+                applyEllipseShrink = false,
+            ),
+            measurer,
+        )
+        assertTrue("cumle birden fazla satira sarilmali", result.lines.size > 1)
+        assertFalse("kelime ortasindan bolunmemeli", result.usedWordBreak)
+        assertFalse("kutuya sigmali", result.isOverflow)
+        assertEquals(text, result.lines.joinToString(" "))
+        val effectiveWidth = result.innerBox.width - result.fontSizeSp * TypesetLayoutEngine.STROKE_SAFETY_FACTOR
+        val widest = result.lines.maxOf { measurer.widthPx(it, result.fontSizeSp) }
+        assertTrue(
+            "en genis satir guvenli genislige sigmali: $widest <= $effectiveWidth",
+            widest <= effectiveWidth + 0.5f,
+        )
+    }
+
+    @Test
+    fun `cok dar kutuda tasma olsa bile yatay genislik asilmaz`() {
+        val pageScale = TypesetLayoutEngine.pageScaleFor(800)
+        val text = "Bana \"baba\" de, ben en güçlü babayım!"
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text = text,
+                box = BubbleBox(0, 0, 90, 30),
+                shape = BubbleShapeKind.RECTANGLE,
+                minFontSizeSp = 11f * pageScale,
+                maxFontSizeSp = 25f * pageScale,
+                applyEllipseShrink = false,
+                pageScale = pageScale,
+            ),
+            measurer,
+        )
+        val effectiveWidth = result.innerBox.width - result.fontSizeSp * TypesetLayoutEngine.STROKE_SAFETY_FACTOR
+        val widest = result.lines.maxOf { measurer.widthPx(it, result.fontSizeSp) }
+        assertTrue(
+            "en genis satir guvenli genislige sigmali: $widest <= $effectiveWidth",
+            widest <= effectiveWidth + 0.5f,
+        )
+    }
+
+    @Test
     fun `AUTO_MAX_SP asilmaz ve kucuk metin sığar`() = runBlocking {
         val result = TypesetLayoutEngine.layout(
             TypesetInput("Merhaba", BubbleBox(0, 0, 200, 200)),

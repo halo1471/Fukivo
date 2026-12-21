@@ -116,9 +116,24 @@ class OpenCvInpainter @Inject constructor(
                             .PERFORMANCE_BATTERY_SAVER
                     // TELEA seçildiyse veya FREE_TEXT/SFX kapalı bölge değilse AI onarım denenir.
                     val aiEligible = core.method == CleanMethod.TELEA ||
-                        (isFreeTextOrSfx && !core.enclosedRegion)
+                        isFreeTextLamaEligible(
+                            isFreeTextOrSfx = isFreeTextOrSfx,
+                            enclosedRegion = core.enclosedRegion,
+                            artworkRatio = core.artworkRatio,
+                            nearRatio = core.nearRatio,
+                        )
                     val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
-                        val mask = buildAiMask(workCrop, core, w, h)
+                        val mask = buildAiMask(
+                            crop = workCrop,
+                            bubble = bubble,
+                            core = core,
+                            workRect = workRect,
+                            pageWidth = pageWidth,
+                            pageHeight = pageHeight,
+                            width = w,
+                            height = h,
+                            isFreeTextOrSfx = isFreeTextOrSfx,
+                        )
                         lamaInpaintEngine.inpaint(workCrop, mask)?.also { usedMask = mask }
                     } else {
                         null
@@ -244,6 +259,8 @@ class OpenCvInpainter @Inject constructor(
                 "mid" to core.midCount,
                 "flatness" to core.flatness,
                 "ringFlatness" to core.ringFlatness,
+                "nearRatio" to core.nearRatio,
+                "artworkRatio" to core.artworkRatio,
                 "coreMethod" to core.method.name,
                 "resolvedMethod" to resolvedMethod.name,
                 "bubbleBox" to bubble.box,
@@ -264,11 +281,18 @@ class OpenCvInpainter @Inject constructor(
      */
     private suspend fun buildAiMask(
         crop: Bitmap,
+        bubble: DetectedBubble,
         core: InpaintCoreResult,
+        workRect: BubbleBox,
+        pageWidth: Int,
+        pageHeight: Int,
         width: Int,
         height: Int,
+        isFreeTextOrSfx: Boolean,
     ): BooleanArray {
-        val dbMask = runCatching { dbNetTextMasker.letterMask(crop) }.getOrNull()
+        val dbMask = runCatching {
+            dbNetTextMasker.letterMask(crop, lowContrast = isFreeTextOrSfx)
+        }.getOrNull()
         val restricted = if (dbMask != null && dbMask.any { it }) {
             dbNetTextMasker.restrictToBubble(dbMask, width, height, core.bubbleRect)
         } else {
@@ -280,13 +304,32 @@ class OpenCvInpainter @Inject constructor(
         val freeForm = !core.isBubbleType && !core.enclosedRegion
         val base = when {
             hasRestricted -> BooleanArray(width * height) { restricted!![it] || core.mask[it] }
-            else -> core.mask
+            else -> core.mask.copyOf()
         }
         // Çekirdek hiç harf bulamadıysa duvar maskesi harfleri engellemesin.
         val wall = when {
             freeForm -> null
             core.maskCount == 0 && hasRestricted -> null
             else -> core.wallMask
+        }
+        val fallbackBox = paddedBubbleBoxInCrop(
+            bubbleBox = bubble.box,
+            workRect = workRect,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            cropWidth = width,
+            cropHeight = height,
+            padPx = AI_MASK_FALLBACK_PAD_PX,
+        )
+        val covered = ensureAiMaskCoverage(
+            mask = base,
+            width = width,
+            height = height,
+            coverageBox = core.bubbleRect,
+            fallbackBox = fallbackBox,
+        )
+        if (covered !== base) {
+            return LamaInpaintEngine.dilateMaskKeepWall(covered, wall, width, height, radius = 0)
         }
         // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
         // harf konturları kalmasın diye 7 px genişletilir (global).
@@ -345,6 +388,94 @@ class OpenCvInpainter @Inject constructor(
             return ready
         }
     }
+}
+
+internal const val AI_MASK_MIN_AREA_RATIO = 0.05f
+internal const val AI_MASK_FALLBACK_PAD_PX = 4
+internal const val FREE_TEXT_LAMA_MIN_ARTWORK_RATIO = 0.12f
+internal const val FREE_TEXT_LAMA_MAX_NEAR_RATIO = 0.80f
+
+/**
+ * FREE_TEXT/SFX'te kapali bolge degilse ve kutu ici cizim orani yuksek ya da
+ * baskin zemine yakinlik dusukse SOLID yerine LaMa onarimi zorlanir.
+ */
+internal fun isFreeTextLamaEligible(
+    isFreeTextOrSfx: Boolean,
+    enclosedRegion: Boolean,
+    artworkRatio: Float,
+    nearRatio: Float,
+): Boolean = isFreeTextOrSfx && !enclosedRegion &&
+    (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO || nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO)
+
+/**
+ * Baloncuk kutusunu sayfa sinirlarina kenetleyip +[padPx] ile genisletir ve
+ * calisma kirpimi (crop) koordinatlarina cevirir. Saf; JVM'de test edilir.
+ */
+internal fun paddedBubbleBoxInCrop(
+    bubbleBox: BubbleBox,
+    workRect: BubbleBox,
+    pageWidth: Int,
+    pageHeight: Int,
+    cropWidth: Int,
+    cropHeight: Int,
+    padPx: Int = AI_MASK_FALLBACK_PAD_PX,
+): BubbleBox {
+    if (cropWidth <= 0 || cropHeight <= 0) return BubbleBox(0, 0, 0, 0)
+    val maxPageW = pageWidth.coerceAtLeast(1)
+    val maxPageH = pageHeight.coerceAtLeast(1)
+    val pageLeft = (bubbleBox.left - padPx).coerceIn(0, maxPageW)
+    val pageTop = (bubbleBox.top - padPx).coerceIn(0, maxPageH)
+    val pageRight = (bubbleBox.right + padPx).coerceIn(0, maxPageW)
+    val pageBottom = (bubbleBox.bottom + padPx).coerceIn(0, maxPageH)
+    val left = (pageLeft - workRect.left).coerceIn(0, cropWidth)
+    val top = (pageTop - workRect.top).coerceIn(0, cropHeight)
+    val right = (pageRight - workRect.left).coerceIn(0, cropWidth)
+    val bottom = (pageBottom - workRect.top).coerceIn(0, cropHeight)
+    return if (right > left && bottom > top) BubbleBox(left, top, right, bottom) else BubbleBox(0, 0, 0, 0)
+}
+
+/**
+ * LaMa maskesi baloncuk kutusu alaninin en az %5'ini kaplamiyorsa (DBNet ve
+ * cekirdek maskesi bos/zayif) [fallbackBox] dolu dikdortgen maskesine duser.
+ * Aksi halde [mask] aynen doner. Saf; JVM'de test edilir.
+ */
+internal fun ensureAiMaskCoverage(
+    mask: BooleanArray,
+    width: Int,
+    height: Int,
+    coverageBox: BubbleBox,
+    fallbackBox: BubbleBox,
+    minAreaRatio: Float = AI_MASK_MIN_AREA_RATIO,
+): BooleanArray {
+    if (width <= 0 || height <= 0 || mask.size != width * height) return mask
+    val left = coverageBox.left.coerceIn(0, width)
+    val top = coverageBox.top.coerceIn(0, height)
+    val right = coverageBox.right.coerceIn(left, width)
+    val bottom = coverageBox.bottom.coerceIn(top, height)
+    val area = (right - left).toLong() * (bottom - top).toLong()
+    var covered = 0
+    if (area > 0) {
+        for (y in top until bottom) {
+            val row = y * width
+            for (x in left until right) {
+                if (mask[row + x]) covered++
+            }
+        }
+    }
+    val ratio = if (area > 0) covered.toFloat() / area.toFloat() else 0f
+    if (area > 0 && ratio >= minAreaRatio) return mask
+
+    val fLeft = fallbackBox.left.coerceIn(0, width)
+    val fTop = fallbackBox.top.coerceIn(0, height)
+    val fRight = fallbackBox.right.coerceIn(fLeft, width)
+    val fBottom = fallbackBox.bottom.coerceIn(fTop, height)
+    if (fRight <= fLeft || fBottom <= fTop) return mask
+    val out = BooleanArray(width * height)
+    for (y in fTop until fBottom) {
+        val row = y * width
+        for (x in fLeft until fRight) out[row + x] = true
+    }
+    return out
 }
 
 /**
