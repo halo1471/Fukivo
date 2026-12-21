@@ -200,6 +200,9 @@ class LibraryViewModel @Inject constructor(
     private val _koharuProgress = MutableStateFlow<KoharuProgress?>(null)
     val koharuProgress: StateFlow<KoharuProgress?> = _koharuProgress.asStateFlow()
 
+    private val _koharuCompletion = MutableStateFlow<Pair<Int, Int>?>(null)
+    val koharuCompletion: StateFlow<Pair<Int, Int>?> = _koharuCompletion.asStateFlow()
+
     private var koharuJob: Job? = null
 
     /** Çalışan Koharu işlemini iptal eder; tamamlanan sayfalar kaydedilmiş kalır. */
@@ -208,10 +211,23 @@ class LibraryViewModel @Inject constructor(
         koharuJob?.cancel()
     }
 
-    /** Sheet açılışında eski mesajı temizler; sağlık durumu sheet açılınca tazelenir. */
-    fun openKoharuBridgeSheet() {
+    /** Sheet açılışında eski mesajı temizler; ilerleme özetini tazeler. */
+    fun openKoharuBridgeSheet(chapterId: Long) {
         _koharuMessage.value = null
         _koharuMessageIsError.value = false
+        _koharuCompletion.value = null
+        refreshKoharuCompletion(chapterId)
+    }
+
+    private fun refreshKoharuCompletion(chapterId: Long) {
+        viewModelScope.launch {
+            _koharuCompletion.value = runCatching {
+                analysisRepository.getKoharuCompletionSummary(
+                    chapterId,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
+                )
+            }.getOrNull()
+        }
     }
 
     fun refreshKoharuHealth() {
@@ -230,27 +246,36 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun runKoharuPipeline(chapterId: Long, pageIndex: Int?, stages: Set<String>) {
-        runKoharuOperation {
-            analysisRepository.runKoharuPipeline(chapterId, pageIndex, stages) { progress ->
-                _koharuProgress.value = progress
-            }
+    fun runKoharuPipeline(
+        chapterId: Long,
+        pageIndex: Int?,
+        stages: Set<String>,
+        skipCompleted: Boolean = true,
+    ) {
+        runKoharuOperation(chapterId) {
+            analysisRepository.runKoharuPipeline(
+                chapterId = chapterId,
+                pageIndex = pageIndex,
+                stages = stages,
+                skipCompleted = skipCompleted,
+                onProgress = { progress -> _koharuProgress.value = progress },
+            )
         }
     }
 
     fun clearKoharuDetection(chapterId: Long, pageIndex: Int?) {
-        runKoharuOperation {
+        runKoharuOperation(chapterId) {
             analysisRepository.clearKoharuDetection(chapterId, pageIndex)
         }
     }
 
     fun clearKoharuTranslations(chapterId: Long, pageIndex: Int?) {
-        runKoharuOperation {
+        runKoharuOperation(chapterId) {
             analysisRepository.clearKoharuTranslations(chapterId, pageIndex)
         }
     }
 
-    private fun runKoharuOperation(action: suspend () -> KoharuOperationResult) {
+    private fun runKoharuOperation(chapterId: Long, action: suspend () -> KoharuOperationResult) {
         if (_koharuRunning.value) return
         koharuJob = viewModelScope.launch {
             _koharuRunning.value = true
@@ -278,6 +303,7 @@ class LibraryViewModel @Inject constructor(
                 _koharuProgress.value = null
                 _koharuRunning.value = false
                 koharuJob = null
+                refreshKoharuCompletion(chapterId)
             }
         }
     }

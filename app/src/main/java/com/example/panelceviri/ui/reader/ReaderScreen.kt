@@ -1049,6 +1049,7 @@ fun ReaderScreen(
             val koharuMessage by viewModel.koharuMessage.collectAsStateWithLifecycle()
             val koharuMessageIsError by viewModel.koharuMessageIsError.collectAsStateWithLifecycle()
             val koharuProgress by viewModel.koharuProgress.collectAsStateWithLifecycle()
+            val koharuCompletion by viewModel.koharuCompletion.collectAsStateWithLifecycle()
             LaunchedEffect(koharuBridgeEnabled) { viewModel.refreshKoharuHealth() }
             KoharuBridgeSheet(
                 chapterTitle = state.chapterTitle,
@@ -1062,11 +1063,12 @@ fun ReaderScreen(
                 initialPageNumber = (state.currentIndex + 1).coerceAtLeast(1),
                 singleScopeLabel = "Bu sayfa",
                 progress = koharuProgress,
+                completedPages = koharuCompletion?.first ?: 0,
                 onCancel = { viewModel.cancelKoharu() },
                 onDismiss = { showKoharuSheet = false },
                 onRefreshHealth = { viewModel.refreshKoharuHealth() },
-                onRunPipeline = { pageIndex, stages ->
-                    viewModel.runKoharuPipeline(pageIndex, stages)
+                onRunPipeline = { pageIndex, stages, skipCompleted ->
+                    viewModel.runKoharuPipeline(pageIndex, stages, skipCompleted)
                 },
                 onClearDetection = { pageIndex ->
                     viewModel.clearKoharuDetection(pageIndex)

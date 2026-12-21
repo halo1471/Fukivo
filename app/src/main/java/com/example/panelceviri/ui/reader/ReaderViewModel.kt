@@ -161,6 +161,9 @@ class ReaderViewModel @Inject constructor(
     val koharuProgress: StateFlow<com.example.panelceviri.data.analysis.KoharuProgress?> =
         _koharuProgress.asStateFlow()
 
+    private val _koharuCompletion = MutableStateFlow<Pair<Int, Int>?>(null)
+    val koharuCompletion: StateFlow<Pair<Int, Int>?> = _koharuCompletion.asStateFlow()
+
     private var koharuJob: Job? = null
 
     /** Çalışan Koharu işlemini iptal eder; tamamlanan sayfalar kaydedilmiş kalır. */
@@ -190,6 +193,25 @@ class ReaderViewModel @Inject constructor(
     fun openKoharuBridgeSheet() {
         _koharuMessage.value = null
         _koharuMessageIsError.value = false
+        _koharuCompletion.value = null
+        refreshKoharuCompletion()
+    }
+
+    private fun refreshKoharuCompletion() {
+        val chapterId = _state.value.chapterId
+        val repository = analysisRepository
+        if (chapterId <= 0L || repository == null) {
+            _koharuCompletion.value = null
+            return
+        }
+        viewModelScope.launch {
+            _koharuCompletion.value = runCatching {
+                repository.getKoharuCompletionSummary(
+                    chapterId,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
+                )
+            }.getOrNull()
+        }
     }
 
     fun refreshKoharuHealth() {
@@ -209,11 +231,19 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun runKoharuPipeline(pageIndex: Int?, stages: Set<String>) {
+    fun runKoharuPipeline(
+        pageIndex: Int?,
+        stages: Set<String>,
+        skipCompleted: Boolean = true,
+    ) {
         runKoharuOperation { repository, chapterId ->
-            repository.runKoharuPipeline(chapterId, pageIndex, stages) { progress ->
-                _koharuProgress.value = progress
-            }
+            repository.runKoharuPipeline(
+                chapterId = chapterId,
+                pageIndex = pageIndex,
+                stages = stages,
+                skipCompleted = skipCompleted,
+                onProgress = { progress -> _koharuProgress.value = progress },
+            )
         }
     }
 
@@ -271,6 +301,7 @@ class ReaderViewModel @Inject constructor(
                 _koharuProgress.value = null
                 _koharuRunning.value = false
                 koharuJob = null
+                refreshKoharuCompletion()
                 // İptal veya tamamlanma: aktif sayfa hemen tazelenir.
                 refreshAfterKoharuOperation()
             }

@@ -90,6 +90,24 @@ data class KoharuProgress(
     val isCancelling: Boolean = false,
 )
 
+/**
+ * Koharu işlem hattı aşama kümesinden kalıcı tamamlanma anahtarı üretir.
+ * Yalnız bilinen üç hazır kombinasyon işaretlenir; ara kombinasyonlar null.
+ */
+fun koharuStageKey(stages: Set<String>): String? {
+    val full = setOf("detect", "recognize", "inpaint", "translate")
+    val detectOcr = setOf("detect", "recognize")
+    val inpaintTranslate = setOf("inpaint", "translate")
+    return when {
+        stages == full -> com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL
+        stages == detectOcr ->
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_DETECT_OCR
+        stages == inpaintTranslate ->
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE
+        else -> null
+    }
+}
+
 /** Aşama kümesinden kısa işlem etiketi ("Koharu · Tüm Hat" gibi). */
 fun koharuOperationLabel(stages: Set<String>): String = when {
     "detect" in stages && "translate" in stages -> "Koharu · Tüm Hat"
@@ -405,15 +423,60 @@ class ChapterAnalysisRepository @Inject constructor(
     }
 
     /**
+     * Sayfanın [stageKey] aşaması tamamlandı mı? "full" için işaretin yanında
+     * bitmiş render önbelleği ya da 0 baloncuklu sayfa durumu da aranır:
+     * önbellek silinmişse baloncuklu sayfa baştan işlenir.
+     */
+    private suspend fun isKoharuPageCompleted(pagePath: String, stageKey: String): Boolean =
+        when (stageKey) {
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL ->
+                koharuCleanPageCache.isStageDone(
+                    pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
+                ) && (koharuCleanPageCache.getFullRendered(pagePath) != null ||
+                    bubbleDao.getByPage(pagePath).isEmpty())
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_DETECT_OCR ->
+                koharuCleanPageCache.isStageDone(
+                    pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_DETECT_OCR,
+                )
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE ->
+                koharuCleanPageCache.isStageDone(
+                    pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
+                ) || koharuCleanPageCache.isStageDone(
+                    pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE,
+                )
+            else -> false
+        }
+
+    /**
+     * [stageKey] aşamasında tamamlanmış sayfa sayısını (completed, total)
+     * olarak döner; Koharu alt penceresi "X / Y tamamlandı" rozetini besler.
+     */
+    suspend fun getKoharuCompletionSummary(
+        chapterId: Long,
+        stageKey: String,
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val pages = pageDao.getByChapter(chapterId)
+        val completed = pages.count { page -> isKoharuPageCompleted(page.originalPath, stageKey) }
+        completed to pages.size
+    }
+
+    /**
      * Koharu köprüsünde seçilen işlem hattını çalıştırır. [pageIndex] null ise
      * tüm sayfalar; `inpaint,translate` mevcut bloklarla geri yüklenir.
-     * [onProgress] her sayfa öncesi/sonrası çağrılır. İptalde tamamlanmış
-     * sayfaların kayıtları korunur ve [CancellationException] yukarı fırlatılır.
+     * [skipCompleted] true iken daha önce tamamlanan sayfalar atlanır (kaldığı
+     * yerden devam); tek sayfa seçimi her zaman çalışır. [onProgress] her sayfa
+     * öncesi/sonrası çağrılır. İptalde tamamlanmış sayfaların kayıtları korunur
+     * ve [CancellationException] yukarı fırlatılır.
      */
     suspend fun runKoharuPipeline(
         chapterId: Long,
         pageIndex: Int?,
         stages: Set<String>,
+        skipCompleted: Boolean = true,
         onProgress: (KoharuProgress) -> Unit = {},
     ): KoharuOperationResult = withContext(Dispatchers.IO) {
         val orderedStages = stages.filter { it in KoharuBridgeClient.STAGE_ORDER }
@@ -448,20 +511,44 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         val blocksOnly = "detect" !in stages && "recognize" !in stages
         val stageLabel = koharuOperationLabel(orderedStages.toSet())
+        val stageKey = koharuStageKey(orderedStages.toSet())
+        val skipMode = pageIndex == null && skipCompleted && stageKey != null
+        val preCompleted: Set<Int> = if (skipMode) {
+            pages.mapIndexedNotNull { index, page ->
+                index.takeIf { isKoharuPageCompleted(page.originalPath, stageKey!!) }
+            }.toSet()
+        } else {
+            emptySet()
+        }
         var processed = 0
+        var resumed = preCompleted.size
         var skipped = 0
         var translated = 0
         var failure: String? = null
         var currentPageNumber = pages.first().index + 1
+        if (resumed > 0) {
+            val firstPending = pages.withIndex().firstOrNull { it.index !in preCompleted }?.value
+                ?: pages.first()
+            currentPageNumber = firstPending.index + 1
+            onProgress(
+                KoharuProgress(
+                    currentPageNumber = currentPageNumber,
+                    completedCount = resumed,
+                    totalCount = pages.size,
+                    stageLabel = stageLabel,
+                ),
+            )
+        }
         try {
-            for (page in pages) {
+            for ((pageOffset, page) in pages.withIndex()) {
+                if (pageOffset in preCompleted) continue
                 // İptal her sayfa başında yakalanır; yarım sayfa işlenmez.
                 currentCoroutineContext().ensureActive()
                 currentPageNumber = page.index + 1
                 onProgress(
                     KoharuProgress(
                         currentPageNumber = currentPageNumber,
-                        completedCount = processed,
+                        completedCount = processed + resumed,
                         totalCount = pages.size,
                         stageLabel = stageLabel,
                     ),
@@ -505,6 +592,9 @@ class ChapterAnalysisRepository @Inject constructor(
                     break
                 }
                 if (blocksOnly && response.bubbles.isEmpty()) {
+                    if (stageKey != null) {
+                        koharuCleanPageCache.markStageDone(page.originalPath, stageKey)
+                    }
                     skipped++
                     continue
                 }
@@ -524,12 +614,16 @@ class ChapterAnalysisRepository @Inject constructor(
                     trace = TraceSession.NOOP,
                     pageNumber = page.index + 1,
                 )
+                // Yalnız başarıyla biten sayfa işaretlenir; hata/iptal işaretlenmez.
+                if (stageKey != null) {
+                    koharuCleanPageCache.markStageDone(page.originalPath, stageKey)
+                }
                 translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
                 processed++
                 onProgress(
                     KoharuProgress(
                         currentPageNumber = currentPageNumber,
-                        completedCount = processed,
+                        completedCount = processed + resumed,
                         totalCount = pages.size,
                         stageLabel = stageLabel,
                     ),
@@ -540,7 +634,7 @@ class ChapterAnalysisRepository @Inject constructor(
             onProgress(
                 KoharuProgress(
                     currentPageNumber = currentPageNumber,
-                    completedCount = processed,
+                    completedCount = processed + resumed,
                     totalCount = pages.size,
                     stageLabel = stageLabel,
                     isCancelling = true,
@@ -563,20 +657,23 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
         val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
+        val resumedSuffix = if (resumed > 0) " Zaten tamam: $resumed." else ""
         val skippedSuffix = if (skipped > 0) " Atlanan: $skipped." else ""
         val message = when {
             failure != null -> "$failure İşlenen sayfa: $processed/${pages.size}."
+            processed == 0 && resumed > 0 ->
+                "Tüm sayfalar zaten tamamlandı: $resumed/${pages.size} ($scope)."
             processed == 0 && blocksOnly && skipped > 0 ->
                 "Bu kapsamda kayıtlı algılama/OCR bloğu yok. Önce 'Sadece Algılama + OCR' çalıştırın."
             processed == 0 -> "İşlenecek sayfa bulunamadı ($scope)."
             blocksOnly ->
-                "Koharu doldurma + çeviri: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$skippedSuffix"
+                "Koharu doldurma + çeviri: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$resumedSuffix$skippedSuffix"
             "translate" in stages ->
-                "Koharu tam hattı: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$skippedSuffix"
+                "Koharu tam hattı: $processed sayfa işlendi, $translated baloncuk çevrildi ($scope).$resumedSuffix$skippedSuffix"
             "inpaint" in stages ->
-                "Koharu doldurma: $processed sayfa işlendi ($scope).$skippedSuffix"
+                "Koharu doldurma: $processed sayfa işlendi ($scope).$resumedSuffix$skippedSuffix"
             else ->
-                "Koharu algılama + OCR: $processed sayfa işlendi ($scope).$skippedSuffix"
+                "Koharu algılama + OCR: $processed sayfa işlendi ($scope).$resumedSuffix$skippedSuffix"
         }
         KoharuOperationResult(
             processedPages = processed,

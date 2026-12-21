@@ -76,6 +76,58 @@ class KoharuCleanPageCacheTest {
     }
 
     @Test
+    fun `asama isareti yazilir okunur ve kaynak degisince gecersiz olur`() {
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL)
+        assertTrue(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR))
+        page.writeBytes(byteArrayOf(7, 8, 9, 10))
+        assertFalse("Kaynak dosya değişince işaret geçersiz olmalı", cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+    }
+
+    @Test
+    fun `asama isaretleri tek veya tumu birden temizlenir`() {
+        listOf(
+            KoharuCleanPageCache.STAGE_FULL,
+            KoharuCleanPageCache.STAGE_DETECT_OCR,
+            KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE,
+        ).forEach { cache.markStageDone(page.absolutePath, it) }
+
+        cache.clearStageDone(listOf(page.absolutePath), KoharuCleanPageCache.STAGE_FULL)
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+        assertTrue(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR))
+        assertTrue(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE))
+
+        cache.clearStageDone(listOf(page.absolutePath))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE))
+    }
+
+    @Test
+    fun `ceviri temizligi full ve inpaint isaretini siler detect ocr kalir`() {
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL)
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR)
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE)
+        cache.putFullRendered(page.absolutePath, byteArrayOf(5))
+
+        cache.deleteFullForPages(listOf(page.absolutePath))
+
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE))
+        assertTrue(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR))
+        assertNull(cache.getFullRendered(page.absolutePath))
+    }
+
+    @Test
+    fun `sayfa silme tum asama isaretlerini de siler`() {
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL)
+        cache.markStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR)
+        cache.deleteForPages(listOf(page.absolutePath))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_FULL))
+        assertFalse(cache.isStageDone(page.absolutePath, KoharuCleanPageCache.STAGE_DETECT_OCR))
+    }
+
+    @Test
     fun `koharu koprusu varsayilan kapali`() = runBlocking {
         val store = DetectionSettingsStore(context)
         assertFalse(store.koharuBridgeEnabledNow())

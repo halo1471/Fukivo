@@ -88,6 +88,30 @@ internal fun koharuSelectedPageIndex(
     null
 }
 
+/** Kısmi tamamlanma bilgi çubuğu metni. */
+internal fun koharuResumeBadgeText(completed: Int, total: Int): String =
+    "$completed / $total sayfa tamamlandı"
+
+/** Tüm sayfalar bittiğinde rozet metni. */
+internal fun koharuCompletedBadgeText(completed: Int, total: Int): String =
+    "Tamamlandı ($completed/$total)"
+
+/** Kapsamda kalan işlem varsa "Kaldığın yerden devam et" aksiyonu seçilir. */
+internal fun koharuActionLabel(
+    completed: Int,
+    total: Int,
+    allScope: Boolean,
+): String = when {
+    !allScope -> "Tümünü çalıştır"
+    total > 0 && completed >= total -> "Baştan çalıştır"
+    completed > 0 -> "Kaldığın yerden devam et"
+    else -> "Tümünü çalıştır"
+}
+
+/** Tüm sayfalar bittiyse aksiyon baştan çalıştırır (skipCompleted = false). */
+internal fun koharuActionSkipCompleted(completed: Int, total: Int): Boolean =
+    !(total > 0 && completed >= total)
+
 /** Bölüm menüsünden açılan "Koharu İşlem Hattı" alt sayfası. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,7 +125,7 @@ fun KoharuBridgeSheet(
     messageIsError: Boolean,
     onDismiss: () -> Unit,
     onRefreshHealth: () -> Unit,
-    onRunPipeline: (pageIndex: Int?, stages: Set<String>) -> Unit,
+    onRunPipeline: (pageIndex: Int?, stages: Set<String>, skipCompleted: Boolean) -> Unit,
     onClearDetection: (pageIndex: Int?) -> Unit,
     onClearTranslations: (pageIndex: Int?) -> Unit,
     initialScope: KoharuPageScope = KoharuPageScope.ALL,
@@ -109,8 +133,14 @@ fun KoharuBridgeSheet(
     singleScopeLabel: String = "Tek sayfa",
     progress: KoharuProgress? = null,
     onCancel: () -> Unit = {},
+    completedPages: Int = 0,
 ) {
     val maxPage = pageCount.coerceAtLeast(1)
+    val completed = completedPages.coerceIn(0, maxPage)
+    val allCompleted = maxPage > 0 && completed >= maxPage
+    val partiallyCompleted = completed > 0 && completed < maxPage
+    val defaultSkipCompleted = koharuActionSkipCompleted(completed, maxPage)
+    val fullStages = linkedSetOf("detect", "recognize", "inpaint", "translate")
     var scope by remember(initialScope) { mutableStateOf(initialScope) }
     var pageNumber by remember(initialPageNumber) {
         mutableStateOf(koharuInitialPageNumber(initialPageNumber, maxPage))
@@ -237,25 +267,70 @@ fun KoharuBridgeSheet(
                 }
             }
 
+            if (completed > 0) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (allCompleted) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (allCompleted) {
+                            koharuCompletedBadgeText(completed, maxPage)
+                        } else {
+                            koharuResumeBadgeText(completed, maxPage)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (allCompleted) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
             Text(
                 text = "İşlem hattı",
                 style = MaterialTheme.typography.titleSmall,
             )
             Button(
                 onClick = {
-                    onRunPipeline(
-                        selectedPageIndex,
-                        linkedSetOf("detect", "recognize", "inpaint", "translate"),
-                    )
+                    onRunPipeline(selectedPageIndex, fullStages, defaultSkipCompleted)
                 },
                 enabled = bridgeEnabled && !running,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Tümünü çalıştır")
+                Text(
+                    koharuActionLabel(
+                        completed = completed,
+                        total = maxPage,
+                        allScope = scope == KoharuPageScope.ALL,
+                    ),
+                )
+            }
+            if (partiallyCompleted && scope == KoharuPageScope.ALL) {
+                OutlinedButton(
+                    onClick = {
+                        onRunPipeline(selectedPageIndex, fullStages, false)
+                    },
+                    enabled = bridgeEnabled && !running,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Baştan başlat")
+                }
             }
             OutlinedButton(
                 onClick = {
-                    onRunPipeline(selectedPageIndex, linkedSetOf("detect", "recognize"))
+                    onRunPipeline(
+                        selectedPageIndex,
+                        linkedSetOf("detect", "recognize"),
+                        defaultSkipCompleted,
+                    )
                 },
                 enabled = bridgeEnabled && !running,
                 modifier = Modifier.fillMaxWidth(),
@@ -264,7 +339,11 @@ fun KoharuBridgeSheet(
             }
             OutlinedButton(
                 onClick = {
-                    onRunPipeline(selectedPageIndex, linkedSetOf("inpaint", "translate"))
+                    onRunPipeline(
+                        selectedPageIndex,
+                        linkedSetOf("inpaint", "translate"),
+                        defaultSkipCompleted,
+                    )
                 },
                 enabled = bridgeEnabled && !running,
                 modifier = Modifier.fillMaxWidth(),

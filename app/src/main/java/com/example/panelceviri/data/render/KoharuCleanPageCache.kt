@@ -44,21 +44,66 @@ class KoharuCleanPageCache @Inject constructor(
     /** Bitmiş render PNG'si; kaynak değişmediyse. */
     fun getFullRendered(pagePath: String): File? = get(Layer.FULL, pagePath)
 
-    /** Sayfaların her iki katman önbelleğini siler. */
+    /**
+     * Sayfanın [stageKey] aşaması tamamlandı işaretini yazar (1 bayt).
+     * Anahtar kaynak dosyanın boyut/mtime'ına bağlıdır; sayfa değişince
+     * işaret kendiliğinden geçersiz olur. Room şemasına dokunmaz.
+     */
+    fun markStageDone(pagePath: String, stageKey: String) {
+        runCatching {
+            root.mkdirs()
+            val target = markerFile(stageKey, pagePath)
+            target.writeBytes(byteArrayOf(1))
+        }
+    }
+
+    /** [stageKey] aşaması bu sayfa için tamamlandı mı; kaynak değiştiyse false. */
+    fun isStageDone(pagePath: String, stageKey: String): Boolean = runCatching {
+        val source = File(pagePath)
+        if (!source.isFile) return@runCatching false
+        val target = markerFile(stageKey, pagePath)
+        if (target.isFile && target.length() > 0L) {
+            target.setLastModified(System.currentTimeMillis())
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Sayfaların aşama işaretlerini siler. [stageKey] null ise bilinen tüm
+     * aşamalar silinir.
+     */
+    fun clearStageDone(pagePaths: List<String>, stageKey: String? = null) {
+        val keys = if (stageKey == null) KNOWN_STAGE_KEYS else listOf(stageKey)
+        for (pagePath in pagePaths) {
+            for (key in keys) {
+                runCatching { markerFile(key, pagePath).delete() }
+            }
+        }
+    }
+
+    /** Sayfaların her iki katman önbelleğini ve aşama işaretlerini siler. */
     fun deleteForPages(pagePaths: List<String>) {
         for (pagePath in pagePaths) {
             for (layer in Layer.entries) {
                 runCatching { File(root, key(layer, pagePath) + ".png").delete() }
             }
         }
+        clearStageDone(pagePaths)
         deleteGenerationCounter.incrementAndGet()
     }
 
-    /** Çeviri temizliğinde yalnız bitmiş render katmanını siler; temiz sayfa kalır. */
+    /**
+     * Çeviri temizliğinde yalnız bitmiş render katmanını siler; temiz sayfa
+     * kalır. Çeviriyle ilgili tamamlanma işaretleri de temizlenir.
+     */
     fun deleteFullForPages(pagePaths: List<String>) {
         for (pagePath in pagePaths) {
             runCatching { File(root, key(Layer.FULL, pagePath) + ".png").delete() }
         }
+        clearStageDone(pagePaths, STAGE_FULL)
+        clearStageDone(pagePaths, STAGE_INPAINT_TRANSLATE)
         deleteGenerationCounter.incrementAndGet()
     }
 
@@ -88,18 +133,28 @@ class KoharuCleanPageCache @Inject constructor(
         }
     }.getOrNull()
 
-    private fun key(layer: Layer, pagePath: String): String {
+    private fun key(layer: Layer, pagePath: String): String = keyFor(layer.prefix, pagePath)
+
+    private fun keyFor(prefix: String, pagePath: String): String {
         val source = File(pagePath)
-        val raw = "${layer.prefix}|$pagePath|${source.length()}|${source.lastModified()}"
+        val raw = "$prefix|$pagePath|${source.length()}|${source.lastModified()}"
         return MessageDigest.getInstance("SHA-256")
             .digest(raw.toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
 
+    private fun markerFile(stageKey: String, pagePath: String): File =
+        File(root, keyFor("done|$stageKey", pagePath) + ".done")
+
     private fun trim() {
-        val files = root.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
-        var total = files.sumOf { it.length() }
-        for (file in files) {
+        val all = root.listFiles()?.filter { it.isFile } ?: return
+        if (all.sumOf { it.length() } <= MAX_BYTES) return
+        val markers = all.filter { it.name.endsWith(".done") }
+        val others = all.filterNot { it.name.endsWith(".done") }
+            .sortedBy { it.lastModified() }
+        var total = all.sumOf { it.length() }
+        // Normal PNG önbellekleri önce silinir; küçük .done işaretleri en sonda.
+        for (file in others + markers.sortedBy { it.lastModified() }) {
             if (total <= MAX_BYTES) break
             val length = file.length()
             if (file.delete()) total -= length
@@ -114,6 +169,10 @@ class KoharuCleanPageCache @Inject constructor(
 
     companion object {
         const val DIR_NAME = "koharu_clean"
+        const val STAGE_FULL = "full"
+        const val STAGE_DETECT_OCR = "detect_ocr"
+        const val STAGE_INPAINT_TRANSLATE = "inpaint_translate"
+        val KNOWN_STAGE_KEYS = listOf(STAGE_FULL, STAGE_DETECT_OCR, STAGE_INPAINT_TRANSLATE)
         // Tek bölüm iki katmanla ~140 MB tutuyor (66 kayıpsız PNG sayfası).
         // Klasör tüm bölümlerce paylaşıldığı için 200 MB ikinci bölümde
         // ilk çevrilen sayfaların render'ını siliyordu.
