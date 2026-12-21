@@ -18,15 +18,21 @@ import com.example.panelceviri.domain.translation.Translator
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Uçtan uca sayfa çeviri hattı (10-c) sözleşmesi:
  * elle çeviri ezilmez, önbellek isabetinde motora gidilmez, SFX kapalıyken
  * motora/temizlemeye girmez, birleşik çeviri tek kez üretilir.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class TranslatePageUseCaseTest {
 
     private class FakeSource : PageTranslationSource {
@@ -173,12 +179,14 @@ class TranslatePageUseCaseTest {
         cache: TranslationCacheStore = InMemoryTranslationCacheStore(),
         translator: CountingTranslator = CountingTranslator(),
         renderer: TranslationRenderer = CountingRenderer(),
+        cleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache? = null,
     ): TranslatePageUseCase = TranslatePageUseCase(
         source = source,
         cache = cache,
         resolver = FakeResolver(translator),
         renderer = renderer,
         traceScope = TraceScope(),
+        koharuCleanPageCache = cleanPageCache,
     )
 
     @Test
@@ -336,6 +344,27 @@ class TranslatePageUseCaseTest {
         assertEquals(0, second.translatedStitches)
         assertEquals(1, translator.requestCount)
         assertNull(source.bubbles["b2"]?.translatedText)
+    }
+
+    @Test
+    fun `normal ceviri eski koharu full render onbellegini siler`() {
+        val context = androidx.test.core.app.ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+        val cleanCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context)
+        cleanCache.clearAll()
+        val page = java.io.File(context.cacheDir, "translate-clear.png")
+            .apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        assertNotNull(cleanCache.putFullRendered(page.absolutePath, byteArrayOf(7, 8)))
+        val source = FakeSource()
+        source.bubbles["b1"] = bubble("b1", page.absolutePath, 1, translated = "eski")
+        val useCase = newUseCase(source, cleanPageCache = cleanCache)
+
+        runBlocking {
+            useCase.translatePage(1L, page.absolutePath, TranslationSettings.DEFAULTS)
+        }
+
+        assertNull(cleanCache.getFullRendered(page.absolutePath))
+        cleanCache.clearAll()
     }
 
     @Test

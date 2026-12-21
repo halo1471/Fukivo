@@ -810,51 +810,10 @@ class ChapterAnalysisRepository @Inject constructor(
         val ignoredExisting = existing.filter { it.isIgnored && !it.isManual }
         val sourceLang = resolveSourceLang()
 
-        // PC hızlandırma köprüsü (Koharu Bridge): açıksa ve ulaşılabilirse tespit +
-        // OCR + temizleme PC'de yapılır; başarısızsa hata fırlatmadan offline hattan
-        // devam edilir (koharuBridgeClient null döner).
-        var koharuFallbackNote: String? = null
-        val koharuEnabled = runCatching { detectionSettings.koharuBridgeEnabledNow() }
-            .getOrDefault(false)
-        if (koharuEnabled) {
-            val bridgeUrl = runCatching { detectionSettings.koharuBridgeUrlNow() }.getOrDefault("")
-            if (bridgeUrl.isNotBlank()) {
-                val bridgeToken = runCatching { detectionSettings.koharuBridgeTokenNow() }
-                    .getOrDefault("")
-                val fullPipeline = runCatching { detectionSettings.koharuBridgeFullPipelineNow() }
-                    .getOrDefault(true)
-                val koharuResponse = koharuBridgeClient.processPage(
-                    baseUrl = bridgeUrl,
-                    token = bridgeToken,
-                    pagePath = pagePath,
-                    includeSfx = true,
-                    fullTranslate = fullPipeline,
-                )
-                if (koharuResponse != null) {
-                    return@withContext finishFromKoharu(
-                        response = koharuResponse,
-                        chapterId = chapterId,
-                        pagePath = pagePath,
-                        pageIndex = pageIndex,
-                        pageWidth = pageWidth,
-                        pageHeight = pageHeight,
-                        manualPreserved = manualPreserved,
-                        ignoredExisting = ignoredExisting,
-                        startedAt = startedAt,
-                        trace = trace,
-                        pageNumber = pageNumber,
-                    )
-                }
-                koharuFallbackNote =
-                    "Koharu köprüsü kullanılamadı ($bridgeUrl): telefon içi offline motor kullanıldı."
-                Log.w("KoharuBridge", koharuFallbackNote!!)
-                trace.event(
-                    pageNumber,
-                    "koharu_bridge_unavailable",
-                    fields = mapOf("url" to bridgeUrl),
-                )
-            }
-        }
+        // Normal "Baloncukları tara (OCR)" yolu her zaman telefon içi motorda
+        // çalışır; Koharu köprüsü yalnız runKoharuPipeline ile çağrılır. Eski
+        // Koharu önbelleği bu sayfada yanlışlıkla kullanılmasın.
+        koharuCleanPageCache.deleteForPages(listOf(pagePath))
 
         val forceFallback = detectionSettings.useFallbackDetectorNow()
         val onnxAvailable = onnxDetector.isModelAvailable()
@@ -1253,8 +1212,7 @@ class ChapterAnalysisRepository @Inject constructor(
             detectorName = detectorName,
             durationMs = System.currentTimeMillis() - startedAt,
             bubbles = combined.sortedBy { it.readingOrder },
-            diagnosticSummary = (if (useOnnx) onnxDetector.diagnosticSummary() else "") +
-                (koharuFallbackNote?.let { "\n$it" } ?: ""),
+            diagnosticSummary = if (useOnnx) onnxDetector.diagnosticSummary() else "",
         )
     }
 

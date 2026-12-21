@@ -139,17 +139,13 @@ internal fun activeTranslationEngineName(
     return active?.name?.takeIf { it.isNotBlank() }
 }
 
-/** "Çevir" onay diyaloğunda gösterilen motor etiketi. */
-internal fun translateConfirmEngineLabel(
-    koharuBridgeEnabled: Boolean,
-    koharuBridgeFullPipeline: Boolean,
-    activeProfileName: String?,
-): String = when {
-    koharuBridgeEnabled && koharuBridgeFullPipeline -> "Koharu PC Bridge (Tam Mod)"
-    koharuBridgeEnabled -> "Koharu PC Bridge (Algılama + OCR) + Telefon içi çeviri"
-    activeProfileName.isNullOrBlank() -> "Telefon içi çeviri"
-    else -> "Telefon içi çeviri · $activeProfileName"
-}
+/** "Çevir" onay diyaloğunda gösterilen motor etiketi; her zaman telefon içi motordur. */
+internal fun translateConfirmEngineLabel(activeProfileName: String?): String =
+    if (activeProfileName.isNullOrBlank()) {
+        "Telefon içi çeviri"
+    } else {
+        "Telefon içi çeviri · $activeProfileName"
+    }
 
 /** "Çevir" onay diyaloğunun kapsam + motor metni. */
 internal fun translateConfirmMessage(engineLabel: String): String =
@@ -202,7 +198,6 @@ fun ReaderScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
     val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
-    val koharuBridgeFullPipeline by viewModel.koharuBridgeFullPipeline.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val settings = state.settings
@@ -1025,8 +1020,6 @@ fun ReaderScreen(
 
         if (showTranslateConfirm) {
             val engineLabel = translateConfirmEngineLabel(
-                koharuBridgeEnabled = koharuBridgeEnabled,
-                koharuBridgeFullPipeline = koharuBridgeFullPipeline,
                 activeProfileName = activeTranslationEngineName(
                     profiles = state.translationProfiles,
                     activeProfileId = state.translationSettings.activeProfileId,

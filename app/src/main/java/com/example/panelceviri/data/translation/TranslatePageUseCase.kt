@@ -55,6 +55,7 @@ class TranslatePageUseCase @Inject constructor(
     private val resolver: TranslatorResolver,
     private val renderer: TranslationRenderer,
     private val traceScope: TraceScope,
+    private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache? = null,
 ) {
 
     /**
@@ -108,6 +109,9 @@ class TranslatePageUseCase @Inject constructor(
         force: Boolean = false,
         pageIndexHint: Int = 0,
     ): PageTranslationResult {
+        // Normal "Çevir" her zaman telefon içi motor + yerel render kullanır;
+        // eski Koharu tam-sayfa PNG'si yeni çevirinin üstüne binmesin.
+        koharuCleanPageCache?.deleteFullForPages(listOf(pagePath))
         val page = source.page(chapterId, pagePath)
             ?: source.transientPage(pagePath, pageIndexHint)
         // Baloncuk yoksa önce algılama + OCR (yerel, ağ erişimi yok).

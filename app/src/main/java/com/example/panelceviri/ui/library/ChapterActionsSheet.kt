@@ -21,7 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Create
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
@@ -148,7 +148,7 @@ fun ChapterActionsSheet(
             // Grup 2: Bölüm Araçları
             ChapterActionsGroup(title = "Bölüm Araçları") {
                 ChapterActionRow(
-                    icon = Icons.Rounded.Create,
+                    icon = Icons.Rounded.List,
                     title = "Sayfaları akıllı dilimle (SmartStitch)",
                     onClick = action(onSmartStitch),
                 )

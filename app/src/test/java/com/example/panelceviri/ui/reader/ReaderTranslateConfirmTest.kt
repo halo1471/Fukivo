@@ -12,54 +12,22 @@ class ReaderTranslateConfirmTest {
         EngineProfile(id = id, name = name, type = TranslationEngineType.OPENAI, enabled = enabled).toSummary()
 
     @Test
-    fun `koharu tam mod etiketi`() {
-        assertEquals(
-            "Koharu PC Bridge (Tam Mod)",
-            translateConfirmEngineLabel(
-                koharuBridgeEnabled = true,
-                koharuBridgeFullPipeline = true,
-                activeProfileName = "OpenAI",
-            ),
-        )
+    fun `onay etiketi her zaman telefon ici aktif motordur`() {
+        assertEquals("Telefon içi çeviri · OpenAI", translateConfirmEngineLabel("OpenAI"))
+        assertEquals("Telefon içi çeviri · Gemini", translateConfirmEngineLabel("Gemini"))
     }
 
     @Test
-    fun `koharu kopru acik tam mod kapali etiketi`() {
-        assertEquals(
-            "Koharu PC Bridge (Algılama + OCR) + Telefon içi çeviri",
-            translateConfirmEngineLabel(
-                koharuBridgeEnabled = true,
-                koharuBridgeFullPipeline = false,
-                activeProfileName = null,
-            ),
-        )
-    }
-
-    @Test
-    fun `telefon ici ceviri etiketi aktif profili gosterir`() {
-        assertEquals(
-            "Telefon içi çeviri · Gemini",
-            translateConfirmEngineLabel(
-                koharuBridgeEnabled = false,
-                koharuBridgeFullPipeline = true,
-                activeProfileName = "Gemini",
-            ),
-        )
-        assertEquals(
-            "Telefon içi çeviri",
-            translateConfirmEngineLabel(
-                koharuBridgeEnabled = false,
-                koharuBridgeFullPipeline = true,
-                activeProfileName = " ",
-            ),
-        )
+    fun `aktif motor adi yoksa telefon ici ceviri yazar`() {
+        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel(null))
+        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel(" "))
     }
 
     @Test
     fun `onay metni kapsam ve motoru birlikte gosterir`() {
-        val message = translateConfirmMessage("Koharu PC Bridge (Tam Mod)")
+        val message = translateConfirmMessage("Telefon içi çeviri · OpenAI")
         assertTrue(message.contains("Aktif sayfa"))
-        assertTrue(message.contains("Koharu PC Bridge (Tam Mod)"))
+        assertTrue(message.contains("Telefon içi çeviri · OpenAI"))
     }
 
     @Test

@@ -622,6 +622,12 @@ private fun TranslationAiSettings(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    text = "Yalnız 'Koharu (PC Bridge)' menüsünden çalıştırıldığında kullanılır; " +
+                        "normal 'Algıla' ve 'Çevir' telefon içi motorları kullanır.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Switch(
