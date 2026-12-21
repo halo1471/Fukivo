@@ -4,19 +4,27 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -133,6 +141,8 @@ fun KoharuBridgeSheet(
     singleScopeLabel: String = "Tek sayfa",
     progress: KoharuProgress? = null,
     onCancel: () -> Unit = {},
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     completedPages: Int = 0,
 ) {
     val maxPage = pageCount.coerceAtLeast(1)
@@ -141,6 +151,8 @@ fun KoharuBridgeSheet(
     val partiallyCompleted = completed > 0 && completed < maxPage
     val defaultSkipCompleted = koharuActionSkipCompleted(completed, maxPage)
     val fullStages = linkedSetOf("detect", "recognize", "inpaint", "translate")
+    // İşlem sürüyor veya duraklatıldı: kapsam/aşama/temizleme butonları kilitli.
+    val operationActive = running || progress != null
     var scope by remember(initialScope) { mutableStateOf(initialScope) }
     var pageNumber by remember(initialPageNumber) {
         mutableStateOf(koharuInitialPageNumber(initialPageNumber, maxPage))
@@ -203,6 +215,15 @@ fun KoharuBridgeSheet(
                 }
             }
 
+            progress?.let { active ->
+                KoharuProgressCard(
+                    progress = active,
+                    onCancel = onCancel,
+                    onPause = onPause,
+                    onResume = onResume,
+                )
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!bridgeEnabled) {
                     Text(
@@ -221,7 +242,7 @@ fun KoharuBridgeSheet(
                 }
                 TextButton(
                     onClick = onRefreshHealth,
-                    enabled = !running,
+                    enabled = !operationActive,
                 ) {
                     Text("Durumu Yenile")
                 }
@@ -238,7 +259,7 @@ fun KoharuBridgeSheet(
                     if (option == KoharuPageScope.ALL) "Tüm sayfalar" else singleScopeLabel
                 },
                 onSelect = { scope = it },
-                enabled = !running,
+                enabled = !operationActive,
             )
             if (scope == KoharuPageScope.SINGLE) {
                 Row(
@@ -248,7 +269,7 @@ fun KoharuBridgeSheet(
                 ) {
                     OutlinedButton(
                         onClick = { pageNumber = (currentPage - 1).coerceAtLeast(1) },
-                        enabled = !running && currentPage > 1,
+                        enabled = !operationActive && currentPage > 1,
                     ) {
                         Text("-")
                     }
@@ -260,7 +281,7 @@ fun KoharuBridgeSheet(
                     )
                     OutlinedButton(
                         onClick = { pageNumber = (currentPage + 1).coerceAtMost(maxPage) },
-                        enabled = !running && currentPage < maxPage,
+                        enabled = !operationActive && currentPage < maxPage,
                     ) {
                         Text("+")
                     }
@@ -302,7 +323,7 @@ fun KoharuBridgeSheet(
                 onClick = {
                     onRunPipeline(selectedPageIndex, fullStages, defaultSkipCompleted)
                 },
-                enabled = bridgeEnabled && !running,
+                enabled = bridgeEnabled && !operationActive,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -318,7 +339,7 @@ fun KoharuBridgeSheet(
                     onClick = {
                         onRunPipeline(selectedPageIndex, fullStages, false)
                     },
-                    enabled = bridgeEnabled && !running,
+                    enabled = bridgeEnabled && !operationActive,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Baştan başlat")
@@ -332,7 +353,7 @@ fun KoharuBridgeSheet(
                         defaultSkipCompleted,
                     )
                 },
-                enabled = bridgeEnabled && !running,
+                enabled = bridgeEnabled && !operationActive,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Sadece Algılama + OCR")
@@ -345,7 +366,7 @@ fun KoharuBridgeSheet(
                         defaultSkipCompleted,
                     )
                 },
-                enabled = bridgeEnabled && !running,
+                enabled = bridgeEnabled && !operationActive,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Sadece Doldurma + Çeviri")
@@ -357,7 +378,7 @@ fun KoharuBridgeSheet(
             )
             OutlinedButton(
                 onClick = { confirmClearDetection = true },
-                enabled = !running,
+                enabled = !operationActive,
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),
@@ -367,7 +388,7 @@ fun KoharuBridgeSheet(
             }
             OutlinedButton(
                 onClick = { confirmClearTranslations = true },
-                enabled = !running,
+                enabled = !operationActive,
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),
@@ -376,17 +397,13 @@ fun KoharuBridgeSheet(
                 Text("Koharu çevirilerini temizle")
             }
 
-            if (running) {
-                if (progress != null) {
-                    KoharuProgressCard(progress = progress, onCancel = onCancel)
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(
-                        text = "Koharu işlem hattı çalışıyor…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            if (running && progress == null) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Koharu işlem hattı çalışıyor…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             message?.let { text ->
                 Surface(
@@ -478,16 +495,18 @@ internal fun koharuProgressFraction(progress: KoharuProgress): Float =
         0f
     }
 
-/** İlerleme kartının alt metni: "Sayfa X / Y tamamlandı · %NN". */
+/** İlerleme kartının alt metni: "X / Y sayfa (%NN)". */
 internal fun koharuProgressText(progress: KoharuProgress, fraction: Float): String =
-    "Sayfa ${progress.currentPageNumber} / ${progress.totalCount} tamamlandı · " +
-        "%${(fraction * 100).roundToInt()}"
+    "${progress.completedCount} / ${progress.totalCount} sayfa " +
+        "(%${(fraction * 100).roundToInt()})"
 
-/** Canlı Koharu ilerleme kartı: başlık, yüzde, animasyonlu bar ve İptal et. */
+/** Canlı Koharu ilerleme kartı: başlık, yüzde, animasyonlu bar, Duraklat/Devam et ve İptal. */
 @Composable
 fun KoharuProgressCard(
     progress: KoharuProgress,
     onCancel: () -> Unit,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val animatedFraction by animateFloatAsState(
@@ -497,18 +516,28 @@ fun KoharuProgressCard(
     )
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = progress.stageLabel,
+                text = if (progress.isPaused) {
+                    "Koharu duraklatıldı"
+                } else {
+                    "Koharu çalışıyor…"
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = koharuProgressText(progress, animatedFraction),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = progress.stageLabel,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
@@ -521,6 +550,28 @@ fun KoharuProgressCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
+                if (progress.isPaused) {
+                    FilledTonalButton(
+                        onClick = onResume,
+                        enabled = !progress.isCancelling,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Devam et")
+                    }
+                } else {
+                    TextButton(
+                        onClick = onPause,
+                        enabled = !progress.isCancelling,
+                    ) {
+                        Text("Duraklat")
+                    }
+                }
                 TextButton(
                     onClick = onCancel,
                     enabled = !progress.isCancelling,
@@ -528,7 +579,13 @@ fun KoharuProgressCard(
                         contentColor = MaterialTheme.colorScheme.error,
                     ),
                 ) {
-                    Text(if (progress.isCancelling) "İptal ediliyor…" else "İptal et")
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (progress.isCancelling) "İptal ediliyor…" else "İptal")
                 }
             }
         }

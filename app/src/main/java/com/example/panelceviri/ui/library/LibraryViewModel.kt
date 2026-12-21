@@ -13,6 +13,8 @@ import com.example.panelceviri.data.analysis.KoharuOperationResult
 import com.example.panelceviri.data.analysis.KoharuProgress
 import com.example.panelceviri.data.analysis.LocalStageProgressStore
 import com.example.panelceviri.data.analysis.TranslationQueueMode
+import com.example.panelceviri.data.analysis.paused
+import com.example.panelceviri.data.analysis.resumed
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.ChapterStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -323,10 +325,64 @@ class LibraryViewModel @Inject constructor(
 
     private var koharuJob: Job? = null
 
-    /** Çalışan Koharu işlemini iptal eder; tamamlanan sayfalar kaydedilmiş kalır. */
-    fun cancelKoharu() {
-        _koharuProgress.update { it?.copy(isCancelling = true) }
+    /**
+     * Duraklat: aktif Job iptal edilir (HTTP isteği anında kesilir), tamamlanan
+     * sayfalar ve `.done` işaretleri korunur; durum "Duraklatıldı · X/Y" kalır.
+     */
+    fun pauseKoharuPipeline(chapterId: Long) {
+        val current = _koharuProgress.value ?: return
+        if (current.chapterId != chapterId || current.isPaused) return
+        _koharuProgress.value = current.paused()
         koharuJob?.cancel()
+    }
+
+    /** Duraklatılmış işi aynı aşamalar ve sayfa kapsamıyla kaldığı yerden sürdürür. */
+    fun resumeKoharuPipeline(chapterId: Long) {
+        val paused = _koharuProgress.value ?: return
+        if (paused.chapterId != chapterId || !paused.isPaused) return
+        viewModelScope.launch {
+            // Duraklatma iptali tamamlanmadan yeni iş başlatma; aksi halde eski
+            // Job'un finally'si yeni durumu ezebilir.
+            koharuJob?.join()
+            if (_koharuProgress.value?.isPaused != true) return@launch
+            runKoharuOperation(chapterId, initial = paused.resumed()) {
+                analysisRepository.runKoharuPipeline(
+                    chapterId = chapterId,
+                    pageIndex = paused.pageIndex,
+                    stages = paused.stageSet.ifEmpty { setOf("detect", "recognize", "inpaint", "translate") },
+                    skipCompleted = true,
+                    onProgress = { progress -> updateKoharuProgress(progress) },
+                )
+            }
+        }
+    }
+
+    /** İptal: Job durdurulur, bar kapanır; `.done` işaretleri korunur. */
+    fun cancelKoharuPipeline(chapterId: Long) {
+        val current = _koharuProgress.value
+        if (current != null && current.chapterId != chapterId) return
+        if (koharuJob == null) {
+            _koharuProgress.value = null
+            return
+        }
+        _koharuProgress.update { it?.copy(isCancelling = true, isPaused = false) }
+        koharuJob?.cancel()
+    }
+
+    /** Geriye dönük: bölüm kimliği bilinmeyen çağrılar için iptal. */
+    fun cancelKoharu() {
+        val chapterId = _koharuProgress.value?.chapterId
+        if (chapterId != null) cancelKoharuPipeline(chapterId) else koharuJob?.cancel()
+    }
+
+    /** Duraklatma anında gelen geç progress olayı PAUSED durumunu ezmesin. */
+    private fun updateKoharuProgress(progress: KoharuProgress) {
+        val paused = _koharuProgress.value?.isPaused == true
+        _koharuProgress.value = if (paused) {
+            progress.copy(isPaused = true, isCancelling = false)
+        } else {
+            progress
+        }
     }
 
     /** Sheet açılışında eski mesajı temizler; ilerleme özetini tazeler. */
@@ -376,7 +432,7 @@ class LibraryViewModel @Inject constructor(
                 pageIndex = pageIndex,
                 stages = stages,
                 skipCompleted = skipCompleted,
-                onProgress = { progress -> _koharuProgress.value = progress },
+                onProgress = { progress -> updateKoharuProgress(progress) },
             )
         }
     }
@@ -393,13 +449,18 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    private fun runKoharuOperation(chapterId: Long, action: suspend () -> KoharuOperationResult) {
+    private fun runKoharuOperation(
+        chapterId: Long,
+        initial: KoharuProgress? = null,
+        action: suspend () -> KoharuOperationResult,
+    ) {
         if (_koharuRunning.value) return
+        if (_koharuProgress.value?.isPaused == true && initial == null) return
         koharuJob = viewModelScope.launch {
             _koharuRunning.value = true
             _koharuMessage.value = null
             _koharuMessageIsError.value = false
-            _koharuProgress.value = null
+            _koharuProgress.value = initial
             try {
                 val result = action()
                 _koharuMessage.value = result.message
@@ -407,18 +468,23 @@ class LibraryViewModel @Inject constructor(
                 notice.value = LibraryNotice.KoharuResult(result.message, result.isError)
             } catch (cancellation: CancellationException) {
                 val progress = _koharuProgress.value
-                val done = progress?.completedCount ?: 0
-                val total = progress?.totalCount ?: 0
-                val message = "İptal edildi — $done/$total sayfa kaydedildi"
-                _koharuMessage.value = message
-                _koharuMessageIsError.value = false
-                notice.value = LibraryNotice.KoharuResult(message, false)
+                if (progress?.isPaused == true) {
+                    // Duraklatma: niyet korunur, kullanıcı "Devam et" ile sürer.
+                    _koharuMessage.value = null
+                } else {
+                    val done = progress?.completedCount ?: 0
+                    val total = progress?.totalCount ?: 0
+                    val message = "İptal edildi — $done/$total sayfa kaydedildi"
+                    _koharuMessage.value = message
+                    _koharuMessageIsError.value = false
+                    notice.value = LibraryNotice.KoharuResult(message, false)
+                }
                 throw cancellation
             } catch (throwable: Throwable) {
                 _koharuMessage.value = "Koharu işlemi başarısız oldu."
                 _koharuMessageIsError.value = true
             } finally {
-                _koharuProgress.value = null
+                if (_koharuProgress.value?.isPaused != true) _koharuProgress.value = null
                 _koharuRunning.value = false
                 koharuJob = null
                 refreshKoharuCompletion(chapterId)

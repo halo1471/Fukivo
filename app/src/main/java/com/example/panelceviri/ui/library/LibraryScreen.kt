@@ -75,7 +75,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.R
+import com.example.panelceviri.data.analysis.KoharuProgress
 import com.example.panelceviri.data.analysis.TranslationQueueEntry
+import com.example.panelceviri.data.analysis.koharuPercent
 import com.example.panelceviri.data.archive.ArchiveExportSelection
 import com.example.panelceviri.domain.library.LibraryNaming
 import com.example.panelceviri.domain.library.LibraryTree
@@ -93,6 +95,7 @@ fun DownloadsLibraryScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
+    val activeKoharu by viewModel.koharuProgress.collectAsStateWithLifecycle()
     val archiveViewModel: ArchiveViewModel = hiltViewModel()
     val archiveState by archiveViewModel.state.collectAsStateWithLifecycle()
     val archiveShareIntent by archiveViewModel.shareIntent.collectAsStateWithLifecycle()
@@ -457,6 +460,10 @@ fun DownloadsLibraryScreen(
                                     onMove = { chapterMoveTarget = chapter },
                                     onDelete = { chapterDeleteTarget = chapter },
                                     koharuBridgeEnabled = koharuBridgeEnabled,
+                                    koharuProgress = activeKoharu?.takeIf { it.chapterId == chapter.id },
+                                    onPauseKoharu = { viewModel.pauseKoharuPipeline(chapter.id) },
+                                    onResumeKoharu = { viewModel.resumeKoharuPipeline(chapter.id) },
+                                    onCancelKoharu = { viewModel.cancelKoharuPipeline(chapter.id) },
                                     onOpenKoharuBridge = {
                                         koharuChapter = chapter
                                         viewModel.openKoharuBridgeSheet(chapter.id)
@@ -702,12 +709,14 @@ fun DownloadsLibraryScreen(
             pageCount = chapter.pageCount,
             bridgeEnabled = koharuBridgeEnabled,
             health = koharuHealth,
-            running = koharuRunning,
+            running = koharuRunning || koharuProgress != null,
             message = koharuMessage,
             messageIsError = koharuMessageIsError,
             progress = koharuProgress,
             completedPages = koharuCompletion?.first ?: 0,
             onCancel = { viewModel.cancelKoharu() },
+            onPause = { viewModel.pauseKoharuPipeline(chapter.id) },
+            onResume = { viewModel.resumeKoharuPipeline(chapter.id) },
             onDismiss = { koharuChapter = null },
             onRefreshHealth = { viewModel.refreshKoharuHealth() },
             onRunPipeline = { pageIndex, stages, skipCompleted ->
@@ -945,6 +954,10 @@ private fun ChapterRow(
     onDelete: () -> Unit,
     onExport: () -> Unit = {},
     koharuBridgeEnabled: Boolean = true,
+    koharuProgress: KoharuProgress? = null,
+    onPauseKoharu: () -> Unit = {},
+    onResumeKoharu: () -> Unit = {},
+    onCancelKoharu: () -> Unit = {},
     onOpenKoharuBridge: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -1083,6 +1096,62 @@ private fun ChapterRow(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text("Devam et (${partialProgress.completed}/${partialProgress.total})")
+                    }
+                }
+                koharuProgress?.let { koharu ->
+                    Text(
+                        text = if (koharu.isPaused) {
+                            "Koharu duraklatıldı · ${koharu.completedCount}/${koharu.totalCount}"
+                        } else {
+                            "Koharu · %${koharuPercent(koharu.completedCount, koharu.totalCount)}" +
+                                " (${koharu.completedCount}/${koharu.totalCount})"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LinearProgressIndicator(
+                        progress = { koharuProgressFraction(koharu) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (koharu.isPaused) {
+                            FilledTonalButton(
+                                onClick = onResumeKoharu,
+                                enabled = !koharu.isCancelling,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Devam et")
+                            }
+                        } else {
+                            TextButton(
+                                onClick = onPauseKoharu,
+                                enabled = !koharu.isCancelling,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("Duraklat")
+                            }
+                        }
+                        TextButton(
+                            onClick = onCancelKoharu,
+                            enabled = !koharu.isCancelling,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "İptal",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("İptal")
+                        }
                     }
                 }
                 if (badgeDetail != null) {

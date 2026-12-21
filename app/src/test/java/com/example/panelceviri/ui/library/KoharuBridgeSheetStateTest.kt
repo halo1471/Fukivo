@@ -1,5 +1,9 @@
 package com.example.panelceviri.ui.library
 
+import com.example.panelceviri.data.analysis.KoharuProgress
+import com.example.panelceviri.data.analysis.koharuPercent
+import com.example.panelceviri.data.analysis.paused
+import com.example.panelceviri.data.analysis.resumed
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -35,7 +39,7 @@ class KoharuBridgeSheetStateTest {
             stageLabel = "Koharu · Tüm Hat",
         )
         assertEquals(0.5f, koharuProgressFraction(progress))
-        assertEquals("Sayfa 3 / 10 tamamlandı · %50", koharuProgressText(progress, 0.5f))
+        assertEquals("5 / 10 sayfa (%50)", koharuProgressText(progress, 0.5f))
         assertEquals(
             0f,
             koharuProgressFraction(progress.copy(totalCount = 0)),
@@ -44,5 +48,29 @@ class KoharuBridgeSheetStateTest {
             1f,
             koharuProgressFraction(progress.copy(completedCount = 99)),
         )
+    }
+
+    @Test
+    fun `duraklatma sayilari korur devam ayni asamalarla surer`() {
+        val progress = KoharuProgress(
+            currentPageNumber = 4,
+            completedCount = 3,
+            totalCount = 9,
+            stageLabel = "Koharu · Tüm Hat",
+            chapterId = 7L,
+            stageSet = setOf("detect", "recognize"),
+            pageIndex = null,
+        )
+        val paused = progress.paused()
+        assertEquals(true, paused.isPaused)
+        assertEquals(3, paused.completedCount)
+        assertEquals(9, paused.totalCount)
+        assertEquals(koharuPercent(3, 9), koharuPercent(paused.completedCount, paused.totalCount))
+        val resumed = paused.resumed()
+        assertEquals(false, resumed.isPaused)
+        assertEquals(progress.stageSet, resumed.stageSet)
+        assertEquals(progress.pageIndex, resumed.pageIndex)
+        assertEquals(progress.completedCount, resumed.completedCount)
+        assertEquals(38, koharuPercent(3, 8))
     }
 }

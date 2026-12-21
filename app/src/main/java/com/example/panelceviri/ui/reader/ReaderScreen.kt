@@ -49,10 +49,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -118,6 +120,7 @@ import com.example.panelceviri.extension.cloudflare.CloudflareActivity
 import com.example.panelceviri.ui.library.FolderPickerDialog
 import com.example.panelceviri.ui.library.KoharuBridgeSheet
 import com.example.panelceviri.ui.library.KoharuPageScope
+import com.example.panelceviri.ui.library.koharuProgressFraction
 import com.example.panelceviri.ui.theme.PanelCeviriTheme
 import java.io.File
 import java.util.UUID
@@ -200,6 +203,7 @@ fun ReaderScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val performanceMode by viewModel.performanceMode.collectAsStateWithLifecycle()
     val koharuBridgeEnabled by viewModel.koharuBridgeEnabled.collectAsStateWithLifecycle()
+    val activeKoharu by viewModel.koharuProgress.collectAsStateWithLifecycle()
 
     val systemDark = isSystemInDarkTheme()
     val settings = state.settings
@@ -662,6 +666,15 @@ fun ReaderScreen(
                     .fillMaxSize()
                     .padding(if (state.fullscreen) PaddingValues(0.dp) else innerPadding),
             ) {
+                activeKoharu?.let { koharu ->
+                    KoharuReaderProgressBar(
+                        progress = koharu,
+                        onPause = { viewModel.pauseKoharuPipeline(koharu.chapterId) },
+                        onResume = { viewModel.resumeKoharuPipeline(koharu.chapterId) },
+                        onCancel = { viewModel.cancelKoharuPipeline(koharu.chapterId) },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
                 when {
                     state.isLoading -> {
                         Box(
@@ -1070,7 +1083,7 @@ fun ReaderScreen(
                 pageCount = state.pageCount,
                 bridgeEnabled = koharuBridgeEnabled,
                 health = koharuHealth,
-                running = koharuRunning,
+                running = koharuRunning || koharuProgress != null,
                 message = koharuMessage,
                 messageIsError = koharuMessageIsError,
                 initialScope = KoharuPageScope.SINGLE,
@@ -1079,6 +1092,8 @@ fun ReaderScreen(
                 progress = koharuProgress,
                 completedPages = koharuCompletion?.first ?: 0,
                 onCancel = { viewModel.cancelKoharu() },
+                onPause = { viewModel.pauseKoharuPipeline(state.chapterId) },
+                onResume = { viewModel.resumeKoharuPipeline(state.chapterId) },
                 onDismiss = { showKoharuSheet = false },
                 onRefreshHealth = { viewModel.refreshKoharuHealth() },
                 onRunPipeline = { pageIndex, stages, skipCompleted ->
@@ -1630,3 +1645,61 @@ private fun ChapterEndActions(
 }
 
 
+
+/** Okuyucuda Koharu çalışırken/duraklatılmışken kompakt ilerleme çubuğu. */
+@Composable
+private fun KoharuReaderProgressBar(
+    progress: com.example.panelceviri.data.analysis.KoharuProgress,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (progress.isPaused) {
+                            "Koharu duraklatıldı"
+                        } else {
+                            "Koharu çalışıyor…"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = "${progress.completedCount} / ${progress.totalCount} sayfa " +
+                            "(%${com.example.panelceviri.data.analysis.koharuPercent(progress.completedCount, progress.totalCount)})" +
+                            " · ${progress.stageLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (progress.isPaused) {
+                    TextButton(onClick = onResume, enabled = !progress.isCancelling) {
+                        Text("Devam et")
+                    }
+                } else {
+                    TextButton(onClick = onPause, enabled = !progress.isCancelling) {
+                        Text("Duraklat")
+                    }
+                }
+                TextButton(onClick = onCancel, enabled = !progress.isCancelling) {
+                    Text(if (progress.isCancelling) "İptal ediliyor…" else "× İptal")
+                }
+            }
+            LinearProgressIndicator(
+                progress = { koharuProgressFraction(progress) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            )
+        }
+    }
+}

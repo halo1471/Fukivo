@@ -49,6 +49,7 @@ class ChapterAnalysisRepositoryKoharuProgressTest {
     private lateinit var repo: ChapterAnalysisRepository
     private lateinit var detectionSettings: DetectionSettingsStore
     private lateinit var server: MiniHttpServer
+    private lateinit var cleanCache: KoharuCleanPageCache
 
     @Before
     fun setUp() {
@@ -57,6 +58,8 @@ class ChapterAnalysisRepositoryKoharuProgressTest {
             .allowMainThreadQueries()
             .build()
         detectionSettings = DetectionSettingsStore(context)
+        cleanCache = KoharuCleanPageCache(context)
+        cleanCache.clearAll()
         server = MiniHttpServer { request ->
             when (request.path) {
                 "/process_page" -> MiniResponse(
@@ -92,7 +95,7 @@ class ChapterAnalysisRepositoryKoharuProgressTest {
             translationCacheStore = RoomTranslationCacheStore(db.translationCacheDao()),
             analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
             koharuBridgeClient = KoharuBridgeClient(OkHttpClient()),
-            koharuCleanPageCache = KoharuCleanPageCache(context),
+            koharuCleanPageCache = cleanCache,
         )
     }
 
@@ -104,6 +107,7 @@ class ChapterAnalysisRepositoryKoharuProgressTest {
             detectionSettings.setKoharuBridgeUrl(DetectionSettingsStore.KOHARU_DEFAULT_URL)
         }
         server.close()
+        cleanCache.clearAll()
         db.close()
     }
 
@@ -187,6 +191,24 @@ class ChapterAnalysisRepositoryKoharuProgressTest {
             assertEquals(listOf("OLD-1"), db.detectedBubbleDao().getByPage(paths[1]).map { it.ocrText })
             // Bölüm durumu iptalde değişmez (son durum güncellemesi çalışmadı).
             assertEquals(ChapterStatus.RAW, db.chapterDao().getById(chapterId)?.status)
+
+            // İptal `.done` işaretini korur: yalnız tamamlanan sayfa işaretli.
+            assertTrue(cleanCache.isStageDone(paths[0], KoharuCleanPageCache.STAGE_DETECT_OCR))
+            assertFalse(cleanCache.isStageDone(paths[1], KoharuCleanPageCache.STAGE_DETECT_OCR))
+
+            // Devam: ilk progress tamamlanmış sayfayı X/Y olarak bildirir,
+            // yalnız kalan sayfa köprüye gönderilir.
+            val resumedEvents = mutableListOf<KoharuProgress>()
+            val resumed = repo.runKoharuPipeline(
+                chapterId = chapterId,
+                pageIndex = null,
+                stages = setOf("detect", "recognize"),
+                skipCompleted = true,
+            ) { resumedEvents += it }
+            assertEquals(1, resumed.processedPages)
+            assertEquals(1, resumedEvents.first().completedCount)
+            assertEquals(2, resumedEvents.first().totalCount)
+            assertTrue(cleanCache.isStageDone(paths[1], KoharuCleanPageCache.STAGE_DETECT_OCR))
         }
 
     @Test

@@ -56,6 +56,7 @@ import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -88,7 +89,25 @@ data class KoharuProgress(
     val totalCount: Int,
     val stageLabel: String,
     val isCancelling: Boolean = false,
+    /** İşin ait olduğu bölüm; bölüm kartında eşleştirme için. */
+    val chapterId: Long = 0L,
+    /** Resume için seçilen aşama kümesi (`detect/recognize/inpaint/translate`). */
+    val stageSet: Set<String> = emptySet(),
+    /** Resume için seçilen tek sayfa dizini; tüm sayfalarda null. */
+    val pageIndex: Int? = null,
+    /** Kullanıcı duraklattı: Job iptal edildi, sayılar korunur. */
+    val isPaused: Boolean = false,
 )
+
+/** Tamamlanan / toplam sayfadan yüzde (0..100). */
+fun koharuPercent(completed: Int, total: Int): Int =
+    if (total > 0) ((completed.toFloat() / total.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
+
+/** Duraklatılmış kopya: sayılar ve resume bilgisi korunur. */
+fun KoharuProgress.paused(): KoharuProgress = copy(isPaused = true, isCancelling = false)
+
+/** Devam eden kopya: aynı aşamalar ve sayfa kapsamıyla sürer. */
+fun KoharuProgress.resumed(): KoharuProgress = copy(isPaused = false, isCancelling = false)
 
 /**
  * Koharu işlem hattı aşama kümesinden kalıcı tamamlanma anahtarı üretir.
@@ -544,18 +563,23 @@ class ChapterAnalysisRepository @Inject constructor(
         var translated = 0
         var failure: String? = null
         var currentPageNumber = pages.first().index + 1
+        val runStages = orderedStages.toSet()
+        fun progressOf(pageNumber: Int, completed: Int, cancelling: Boolean = false) =
+            KoharuProgress(
+                currentPageNumber = pageNumber,
+                completedCount = completed,
+                totalCount = pages.size,
+                stageLabel = stageLabel,
+                isCancelling = cancelling,
+                chapterId = chapterId,
+                stageSet = runStages,
+                pageIndex = pageIndex,
+            )
         if (resumed > 0) {
             val firstPending = pages.withIndex().firstOrNull { it.index !in preCompleted }?.value
                 ?: pages.first()
             currentPageNumber = firstPending.index + 1
-            onProgress(
-                KoharuProgress(
-                    currentPageNumber = currentPageNumber,
-                    completedCount = resumed,
-                    totalCount = pages.size,
-                    stageLabel = stageLabel,
-                ),
-            )
+            onProgress(progressOf(currentPageNumber, resumed))
         }
         try {
             for ((pageOffset, page) in pages.withIndex()) {
@@ -563,14 +587,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 // İptal her sayfa başında yakalanır; yarım sayfa işlenmez.
                 currentCoroutineContext().ensureActive()
                 currentPageNumber = page.index + 1
-                onProgress(
-                    KoharuProgress(
-                        currentPageNumber = currentPageNumber,
-                        completedCount = processed + resumed,
-                        totalCount = pages.size,
-                        stageLabel = stageLabel,
-                    ),
-                )
+                onProgress(progressOf(currentPageNumber, processed + resumed))
                 if (!File(page.originalPath).isFile) {
                     skipped++
                     continue
@@ -638,26 +655,11 @@ class ChapterAnalysisRepository @Inject constructor(
                 }
                 translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
                 processed++
-                onProgress(
-                    KoharuProgress(
-                        currentPageNumber = currentPageNumber,
-                        completedCount = processed + resumed,
-                        totalCount = pages.size,
-                        stageLabel = stageLabel,
-                    ),
-                )
+                onProgress(progressOf(currentPageNumber, processed + resumed))
             }
         } catch (cancellation: CancellationException) {
             // Tamamlanan sayfalar DB'de ve önbellekte kalır; yalnız iptali bildir.
-            onProgress(
-                KoharuProgress(
-                    currentPageNumber = currentPageNumber,
-                    completedCount = processed + resumed,
-                    totalCount = pages.size,
-                    stageLabel = stageLabel,
-                    isCancelling = true,
-                ),
-            )
+            onProgress(progressOf(currentPageNumber, processed + resumed, cancelling = true))
             throw cancellation
         }
         if (failure == null && processed > 0) {
