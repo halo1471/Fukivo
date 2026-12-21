@@ -1230,6 +1230,9 @@ class ReaderViewModel @Inject constructor(
         val token = ++generation
         val loadRenderGeneration = ++renderGeneration
         loadJob?.cancel()
+        // Bölüm değişimi: eski bölümün analiz/çeviri coroutine'i yeni state'e yazmasın.
+        analysisJob?.cancel()
+        pageTranslationJob?.cancel()
         resetStream()
         val resolvedInitial = resolveReaderSettings(_state.value.globalSettings, null)
         _state.update {
@@ -1349,6 +1352,9 @@ class ReaderViewModel @Inject constructor(
         val token = ++generation
         val loadRenderGeneration = ++renderGeneration
         loadJob?.cancel()
+        // Bölüm değişimi: eski bölümün analiz/çeviri coroutine'i yeni state'e yazmasın.
+        analysisJob?.cancel()
+        pageTranslationJob?.cancel()
 
         val key = ChapterCacheKey(sourceId = request.sourceId, chapterUrl = request.chapterUrl)
         resetStream(request, key)

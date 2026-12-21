@@ -79,6 +79,21 @@ object TypesetLayoutEngine {
     const val INNER_MARGIN_FRACTION = 0.06f
     const val STROKE_SAFETY_FACTOR = 0.25f
 
+    /** Kontur genişliği: textSize'ın %18'i, iki yana yarısı taşar. */
+    const val STROKE_WIDTH_FACTOR = 0.18f
+
+    /**
+     * Çizim anında güvenlik ağı: en geniş satır, kullanılabilir genişlikten
+     * kontur payı çıkarılınca sığmıyorsa puntoyu oranlı küçültür. Ölçücü ile
+     * çizici font metrikleri farklı olsa bile metin yatayda kırpılmaz.
+     */
+    fun fitSizeToWidth(size: Float, widestLinePx: Float, availableWidth: Float): Float {
+        if (size <= 0f || widestLinePx <= 0f || availableWidth <= 0f) return size
+        val usable = (availableWidth - size * STROKE_WIDTH_FACTOR).coerceAtLeast(1f)
+        if (widestLinePx <= usable + 0.5f) return size
+        return (size * usable / widestLinePx).coerceAtLeast(1f)
+    }
+
     /** Yükseklik/genişlik bunun altındaysa ince yatay şerit sayılır (dikey pay ≤2 px). */
     const val THIN_STRIP_RATIO = 0.30f
     const val ELLIPSE_TOP_BOTTOM_MARGIN = 0.18f

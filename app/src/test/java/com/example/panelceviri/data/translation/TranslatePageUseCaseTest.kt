@@ -35,14 +35,20 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class TranslatePageUseCaseTest {
 
-    private class FakeSource : PageTranslationSource {
-        val bubbles = mutableMapOf<String, DetectedBubble>()
-        val stitches = mutableMapOf<String, StitchedBubble>()
-        val pages = listOf(
+    private class FakeSource(
+        pageInfos: List<TranslationPageInfo> = listOf(
             TranslationPageInfo(index = 1, path = "/p1.jpg"),
             TranslationPageInfo(index = 2, path = "/p2.jpg"),
-        )
-        val hashes = mapOf("/p1.jpg" to "hash-1", "/p2.jpg" to "hash-2")
+        ),
+        hashByPath: Map<String, String> = mapOf(
+            "/p1.jpg" to "hash-1",
+            "/p2.jpg" to "hash-2",
+        ),
+    ) : PageTranslationSource {
+        val bubbles = mutableMapOf<String, DetectedBubble>()
+        val stitches = mutableMapOf<String, StitchedBubble>()
+        val pages = pageInfos
+        val hashes = hashByPath
 
         override suspend fun page(chapterId: Long, pagePath: String): TranslationPageContext =
             TranslationPageContext(
@@ -222,7 +228,14 @@ class TranslatePageUseCaseTest {
             ),
         )
         cache.put(
-            cacheKey = useCase.cacheKeyFor("hash-1", TranslationSettings.DEFAULTS, emptyMap(), resolved),
+            cacheKey = useCase.cacheKeyFor(
+                1L,
+                "/p1.jpg",
+                "hash-1",
+                TranslationSettings.DEFAULTS,
+                emptyMap(),
+                resolved,
+            ),
             pageHash = "hash-1",
             targetLang = "tr",
             modelKey = modelKey,
@@ -344,6 +357,78 @@ class TranslatePageUseCaseTest {
         assertEquals(0, second.translatedStitches)
         assertEquals(1, translator.requestCount)
         assertNull(source.bubbles["b2"]?.translatedText)
+    }
+
+    @Test
+    fun `ayni sayfa hash'i farkli bolumde onbellegi paylasmaz`() = runBlocking {
+        val pageA = "/seriesA/chapter1/001.jpg"
+        val pageB = "/seriesB/chapter2/001.jpg"
+        val source = FakeSource(
+            pageInfos = listOf(
+                TranslationPageInfo(index = 1, path = pageA),
+                TranslationPageInfo(index = 1, path = pageB),
+            ),
+            hashByPath = mapOf(pageA to "same-hash", pageB to "same-hash"),
+        )
+        val translator = CountingTranslator()
+        val cache = InMemoryTranslationCacheStore()
+        val useCase = newUseCase(source, cache, translator)
+        val resolved = ResolvedTranslator(
+            translator = translator,
+            profile = EngineProfile(
+                id = "profile-1",
+                name = "Test",
+                type = TranslationEngineType.OPENAI,
+                model = "test-model",
+            ),
+        )
+        // A bölümünün önbelleği: aynı sayfa hash'i, aynı baloncuk id'si.
+        cache.put(
+            cacheKey = useCase.cacheKeyFor(
+                1L,
+                pageA,
+                "same-hash",
+                TranslationSettings.DEFAULTS,
+                emptyMap(),
+                resolved,
+            ),
+            pageHash = "same-hash",
+            targetLang = "tr",
+            modelKey = resolved.modelKey,
+            translations = mapOf("b1" to "A BOLUMUNUN CEVIRISI"),
+        )
+        source.bubbles["b1"] = bubble("b1", pageB, 1, ocr = "SERI B")
+
+        useCase.translatePage(2L, pageB, TranslationSettings.DEFAULTS)
+
+        assertEquals("farkli bolum onbellegi kullanmamali", 1, translator.requestCount)
+        assertEquals("[Seri b]", source.bubbles["b1"]?.translatedText)
+    }
+
+    @Test
+    fun `tekrarlanan veya bilinmeyen yanit id'si baska baloncuga yazmaz`() = runBlocking {
+        val source = FakeSource()
+        source.bubbles["b1"] = bubble("b1", "/p1.jpg", 1, ocr = "BIR")
+        source.bubbles["b2"] = bubble("b2", "/p1.jpg", 1, ocr = "IKI")
+        val translator = CountingTranslator(
+            FakeTranslator(
+                transform = { _ ->
+                    TranslationResult(
+                        bubbles = listOf(
+                            TranslationBubbleResult(0, "DOGRU"),
+                            TranslationBubbleResult(0, "TEKRAR"),
+                            TranslationBubbleResult(99, "BILINMEYEN"),
+                        ),
+                    )
+                },
+            ),
+        )
+        val useCase = newUseCase(source, translator = translator)
+
+        useCase.translatePage(1L, "/p1.jpg", TranslationSettings.DEFAULTS)
+
+        assertEquals("Dogru", source.bubbles["b1"]?.translatedText)
+        assertNull("eksik id kaydirilmamali", source.bubbles["b2"]?.translatedText)
     }
 
     @Test

@@ -65,6 +65,23 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `cizim genisligi kutuyu asarsa punto oranli kuculur`() {
+        val size = 20f
+        val widest = 120f
+        val available = 100f
+        val fitted = TypesetLayoutEngine.fitSizeToWidth(size, widest, available)
+        assertTrue("punto kuculmeli", fitted < size)
+        val scaledWidest = widest * fitted / size
+        val usable = available - fitted * TypesetLayoutEngine.STROKE_WIDTH_FACTOR
+        assertTrue(
+            "kontur payiyla birlikte sigmali: $scaledWidest <= $usable",
+            scaledWidest <= usable + 0.5f,
+        )
+        // Zaten sigan metin degismez.
+        assertEquals(size, TypesetLayoutEngine.fitSizeToWidth(size, 40f, available))
+    }
+
+    @Test
     fun `AUTO_MAX_SP asilmaz ve kucuk metin sığar`() = runBlocking {
         val result = TypesetLayoutEngine.layout(
             TypesetInput("Merhaba", BubbleBox(0, 0, 200, 200)),

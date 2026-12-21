@@ -61,12 +61,15 @@ class TranslatePageUseCase @Inject constructor(
 ) {
 
     /**
-     * Önbellek anahtarı: sayfa + hedef dil + motor kimliği yanında aktif
-     * profil ayarları (temperature/topP/maxTokens), sistem istemi hash'i,
-     * çeviri modu, SFX ayarı ve seri sözlüğü hash'ini içerir; bunlardan
-     * biri değişirse eski çeviri dönmez, taze çeviri çalışır.
+     * Önbellek anahtarı: bölüm + sayfa yolu + sayfa hash'i + hedef dil + motor
+     * kimliği yanında aktif profil ayarları (temperature/topP/maxTokens), sistem
+     * istemi hash'i, çeviri modu, SFX ayarı ve seri sözlüğü hash'ini içerir.
+     * Bölüm ve sayfa yolu anahtara girer: farklı seriler aynı sayfa hash'ine
+     * (ör. aynı görsel) sahip olsa bile çeviriler asla paylaşılmaz.
      */
     internal fun cacheKeyFor(
+        chapterId: Long,
+        pagePath: String,
         pageHash: String,
         settings: TranslationSettings,
         glossary: Map<String, String>,
@@ -77,6 +80,8 @@ class TranslatePageUseCase @Inject constructor(
             .sortedBy { it.key }
             .joinToString("\n") { "${it.key}=${it.value}" }
         val fingerprint = listOf(
+            "chapter=$chapterId",
+            "page=$pagePath",
             profile.id,
             profile.model,
             profile.temperature.toString(),
@@ -195,7 +200,7 @@ class TranslatePageUseCase @Inject constructor(
         var translatedStitches = 0
         var needsTranslator = false
         val cacheKey = resolved?.let {
-            cacheKeyFor(page.pageHash, settings, glossary, it)
+            cacheKeyFor(page.chapterId, page.pagePath, page.pageHash, settings, glossary, it)
         }
 
         val pendingBubbles = mutableListOf<DetectedBubble>()
@@ -270,7 +275,14 @@ class TranslatePageUseCase @Inject constructor(
                     if (all.isNotEmpty()) {
                         cache.put(
                             cacheKey = cacheKey
-                                ?: cacheKeyFor(page.pageHash, settings, glossary, resolved),
+                                ?: cacheKeyFor(
+                                    page.chapterId,
+                                    page.pagePath,
+                                    page.pageHash,
+                                    settings,
+                                    glossary,
+                                    resolved,
+                                ),
                             pageHash = page.pageHash,
                             targetLang = settings.targetLanguage,
                             modelKey = resolved.modelKey,
@@ -447,7 +459,11 @@ class TranslatePageUseCase @Inject constructor(
         val result = resolved.translator.translate(request)
         var appliedBubbles = 0
         var appliedStitches = 0
+        // Ayn� id ikinci kez gelirse ilk yan�t kazan�r; bilinmeyen id yok say�l�r.
+        // B�ylece eksik/tekrarl� JSON yan�t� ba�ka baloncu�a metin kayd�rmaz.
+        val appliedResponseIds = mutableSetOf<Int>()
         for (item in result.bubbles) {
+            if (!appliedResponseIds.add(item.id)) continue
             val text = TranslationInputPreprocessor.cleanupResponse(
                 item.text, glossary, settings.targetLanguage,
             )

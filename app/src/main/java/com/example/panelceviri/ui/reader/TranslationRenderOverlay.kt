@@ -104,9 +104,27 @@ fun TranslationRenderOverlay(
                 for (item in items) {
                     if (item.lines.isEmpty() || item.fontSizeSp <= 0f) continue
                     val inner = transform.pageToScreen(item.clipRect)
-                    val textSizePx = item.fontSizeSp * scale
+                    var textSizePx = item.fontSizeSp * scale
+                    val typeface = resolveTextTypeface(primaryTypeface, item.lines.joinToString(" "))
+                    // Kırpma kutusu, çizimden önce ölçülür: genişlik güvenliği buna göre.
+                    val clipCrop = transform.pageToScreen(item.cropRect)
+                    val clipInner = transform.pageToScreen(item.innerRect)
+                    val clip = android.graphics.RectF(
+                        maxOf(clipCrop.left, clipInner.left),
+                        maxOf(clipCrop.top, clipInner.top),
+                        minOf(clipCrop.right, clipInner.right),
+                        minOf(clipCrop.bottom, clipInner.bottom),
+                    )
+                    // Yerleşim ölçücüsü ile çizici font farklı olabilir: en geniş
+                    // satır kutuya sığana kadar puntoyu burada da küçült (global).
+                    val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        this.typeface = typeface
+                        textSize = textSizePx
+                    }
+                    val widest = item.lines.maxOf { probe.measureText(it) }
+                    textSizePx = com.example.panelceviri.ml.typeset.TypesetLayoutEngine
+                        .fitSizeToWidth(textSizePx, widest, clip.width())
                     drawContext.canvas.nativeCanvas.apply {
-                        val typeface = resolveTextTypeface(primaryTypeface, item.lines.joinToString(" "))
                         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             this.typeface = typeface
                             textSize = textSizePx
@@ -140,14 +158,6 @@ fun TranslationRenderOverlay(
                         val centerX = inner.center.x
                         // Taşma iç kutuyla sınırlanır: metin mavi kutunun (innerRect)
                         // dışına taşamaz; yama dikdörtgeniyle kesişimi kırpılır.
-                        val clipCrop = transform.pageToScreen(item.cropRect)
-                        val clipInner = transform.pageToScreen(item.innerRect)
-                        val clip = android.graphics.RectF(
-                            maxOf(clipCrop.left, clipInner.left),
-                            maxOf(clipCrop.top, clipInner.top),
-                            minOf(clipCrop.right, clipInner.right),
-                            minOf(clipCrop.bottom, clipInner.bottom),
-                        )
                         val canvasState = save()
                         clipRect(clip)
                         var y = startY
