@@ -46,7 +46,7 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
         }
         if (entry.paused) {
             return ChapterBadge(
-                label = "Duraklatıldı",
+                label = "Yerel · Duraklatıldı",
                 tone = ChapterBadgeTone.PAUSED,
                 percent = entry.percent.coerceIn(0, 100),
                 completedPages = entry.completedPages,
@@ -54,7 +54,7 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
             )
         }
         return ChapterBadge(
-            label = entry.stage.ifBlank { "Sırada" },
+            label = "Yerel · " + entry.stage.ifBlank { "Sırada" },
             tone = if (entry.active) ChapterBadgeTone.ACTIVE else ChapterBadgeTone.IDLE,
             percent = if (entry.active || entry.percent > 0) entry.percent.coerceIn(0, 100) else null,
             completedPages = entry.completedPages,

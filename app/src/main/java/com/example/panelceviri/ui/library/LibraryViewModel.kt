@@ -6,6 +6,8 @@ import com.example.panelceviri.domain.library.InvalidMoveException
 import com.example.panelceviri.extension.ExtensionManager
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.repository.LibraryRepository
+import com.example.panelceviri.data.analysis.ChapterWorkEngine
+import com.example.panelceviri.data.analysis.ChapterWorkSlot
 import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.data.analysis.KoharuBridgeClient
 import com.example.panelceviri.data.analysis.KoharuHealthResult
@@ -15,6 +17,7 @@ import com.example.panelceviri.data.analysis.LocalStageProgressStore
 import com.example.panelceviri.data.analysis.TranslationQueueMode
 import com.example.panelceviri.data.analysis.paused
 import com.example.panelceviri.data.analysis.resumed
+import com.example.panelceviri.data.analysis.switchChapterWork
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.ChapterStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -274,6 +277,9 @@ class LibraryViewModel @Inject constructor(
      * kalan aşamayı (analiz/çeviri) kaldığı yerden yeniden başlatır.
      */
     fun resumeChapterWork(chapterId: Long) {
+        if (claimWork(chapterId, ChapterWorkEngine.LOCAL) == ChapterWorkEngine.KOHARU) {
+            cancelKoharuPipeline(chapterId)
+        }
         viewModelScope.launch {
             val entry = uiState.value.queueEntries[chapterId]
             val started = if (entry?.paused == true) {
@@ -324,6 +330,16 @@ class LibraryViewModel @Inject constructor(
     val koharuCompletion: StateFlow<Pair<Int, Int>?> = _koharuCompletion.asStateFlow()
 
     private var koharuJob: Job? = null
+
+    /** Aynı bölümde tek aktif motor: yerel kuyruk veya Koharu. */
+    private var activeWorkSlot: ChapterWorkSlot? = null
+
+    /** Yeni iş için slotu alır; aynı bölümdeki diğer motorun iptalini döndürür. */
+    private fun claimWork(chapterId: Long, engine: ChapterWorkEngine): ChapterWorkEngine? {
+        val decision = switchChapterWork(activeWorkSlot, ChapterWorkSlot(chapterId, engine))
+        activeWorkSlot = decision.slot
+        return decision.engineToCancel
+    }
 
     /**
      * Duraklat: aktif Job iptal edilir (HTTP isteği anında kesilir), tamamlanan
@@ -426,7 +442,11 @@ class LibraryViewModel @Inject constructor(
         stages: Set<String>,
         skipCompleted: Boolean = true,
     ) {
+        val other = claimWork(chapterId, ChapterWorkEngine.KOHARU)
         runKoharuOperation(chapterId) {
+            // Aynı bölümde yerel iş varsa tek aktif state kalması için iptal et;
+            // ortak marker'lar sayesinde ilerleme sıfırlanmaz.
+            if (other == ChapterWorkEngine.LOCAL) translationQueue.cancel(chapterId)
             analysisRepository.runKoharuPipeline(
                 chapterId = chapterId,
                 pageIndex = pageIndex,
@@ -551,6 +571,9 @@ class LibraryViewModel @Inject constructor(
         chapterId: Long,
         mode: com.example.panelceviri.data.analysis.TranslationQueueMode,
     ) {
+        if (claimWork(chapterId, ChapterWorkEngine.LOCAL) == ChapterWorkEngine.KOHARU) {
+            cancelKoharuPipeline(chapterId)
+        }
         viewModelScope.launch {
             val added = runCatching { translationQueue.enqueue(chapterId, mode) }.getOrDefault(false)
             if (!added) notice.value = LibraryNotice.AlreadyQueued

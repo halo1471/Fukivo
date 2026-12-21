@@ -27,6 +27,7 @@ import com.example.panelceviri.ml.ocr.MlKitOcrEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +47,7 @@ class ChapterAnalysisRepositoryClearTest {
     private lateinit var repo: ChapterAnalysisRepository
     private lateinit var detectionSettings: DetectionSettingsStore
     private lateinit var cleanCache: com.example.panelceviri.data.render.KoharuCleanPageCache
+    private lateinit var store: LocalStageProgressStore
 
     @Before
     fun setUp() {
@@ -55,6 +57,8 @@ class ChapterAnalysisRepositoryClearTest {
             .build()
         detectionSettings = DetectionSettingsStore(context)
         cleanCache = com.example.panelceviri.data.render.KoharuCleanPageCache(context)
+        store = LocalStageProgressStore(context)
+        store.clearAll()
         val translationSettingsStore = TranslationSettingsStore(context.translationSettingsDataStore)
         repo = ChapterAnalysisRepository(
             chapterDao = db.chapterDao(),
@@ -79,11 +83,13 @@ class ChapterAnalysisRepositoryClearTest {
             analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
             koharuBridgeClient = KoharuBridgeClient(okhttp3.OkHttpClient()),
             koharuCleanPageCache = cleanCache,
+            localStageProgressStore = store,
         )
     }
 
     @After
     fun tearDown() {
+        store.clearAll()
         db.close()
     }
 
@@ -236,6 +242,27 @@ class ChapterAnalysisRepositoryClearTest {
         assertTrue(db.renderPatchDao().getByChapter(chapterId).isEmpty())
         assertTrue(!patchFile.exists())
         assertTrue(db.detectedBubbleDao().getByChapter(chapterId).isEmpty())
+    }
+
+    @Test
+    fun `clearTranslations analyze isaretini korur clearDetection ikisini de siler`() = runBlocking {
+        val seed = seedTwoPages(ChapterStatus.TRANSLATED, translated = true)
+        store.markDone(seed.page1, LocalStageProgressStore.STAGE_ANALYZE)
+        store.markDone(seed.page1, LocalStageProgressStore.STAGE_TRANSLATE)
+        store.markDone(seed.page2, LocalStageProgressStore.STAGE_ANALYZE)
+
+        repo.clearTranslations(seed.chapterId)
+
+        assertTrue(store.isDone(seed.page1, LocalStageProgressStore.STAGE_ANALYZE))
+        assertFalse(store.isDone(seed.page1, LocalStageProgressStore.STAGE_TRANSLATE))
+        assertTrue(store.isDone(seed.page2, LocalStageProgressStore.STAGE_ANALYZE))
+
+        store.markDone(seed.page1, LocalStageProgressStore.STAGE_TRANSLATE)
+        repo.clearDetection(seed.chapterId)
+
+        assertFalse(store.isDone(seed.page1, LocalStageProgressStore.STAGE_ANALYZE))
+        assertFalse(store.isDone(seed.page1, LocalStageProgressStore.STAGE_TRANSLATE))
+        assertFalse(store.isDone(seed.page2, LocalStageProgressStore.STAGE_ANALYZE))
     }
 
     private data class TwoPageSeed(

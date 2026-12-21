@@ -342,7 +342,12 @@ class ChapterAnalysisRepository @Inject constructor(
             translationCacheStore.deleteByPageHashes(pageHashes)
         }
         renderPatchCache.deleteFiles(patchPaths)
-        koharuCleanPageCache.deleteForPages(pagePaths)
+        // Eski "full" işareti hem analyze hem translate demekti: silmeden önce
+        // analyze işaretini ortak depoya taşı ki temizleme onu kaybetmesin.
+        for (pagePath in pagePaths) {
+            isStageDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE)
+        }
+        koharuCleanPageCache.deleteFullForPages(pagePaths)
         localStageProgressStore?.clear(pagePaths, LocalStageProgressStore.STAGE_TRANSLATE)
     }
 
@@ -411,6 +416,7 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         renderPatchCache.deleteFiles(patchPaths)
         koharuCleanPageCache.deleteForPages(pagePaths)
+        localStageProgressStore?.clear(pagePaths)
         val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
         return KoharuOperationResult(
             processedPages = targets.size,
@@ -451,7 +457,12 @@ class ChapterAnalysisRepository @Inject constructor(
             }
         }
         renderPatchCache.deleteFiles(patchPaths)
+        // Eski "full" işareti analyze kanıtı da taşır: silmeden önce taşı.
+        for (pagePath in pagePaths) {
+            isStageDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE)
+        }
         koharuCleanPageCache.deleteFullForPages(pagePaths)
+        localStageProgressStore?.clear(pagePaths, LocalStageProgressStore.STAGE_TRANSLATE)
         val scope = if (pageIndex == null) "Tüm sayfalar" else "Sayfa ${pageIndex + 1}"
         return KoharuOperationResult(
             processedPages = targets.size,
@@ -460,33 +471,70 @@ class ChapterAnalysisRepository @Inject constructor(
     }
 
     /**
-     * Sayfanın [stageKey] aşaması tamamlandı mı? "full" için işaretin yanında
-     * bitmiş render önbelleği ya da 0 baloncuklu sayfa durumu da aranır:
-     * önbellek silinmişse baloncuklu sayfa baştan işlenir.
+     * Sayfanın [stageKey] aşaması tamamlandı mı? Ortak `analyze`/`translate`
+     * işaretleri tek kaynaktır; eski Koharu `.done` işaretleri okunurken ortak
+     * depoya taşınır.
      */
     private suspend fun isKoharuPageCompleted(pagePath: String, stageKey: String): Boolean =
         when (stageKey) {
             com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL ->
-                koharuCleanPageCache.isStageDone(
-                    pagePath,
-                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
-                ) && (koharuCleanPageCache.getFullRendered(pagePath) != null ||
-                    bubbleDao.getByPage(pagePath).isEmpty())
+                isStageDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE) &&
+                    isStageDone(pagePath, LocalStageProgressStore.STAGE_TRANSLATE)
             com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_DETECT_OCR ->
+                isStageDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE)
+            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE ->
+                isStageDone(pagePath, LocalStageProgressStore.STAGE_TRANSLATE)
+            else -> false
+        }
+
+    /**
+     * Ortak aşama işareti. Eski Koharu `.done` işareti varsa true döner ve
+     * ortak depoya yazar (okuma anında migrasyon).
+     */
+    private fun isStageDone(pagePath: String, stage: String): Boolean {
+        val store = localStageProgressStore
+        if (store?.isDone(pagePath, stage) == true) return true
+        val legacy = when (stage) {
+            LocalStageProgressStore.STAGE_ANALYZE ->
                 koharuCleanPageCache.isStageDone(
                     pagePath,
                     com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_DETECT_OCR,
-                )
-            com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE ->
-                koharuCleanPageCache.isStageDone(
-                    pagePath,
-                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
                 ) || koharuCleanPageCache.isStageDone(
                     pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
+                )
+            LocalStageProgressStore.STAGE_TRANSLATE ->
+                koharuCleanPageCache.isStageDone(
+                    pagePath,
                     com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_INPAINT_TRANSLATE,
+                ) || koharuCleanPageCache.isStageDone(
+                    pagePath,
+                    com.example.panelceviri.data.render.KoharuCleanPageCache.STAGE_FULL,
                 )
             else -> false
         }
+        if (legacy) store?.markDone(pagePath, stage)
+        return legacy
+    }
+
+    /**
+     * Başarılı sayfanın ortak işaretlerini yazar. Ortak depo yoksa eski
+     * Koharu anahtarına yazılır (testler ve geçiş yolu).
+     */
+    private fun markSharedStages(
+        pagePath: String,
+        needAnalyze: Boolean,
+        needTranslate: Boolean,
+        legacyStageKey: String?,
+    ) {
+        val store = localStageProgressStore
+        if (store == null) {
+            if (legacyStageKey != null) koharuCleanPageCache.markStageDone(pagePath, legacyStageKey)
+            return
+        }
+        if (needAnalyze) store.markDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE)
+        if (needTranslate) store.markDone(pagePath, LocalStageProgressStore.STAGE_TRANSLATE)
+    }
 
     /**
      * [stageKey] aşamasında tamamlanmış sayfa sayısını (completed, total)
@@ -549,10 +597,18 @@ class ChapterAnalysisRepository @Inject constructor(
         val blocksOnly = "detect" !in stages && "recognize" !in stages
         val stageLabel = koharuOperationLabel(orderedStages.toSet())
         val stageKey = koharuStageKey(orderedStages.toSet())
-        val skipMode = pageIndex == null && skipCompleted && stageKey != null
+        val runStages = orderedStages.toSet()
+        val needAnalyze = runStages.any { it == "detect" || it == "recognize" }
+        val needTranslate = runStages.any { it == "inpaint" || it == "translate" }
+        val skipMode = pageIndex == null && skipCompleted
         val preCompleted: Set<Int> = if (skipMode) {
             pages.mapIndexedNotNull { index, page ->
-                index.takeIf { isKoharuPageCompleted(page.originalPath, stageKey!!) }
+                index.takeIf {
+                    (!needAnalyze ||
+                        isStageDone(page.originalPath, LocalStageProgressStore.STAGE_ANALYZE)) &&
+                        (!needTranslate ||
+                            isStageDone(page.originalPath, LocalStageProgressStore.STAGE_TRANSLATE))
+                }
             }.toSet()
         } else {
             emptySet()
@@ -563,7 +619,6 @@ class ChapterAnalysisRepository @Inject constructor(
         var translated = 0
         var failure: String? = null
         var currentPageNumber = pages.first().index + 1
-        val runStages = orderedStages.toSet()
         fun progressOf(pageNumber: Int, completed: Int, cancelling: Boolean = false) =
             KoharuProgress(
                 currentPageNumber = pageNumber,
@@ -575,6 +630,14 @@ class ChapterAnalysisRepository @Inject constructor(
                 stageSet = runStages,
                 pageIndex = pageIndex,
             )
+        fun markCompletedPage(pagePath: String) {
+            markSharedStages(
+                pagePath = pagePath,
+                needAnalyze = needAnalyze,
+                needTranslate = needTranslate,
+                legacyStageKey = stageKey,
+            )
+        }
         if (resumed > 0) {
             val firstPending = pages.withIndex().firstOrNull { it.index !in preCompleted }?.value
                 ?: pages.first()
@@ -627,9 +690,8 @@ class ChapterAnalysisRepository @Inject constructor(
                     break
                 }
                 if (blocksOnly && response.bubbles.isEmpty()) {
-                    if (stageKey != null) {
-                        koharuCleanPageCache.markStageDone(page.originalPath, stageKey)
-                    }
+                    // 0 baloncuklu sayfa da tamamlanmış sayılır.
+                    markCompletedPage(page.originalPath)
                     skipped++
                     continue
                 }
@@ -650,9 +712,7 @@ class ChapterAnalysisRepository @Inject constructor(
                     pageNumber = page.index + 1,
                 )
                 // Yalnız başarıyla biten sayfa işaretlenir; hata/iptal işaretlenmez.
-                if (stageKey != null) {
-                    koharuCleanPageCache.markStageDone(page.originalPath, stageKey)
-                }
+                markCompletedPage(page.originalPath)
                 translated += result.bubbles.count { !it.translatedText.isNullOrBlank() }
                 processed++
                 onProgress(progressOf(currentPageNumber, processed + resumed))
@@ -825,7 +885,9 @@ class ChapterAnalysisRepository @Inject constructor(
         chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZING)
         val store = localStageProgressStore
         val skippedPages = if (skipCompleted) {
-            pages.filter { page -> store?.isDone(page.originalPath, LocalStageProgressStore.STAGE_ANALYZE) == true }
+            pages.filter { page ->
+                isStageDone(page.originalPath, LocalStageProgressStore.STAGE_ANALYZE)
+            }
         } else {
             emptyList()
         }
@@ -907,7 +969,7 @@ class ChapterAnalysisRepository @Inject constructor(
         val pages = pageDao.getByChapter(chapterId)
         if (pages.isEmpty()) return 0 to 0
         val store = localStageProgressStore ?: return 0 to pages.size
-        val done = pages.count { page -> store.isDone(page.originalPath, stage) }
+        val done = pages.count { page -> isStageDone(page.originalPath, stage) }
         return done to pages.size
     }
 
@@ -921,6 +983,9 @@ class ChapterAnalysisRepository @Inject constructor(
         val trace = analysisTrace.startRun(batchId = "page-$pageIndex")
         try {
             val result = analyzePageInternal(chapterId, pagePath, pageIndex, pageWidth, pageHeight, trace)
+            if (File(pagePath).isFile) {
+                localStageProgressStore?.markDone(pagePath, LocalStageProgressStore.STAGE_ANALYZE)
+            }
             if (chapterId != null) {
                 val resolvedHeights = pageDao.getByChapter(chapterId).associate { page ->
                     val (_, height) = resolveDimensions(page.originalPath, page.width, page.height)

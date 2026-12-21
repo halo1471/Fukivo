@@ -13,8 +13,11 @@ import com.example.panelceviri.data.files.ChapterCacheKey
 import com.example.panelceviri.data.files.ImageDimensions
 import com.example.panelceviri.data.files.StreamPageCache
 import com.example.panelceviri.data.analysis.ChapterAnalysisRepository
+import com.example.panelceviri.data.analysis.ChapterWorkEngine
+import com.example.panelceviri.data.analysis.ChapterWorkSlot
 import com.example.panelceviri.data.analysis.paused
 import com.example.panelceviri.data.analysis.resumed
+import com.example.panelceviri.data.analysis.switchChapterWork
 import com.example.panelceviri.data.render.RenderPatchGenerator
 import com.example.panelceviri.domain.render.RenderEligibility
 import com.example.panelceviri.domain.render.RenderLayerMode
@@ -168,6 +171,24 @@ class ReaderViewModel @Inject constructor(
 
     private var koharuJob: Job? = null
 
+    /** Aynı bölümde tek aktif motor: yerel sayfa işi veya Koharu. */
+    private var activeWorkSlot: ChapterWorkSlot? = null
+
+    /** Yeni iş için slotu alır; aynı bölümdeki diğer motorun iptalini döndürür. */
+    private fun claimWork(chapterId: Long, engine: ChapterWorkEngine): ChapterWorkEngine? {
+        if (chapterId <= 0L) return null
+        val decision = switchChapterWork(activeWorkSlot, ChapterWorkSlot(chapterId, engine))
+        activeWorkSlot = decision.slot
+        return decision.engineToCancel
+    }
+
+    /** Yerel iş başlarken Koharu'yu iptal eder (tek aktif state). */
+    private fun claimLocalWork(chapterId: Long) {
+        if (claimWork(chapterId, ChapterWorkEngine.LOCAL) == ChapterWorkEngine.KOHARU) {
+            cancelKoharuPipeline(chapterId)
+        }
+    }
+
     /**
      * Duraklat: aktif Job iptal edilir (HTTP isteği anında kesilir), tamamlanan
      * sayfalar ve `.done` işaretleri korunur; durum "Duraklatıldı · X/Y" kalır.
@@ -308,6 +329,11 @@ class ReaderViewModel @Inject constructor(
         stages: Set<String>,
         skipCompleted: Boolean = true,
     ) {
+        val other = claimWork(_state.value.chapterId, ChapterWorkEngine.KOHARU)
+        if (other == ChapterWorkEngine.LOCAL) {
+            analysisJob?.cancel()
+            pageTranslationJob?.cancel()
+        }
         runKoharuOperation { repository, chapterId ->
             repository.runKoharuPipeline(
                 chapterId = chapterId,
@@ -657,6 +683,7 @@ class ReaderViewModel @Inject constructor(
             return
         }
         val chapterId = current.chapterId.takeIf { it > 0 }
+        claimLocalWork(current.chapterId)
         _state.update {
             it.copy(
                 cleanRead = false,
@@ -974,6 +1001,7 @@ class ReaderViewModel @Inject constructor(
         }
         if (auto && page.path in autoTranslatedPaths) return
         autoTranslatedPaths += page.path
+        claimLocalWork(current.chapterId)
         _state.update {
             it.copy(
                 renderLayerMode = if (it.renderLayerMode == RenderLayerMode.ORIGINAL) {
@@ -1121,6 +1149,7 @@ class ReaderViewModel @Inject constructor(
     fun retranslateBubble(bubble: DetectedBubble, shorten: Boolean) {
         val useCase = translatePageUseCase ?: return
         val position = _state.value.pages.indexOfFirst { it.path == bubble.pagePath }
+        claimLocalWork(_state.value.chapterId)
         pageTranslationJob?.cancel()
         pageTranslationJob = viewModelScope.launch {
             _state.update { it.copy(translatingPagePath = bubble.pagePath, translationNotice = null) }

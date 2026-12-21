@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.PageEntity
 import com.example.panelceviri.data.render.KoharuCleanPageCache
@@ -12,6 +13,10 @@ import com.example.panelceviri.data.render.RenderPatchCacheManager
 import com.example.panelceviri.data.translation.RoomTranslationCacheStore
 import com.example.panelceviri.data.translation.TranslationSettingsStore
 import com.example.panelceviri.data.translation.translationSettingsDataStore
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
+import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.ml.detection.BubbleRegionExpander
 import com.example.panelceviri.ml.detection.OnnxBubbleDetector
@@ -44,9 +49,13 @@ class ChapterAnalysisRepositoryKoharuResumeTest {
     private lateinit var db: PanelCeviriDatabase
     private lateinit var detectionSettings: DetectionSettingsStore
     private lateinit var cleanCache: KoharuCleanPageCache
+    private lateinit var store: LocalStageProgressStore
     private lateinit var repo: ChapterAnalysisRepository
     private lateinit var server: MiniHttpServer
     private val processRequests = AtomicInteger(0)
+
+    @Volatile
+    private var lastRequest: MiniRequest? = null
 
     @Volatile
     private var emptyBubbles = false
@@ -63,11 +72,15 @@ class ChapterAnalysisRepositoryKoharuResumeTest {
         detectionSettings = DetectionSettingsStore(context)
         cleanCache = KoharuCleanPageCache(context)
         cleanCache.clearAll()
+        store = LocalStageProgressStore(context)
+        store.clearAll()
         processRequests.set(0)
+        lastRequest = null
         emptyBubbles = false
         includeRendered = true
         server = MiniHttpServer { request ->
             if (request.path == "/process_page") {
+                lastRequest = request
                 processRequests.incrementAndGet()
                 val bubbles = if (emptyBubbles) {
                     "[]"
@@ -113,6 +126,7 @@ class ChapterAnalysisRepositoryKoharuResumeTest {
             analysisTrace = AnalysisTrace(context, detectionSettings, TraceScope()),
             koharuBridgeClient = KoharuBridgeClient(OkHttpClient()),
             koharuCleanPageCache = cleanCache,
+            localStageProgressStore = store,
         )
     }
 
@@ -124,6 +138,7 @@ class ChapterAnalysisRepositoryKoharuResumeTest {
         }
         server.close()
         cleanCache.clearAll()
+        store.clearAll()
         db.close()
     }
 
@@ -255,6 +270,65 @@ class ChapterAnalysisRepositoryKoharuResumeTest {
         assertFalse(result.isError)
         assertEquals(1, result.processedPages)
         assertEquals(1, processRequests.get())
+    }
+
+    @Test
+    fun `analyze isaretli sayfada doldurma ceviri mevcut bloklari koharuya gonderir`() = runBlocking {
+        val (chapterId, paths) = seedFivePages()
+        db.detectedBubbleDao().upsert(
+            DetectedBubbleEntity.fromDomain(
+                DetectedBubble(
+                    id = "k-bubble",
+                    chapterId = chapterId,
+                    pagePath = paths[0],
+                    pageIndex = 0,
+                    box = BubbleBox(10, 12, 40, 44),
+                    type = BubbleType.BUBBLE,
+                    detectionSource = DetectionSource.ONNX,
+                    ocrText = "MERHABA DUNYA",
+                ),
+            ),
+        )
+        // Telefonda analyze bitmiş sayfa: Koharu yalnız doldurma + çeviri yapar.
+        store.markDone(paths[0], LocalStageProgressStore.STAGE_ANALYZE)
+
+        val result = repo.runKoharuPipeline(
+            chapterId = chapterId,
+            pageIndex = 0,
+            stages = setOf("inpaint", "translate"),
+            skipCompleted = true,
+        )
+
+        assertFalse(result.isError)
+        val request = lastRequest!!
+        assertTrue(request.query.contains("stages=inpaint,translate"))
+        val blocksJson = String(
+            java.util.Base64.getDecoder().decode(request.headers["x-bridge-blocks"]!!),
+            Charsets.UTF_8,
+        )
+        assertTrue(blocksJson, blocksJson.contains("MERHABA DUNYA"))
+        assertTrue(blocksJson, blocksJson.contains("\"left\":10"))
+        assertTrue(blocksJson, blocksJson.contains("\"right\":40"))
+    }
+
+    @Test
+    fun `bastan baslat ortak analyze ve translate isaretlerini yok sayar`() = runBlocking {
+        val (chapterId, paths) = seedFivePages()
+        paths.forEach { path ->
+            store.markDone(path, LocalStageProgressStore.STAGE_ANALYZE)
+            store.markDone(path, LocalStageProgressStore.STAGE_TRANSLATE)
+        }
+
+        val result = repo.runKoharuPipeline(
+            chapterId = chapterId,
+            pageIndex = null,
+            stages = fullStages,
+            skipCompleted = false,
+        )
+
+        assertFalse(result.isError)
+        assertEquals(5, result.processedPages)
+        assertEquals(5, processRequests.get())
     }
 
     @Test

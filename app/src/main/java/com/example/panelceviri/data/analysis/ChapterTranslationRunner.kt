@@ -36,6 +36,18 @@ interface ChapterTranslationRunner {
     ): ChapterTranslationSummary
 }
 
+/**
+ * RAW/ERROR/PENDING bölümde analyze işareti olmayan sayfa varsa yerel analiz
+ * gerekir. Koharu detect+recognize sayfayı işaretlediyse gerekmez.
+ */
+internal fun needsLocalAnalysis(
+    status: String,
+    pagePaths: List<String>,
+    isAnalyzed: (String) -> Boolean,
+): Boolean = (status == ChapterStatus.RAW ||
+    status == ChapterStatus.ERROR ||
+    status == ChapterStatus.PENDING) && pagePaths.any { !isAnalyzed(it) }
+
 @Singleton
 class DefaultChapterTranslationRunner @Inject constructor(
     private val engine: ChapterAnalysisEngine,
@@ -63,9 +75,10 @@ class DefaultChapterTranslationRunner @Inject constructor(
             runCatching { glossaryStore.get(key) }.getOrDefault(emptyMap())
         }.orEmpty()
 
-        if (chapter.status == ChapterStatus.RAW ||
-            chapter.status == ChapterStatus.ERROR ||
-            chapter.status == ChapterStatus.PENDING
+        val store = localStageProgressStore
+        if (needsLocalAnalysis(chapter.status, allPages.map { it.path }) { path ->
+                store?.isDone(path, LocalStageProgressStore.STAGE_ANALYZE) == true
+            }
         ) {
             engine.analyzeChapter(chapterId) { progress -> onProgress(progress) }
         }
@@ -80,7 +93,6 @@ class DefaultChapterTranslationRunner @Inject constructor(
         }
 
         chapterDao.updateStatus(chapterId, ChapterStatus.TRANSLATING)
-        val store = localStageProgressStore
         val donePages = pages.filter { page ->
             store?.isDone(page.path, LocalStageProgressStore.STAGE_TRANSLATE) == true
         }

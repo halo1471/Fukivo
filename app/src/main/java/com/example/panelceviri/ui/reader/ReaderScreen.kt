@@ -847,7 +847,7 @@ fun ReaderScreen(
                     }
                 }
 
-                state.translatingPagePath?.let {
+                state.translatingPagePath?.takeIf { activeKoharu == null }?.let {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1162,7 +1162,7 @@ fun ReaderScreen(
                                 )
                             }
                         },
-                        analysisInProgress = state.analysisInProgress,
+                        analysisInProgress = state.analysisInProgress && activeKoharu == null,
                         onCancelAnalysis = viewModel::cancelAnalysis,
                         analysisDetectorName = state.analysisDetectorName,
                         analysisDiagnostic = state.analysisDiagnostic,

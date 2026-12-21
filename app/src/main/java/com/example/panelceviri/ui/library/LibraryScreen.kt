@@ -969,6 +969,32 @@ private fun ChapterRow(
     val badgePercent = badge?.percent
     val isActiveOperation = badge?.tone == ChapterBadgeTone.ACTIVE
     val isPausedOperation = badge?.tone == ChapterBadgeTone.PAUSED
+    // Tek motor kuralı: Koharu görünürken yerel kuyruk satırı çizilmez.
+    val koharuActive = koharuProgress != null
+    val localWorkActive = !koharuActive && (isActiveOperation || isPausedOperation)
+    val workActive = koharuActive || localWorkActive
+    val workPaused = if (koharuActive) {
+        koharuProgress?.isPaused == true
+    } else {
+        isPausedOperation
+    }
+    val workPercent = if (koharuActive) {
+        koharuPercent(koharuProgress?.completedCount ?: 0, koharuProgress?.totalCount ?: 0)
+    } else {
+        (badgePercent ?: queueEntry?.percent ?: 0).coerceIn(0, 100)
+    }
+    val workCompleted = if (koharuActive) {
+        koharuProgress?.completedCount ?: 0
+    } else {
+        queueEntry?.completedPages ?: 0
+    }
+    val workTotal = if (koharuActive) {
+        koharuProgress?.totalCount ?: 0
+    } else {
+        queueEntry?.totalPages ?: 0
+    }
+    val workEngineLabel = if (koharuActive) "Koharu" else "Yerel"
+    val workCancelling = koharuActive && koharuProgress?.isCancelling == true
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1026,53 +1052,65 @@ private fun ChapterRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    badge?.let { ChapterStatusBadge(it) }
+                    if (!workActive) badge?.let { ChapterStatusBadge(it) }
                 }
-                if (badgePercent != null && (isActiveOperation || isPausedOperation)) {
+                if (workActive) {
+                    // Tek ilerleme çubuğu: motor adı + yüzde + X/Y, tek kontrol satırı.
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (workPaused) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Text(
+                            text = "$workEngineLabel · " +
+                                (if (workPaused) "Duraklatıldı" else "%$workPercent") +
+                                " · $workCompleted/$workTotal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (workPaused) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                     LinearProgressIndicator(
-                        progress = { badgePercent / 100f },
+                        progress = { workPercent / 100f },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 4.dp),
                     )
-                }
-                if (isActiveOperation) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = onPauseChapterWork,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text("Duraklat")
+                        if (workPaused) {
+                            FilledTonalButton(
+                                onClick = if (koharuActive) onResumeKoharu else onResumeChapterWork,
+                                enabled = !workCancelling,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Devam et")
+                            }
+                        } else {
+                            TextButton(
+                                onClick = if (koharuActive) onPauseKoharu else onPauseChapterWork,
+                                enabled = !workCancelling,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("Duraklat")
+                            }
                         }
                         TextButton(
-                            onClick = onCancelChapterWork,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "İptal",
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("İptal")
-                        }
-                    }
-                } else if (isPausedOperation) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = onResumeChapterWork,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("Devam et")
-                        }
-                        TextButton(
-                            onClick = onCancelChapterWork,
+                            onClick = if (koharuActive) onCancelKoharu else onCancelChapterWork,
+                            enabled = !workCancelling,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Icon(
@@ -1096,62 +1134,6 @@ private fun ChapterRow(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text("Devam et (${partialProgress.completed}/${partialProgress.total})")
-                    }
-                }
-                koharuProgress?.let { koharu ->
-                    Text(
-                        text = if (koharu.isPaused) {
-                            "Koharu duraklatıldı · ${koharu.completedCount}/${koharu.totalCount}"
-                        } else {
-                            "Koharu · %${koharuPercent(koharu.completedCount, koharu.totalCount)}" +
-                                " (${koharu.completedCount}/${koharu.totalCount})"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    LinearProgressIndicator(
-                        progress = { koharuProgressFraction(koharu) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (koharu.isPaused) {
-                            FilledTonalButton(
-                                onClick = onResumeKoharu,
-                                enabled = !koharu.isCancelling,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Devam et")
-                            }
-                        } else {
-                            TextButton(
-                                onClick = onPauseKoharu,
-                                enabled = !koharu.isCancelling,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text("Duraklat")
-                            }
-                        }
-                        TextButton(
-                            onClick = onCancelKoharu,
-                            enabled = !koharu.isCancelling,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "İptal",
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("İptal")
-                        }
                     }
                 }
                 if (badgeDetail != null) {

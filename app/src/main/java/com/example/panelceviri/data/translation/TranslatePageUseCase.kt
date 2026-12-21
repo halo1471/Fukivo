@@ -56,6 +56,8 @@ class TranslatePageUseCase @Inject constructor(
     private val renderer: TranslationRenderer,
     private val traceScope: TraceScope,
     private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache? = null,
+    private val localStageProgressStore:
+        com.example.panelceviri.data.analysis.LocalStageProgressStore? = null,
 ) {
 
     /**
@@ -109,14 +111,26 @@ class TranslatePageUseCase @Inject constructor(
         force: Boolean = false,
         pageIndexHint: Int = 0,
     ): PageTranslationResult {
-        // Normal "Çevir" her zaman telefon içi motor + yerel render kullanır;
-        // eski Koharu tam-sayfa PNG'si yeni çevirinin üstüne binmesin.
-        koharuCleanPageCache?.deleteFullForPages(listOf(pagePath))
+        // Normal "Çevir" telefon içi motor + yerel render kullanır: eski Koharu
+        // tam-sayfa PNG'si yeni çevirinin üstüne binmesin. Yalnız bu sayfanın
+        // PNG'si silinir; analyze/translate işaretleri korunur.
+        koharuCleanPageCache?.deleteFullRenderedForPages(listOf(pagePath))
         val page = source.page(chapterId, pagePath)
             ?: source.transientPage(pagePath, pageIndexHint)
-        // Baloncuk yoksa önce algılama + OCR (yerel, ağ erişimi yok).
-        if (source.bubbles(pagePath).isEmpty()) {
-            runCatching { source.ensureAnalyzed(chapterId, pagePath, page.pageIndex) }
+        // Baloncuk yoksa algılama + OCR (yerel). analyze işareti varsa (Koharu
+        // detect+recognize dahil) sayfa yeniden analiz edilmez.
+        val analyzeDone = localStageProgressStore?.isDone(
+            pagePath,
+            com.example.panelceviri.data.analysis.LocalStageProgressStore.STAGE_ANALYZE,
+        ) == true
+        if (source.bubbles(pagePath).isEmpty() && !analyzeDone) {
+            try {
+                source.ensureAnalyzed(chapterId, pagePath, page.pageIndex)
+            } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Analiz başarısızsa mevcut akış baloncuk listesiyle devam eder.
+            }
         }
         val bubbles = source.bubbles(pagePath)
         val chapterStitches = source.stitches(chapterId)
@@ -268,6 +282,12 @@ class TranslatePageUseCase @Inject constructor(
         }
 
         val rendered = renderPage(chapterId, pagePath, settings)
+        if (!needsTranslator) {
+            localStageProgressStore?.markDone(
+                pagePath,
+                com.example.panelceviri.data.analysis.LocalStageProgressStore.STAGE_TRANSLATE,
+            )
+        }
 
         return PageTranslationResult(
             pagePath = pagePath,

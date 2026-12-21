@@ -139,6 +139,10 @@ class ChapterAnalysisResumeTest {
         val (chapterId, paths) = seedFivePages()
         store.markDone(paths[0], LocalStageProgressStore.STAGE_ANALYZE)
         store.markDone(paths[1], LocalStageProgressStore.STAGE_ANALYZE)
+        // Koharu 1-2 sayfayı algılama + OCR + çeviriyle bitirmiş olsa da
+        // yerel analiz bunları yeniden işlemez.
+        store.markDone(paths[0], LocalStageProgressStore.STAGE_TRANSLATE)
+        store.markDone(paths[1], LocalStageProgressStore.STAGE_TRANSLATE)
         // Atlanacak sayfaların Koharu önbelleği varsa dokunulmamalı.
         assertNotNull(cleanCache.put(paths[0], byteArrayOf(1, 2)))
         assertNotNull(cleanCache.put(paths[1], byteArrayOf(3, 4)))

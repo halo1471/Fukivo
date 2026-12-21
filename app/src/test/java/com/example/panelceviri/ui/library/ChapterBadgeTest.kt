@@ -33,7 +33,7 @@ class ChapterBadgeTest {
         )
         val badge = chapterBadge(ChapterStatus.RAW, entry)
         assertTrue(badge != null)
-        assertEquals("Duraklatıldı", badge!!.label)
+        assertEquals("Yerel · Duraklatıldı", badge!!.label)
         assertEquals(ChapterBadgeTone.PAUSED, badge.tone)
         assertEquals("2/5", badge.pageProgressText)
     }
@@ -57,7 +57,7 @@ class ChapterBadgeTest {
         val badge = chapterBadge(ChapterStatus.RAW, entry)
         assertTrue(badge != null)
         assertEquals(ChapterBadgeTone.ACTIVE, badge!!.tone)
-        assertEquals("Analiz ediliyor", badge.label)
+        assertEquals("Yerel · Analiz ediliyor", badge.label)
         assertEquals(45, badge.percent)
         assertEquals("3/10", badge.pageProgressText)
     }

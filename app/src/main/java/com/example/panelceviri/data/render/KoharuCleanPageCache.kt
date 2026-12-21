@@ -107,6 +107,17 @@ class KoharuCleanPageCache @Inject constructor(
         deleteGenerationCounter.incrementAndGet()
     }
 
+    /**
+     * Yalnız bitmiş render katmanı PNG'lerini siler; aşama işaretlerine dokunmaz.
+     * Yerel çeviri Koharu render'ının yerine geçtiğinde kullanılır.
+     */
+    fun deleteFullRenderedForPages(pagePaths: List<String>) {
+        for (pagePath in pagePaths) {
+            runCatching { File(root, key(Layer.FULL, pagePath) + ".png").delete() }
+        }
+        deleteGenerationCounter.incrementAndGet()
+    }
+
     fun clearAll() {
         runCatching { root.deleteRecursively() }
         deleteGenerationCounter.incrementAndGet()
