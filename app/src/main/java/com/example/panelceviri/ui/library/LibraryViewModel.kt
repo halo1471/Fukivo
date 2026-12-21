@@ -11,6 +11,10 @@ import com.example.panelceviri.data.analysis.KoharuBridgeClient
 import com.example.panelceviri.data.analysis.KoharuHealthResult
 import com.example.panelceviri.data.analysis.KoharuOperationResult
 import com.example.panelceviri.data.analysis.KoharuProgress
+import com.example.panelceviri.data.analysis.LocalStageProgressStore
+import com.example.panelceviri.data.analysis.TranslationQueueMode
+import com.example.panelceviri.domain.model.Chapter
+import com.example.panelceviri.domain.model.ChapterStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -42,6 +46,7 @@ class LibraryViewModel @Inject constructor(
     private val selectedFolderIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectedChapterIds = MutableStateFlow<Set<Long>>(emptySet())
     private val notice = MutableStateFlow<LibraryNotice?>(null)
+    private val stageProgress = MutableStateFlow<Map<Long, ChapterStageProgress>>(emptyMap())
 
     private val chapters = currentFolderId.flatMapLatest { folderId ->
         if (folderId == null) flowOf(emptyList()) else repository.observeChapters(folderId)
@@ -82,17 +87,79 @@ class LibraryViewModel @Inject constructor(
         extensionManager.extensions,
         extensionManager.loading,
         translationQueue.entries,
-    ) { currentState, extensions, loading, entries ->
+        stageProgress,
+    ) { currentState, extensions, loading, entries, progress ->
         currentState.copy(
             installedPackageNames = extensions.mapTo(linkedSetOf()) { it.pkgName },
             sourceScanReady = !loading,
             queueEntries = entries,
+            partialProgress = progress,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = LibraryUiState(),
     )
+
+    init {
+        // Kalıcı sayfa işaretçilerinden "Devam et (X/Y)" ipucu; uygulama
+        // yeniden açıldığında da kısmi ilerleme görünür kalır.
+        viewModelScope.launch {
+            combine(chapters, translationQueue.entries) { chapterList, entries ->
+                chapterList to entries.keys
+            }.collect { (chapterList, queuedIds) ->
+                refreshStageProgress(chapterList, queuedIds)
+            }
+        }
+    }
+
+    private suspend fun refreshStageProgress(
+        chapterList: List<Chapter>,
+        queuedIds: Set<Long>,
+    ) {
+        val progress = buildMap {
+            for (chapter in chapterList) {
+                if (chapter.id in queuedIds) continue
+                val analyze = runCatching {
+                    analysisRepository.getStageProgressSummary(
+                        chapter.id,
+                        LocalStageProgressStore.STAGE_ANALYZE,
+                    )
+                }.getOrNull() ?: continue
+                val translate = runCatching {
+                    analysisRepository.getStageProgressSummary(
+                        chapter.id,
+                        LocalStageProgressStore.STAGE_TRANSLATE,
+                    )
+                }.getOrNull() ?: (0 to analyze.second)
+                val analyzePartial = analyze.first in 1 until analyze.second
+                val translatePartial = translate.first in 1 until translate.second
+                val chapterAnalyzed = chapter.status == ChapterStatus.ANALYZED ||
+                    chapter.status == ChapterStatus.TRANSLATED ||
+                    chapter.status == ChapterStatus.TRANSLATING
+                val chosen = when {
+                    translatePartial && chapterAnalyzed -> ChapterStageProgress(
+                        LocalStageProgressStore.STAGE_TRANSLATE,
+                        translate.first,
+                        translate.second,
+                    )
+                    analyzePartial -> ChapterStageProgress(
+                        LocalStageProgressStore.STAGE_ANALYZE,
+                        analyze.first,
+                        analyze.second,
+                    )
+                    translatePartial -> ChapterStageProgress(
+                        LocalStageProgressStore.STAGE_TRANSLATE,
+                        translate.first,
+                        translate.second,
+                    )
+                    else -> null
+                }
+                if (chosen != null) put(chapter.id, chosen)
+            }
+        }
+        stageProgress.value = progress
+    }
 
     fun openFolder(folderId: Long?) {
         currentFolderId.value = folderId
@@ -183,6 +250,42 @@ class LibraryViewModel @Inject constructor(
                 completed = entry?.completedPages ?: 0,
                 total = entry?.totalPages ?: 0,
             )
+        }
+    }
+
+    /** Çalışan analiz/çeviri işini duraklatır; giriş "Devam et" için korunur. */
+    fun pauseChapterWork(chapterId: Long) {
+        viewModelScope.launch {
+            val paused = runCatching { translationQueue.pause(chapterId) }.getOrDefault(false)
+            if (paused) {
+                val current = translationQueue.entries.value[chapterId]
+                notice.value = LibraryNotice.WorkPaused(
+                    completed = current?.completedPages ?: 0,
+                    total = current?.totalPages ?: 0,
+                )
+            }
+        }
+    }
+
+    /**
+     * Duraklatılmış işi sürdürür. Kuyruk girişi yoksa kalıcı işaretçilerden
+     * kalan aşamayı (analiz/çeviri) kaldığı yerden yeniden başlatır.
+     */
+    fun resumeChapterWork(chapterId: Long) {
+        viewModelScope.launch {
+            val entry = uiState.value.queueEntries[chapterId]
+            val started = if (entry?.paused == true) {
+                runCatching { translationQueue.resume(chapterId) }.getOrDefault(false)
+            } else {
+                val stage = uiState.value.partialProgress[chapterId]?.stage
+                val mode = if (stage == LocalStageProgressStore.STAGE_TRANSLATE) {
+                    TranslationQueueMode.TRANSLATE
+                } else {
+                    TranslationQueueMode.SCAN
+                }
+                runCatching { translationQueue.enqueue(chapterId, mode) }.getOrDefault(false)
+            }
+            if (!started) notice.value = LibraryNotice.AlreadyQueued
         }
     }
 

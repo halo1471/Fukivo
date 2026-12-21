@@ -44,6 +44,7 @@ class DefaultChapterTranslationRunner @Inject constructor(
     private val useCase: TranslatePageUseCase,
     private val settingsStore: TranslationSettingsStore,
     private val glossaryStore: TranslationGlossaryStore,
+    private val localStageProgressStore: LocalStageProgressStore? = null,
 ) : ChapterTranslationRunner {
 
     override suspend fun translateChapter(
@@ -79,27 +80,53 @@ class DefaultChapterTranslationRunner @Inject constructor(
         }
 
         chapterDao.updateStatus(chapterId, ChapterStatus.TRANSLATING)
+        val store = localStageProgressStore
+        val donePages = pages.filter { page ->
+            store?.isDone(page.path, LocalStageProgressStore.STAGE_TRANSLATE) == true
+        }
+        val doneIndices = donePages.mapTo(mutableSetOf()) { it.index }
+        val pendingPages = pages.filterNot { it.index in doneIndices }
+        if (pendingPages.isEmpty()) {
+            // Tüm sayfalar zaten çevrilmiş: ağ/render çalışmadan bitir.
+            onProgress(
+                AnalysisProgress(
+                    chapterId = chapterId,
+                    stage = "Çeviri tamamlandı",
+                    percent = 100,
+                    pageIndex = pages.size,
+                    pageCount = pages.size,
+                ),
+            )
+            chapterDao.updateStatus(chapterId, ChapterStatus.TRANSLATED)
+            return ChapterTranslationSummary(
+                totalPages = pages.size,
+                translatedPages = pages.size,
+            )
+        }
         val failures = mutableMapOf<Int, Throwable>()
-        var translated = 0
+        var translated = donePages.size
         var missingTranslator = false
+        val initialDone = donePages.size
+        val total = pages.size
 
-        suspend fun runRound(round: Int, targets: Set<Int>) {
+        suspend fun runRound(round: Int, targets: Set<Int>, baseDone: Int) {
             val roundPages = if (round == 0) {
-                pages
+                pendingPages
             } else {
                 pages.filter { it.index in targets }
             }
             if (roundPages.isEmpty()) return
-            val total = roundPages.size
+            val stageName = if (round == 0) "Çevriliyor" else "Tekrar deneniyor"
             roundPages.forEachIndexed { index, page ->
                 // İptal anında sonraki sayfaya geçmeden dur; bitmiş sayfalar korunur.
                 currentCoroutineContext().ensureActive()
+                val completedBefore = baseDone + index
                 onProgress(
                     AnalysisProgress(
                         chapterId = chapterId,
-                        stage = if (round == 0) "Çevriliyor" else "Tekrar deneniyor",
-                        percent = (index * 100 / total).coerceIn(0, 99),
-                        pageIndex = index,
+                        stage = stageName,
+                        percent = (completedBefore * 100 / total).coerceIn(0, 99),
+                        pageIndex = completedBefore,
                         pageCount = total,
                     ),
                 )
@@ -115,6 +142,17 @@ class DefaultChapterTranslationRunner @Inject constructor(
                     } else {
                         failures.remove(page.index)
                         translated += 1
+                        // 0 baloncuklu sayfa dahil başarıyla biten sayfa işaretlenir.
+                        store?.markDone(page.path, LocalStageProgressStore.STAGE_TRANSLATE)
+                        onProgress(
+                            AnalysisProgress(
+                                chapterId = chapterId,
+                                stage = stageName,
+                                percent = ((completedBefore + 1) * 100 / total).coerceIn(0, 99),
+                                pageIndex = completedBefore + 1,
+                                pageCount = total,
+                            ),
+                        )
                     }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
@@ -124,7 +162,7 @@ class DefaultChapterTranslationRunner @Inject constructor(
             }
         }
 
-        runRound(0, pages.map { it.index }.toSet())
+        runRound(0, pendingPages.map { it.index }.toSet(), initialDone)
 
         if (settings.autoRetryFailedPagesAtEnd) {
             var round = 1
@@ -134,7 +172,7 @@ class DefaultChapterTranslationRunner @Inject constructor(
                     TranslationErrorClassifier.isRetryable(error)
                 }.keys
                 if (retryTargets.isEmpty()) break
-                runRound(round, retryTargets)
+                runRound(round, retryTargets, translated)
                 round += 1
             }
         }

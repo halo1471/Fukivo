@@ -5,6 +5,13 @@ import com.example.panelceviri.domain.download.ChapterAvailability
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
 
+/** Bir bölümde kalıcı işaretçilerle kısmen bitmiş aşama ilerlemesi. */
+data class ChapterStageProgress(
+    val stage: String,
+    val completed: Int,
+    val total: Int,
+)
+
 data class LibraryUiState(
     val currentFolderId: Long? = null,
     val currentParentId: Long? = null,
@@ -15,6 +22,7 @@ data class LibraryUiState(
     val selectedFolderIds: Set<Long> = emptySet(),
     val selectedChapterIds: Set<Long> = emptySet(),
     val queueEntries: Map<Long, TranslationQueueEntry> = emptyMap(),
+    val partialProgress: Map<Long, ChapterStageProgress> = emptyMap(),
     val notice: LibraryNotice? = null,
     val isLoaded: Boolean = false,
     val installedPackageNames: Set<String> = emptySet(),
@@ -73,4 +81,7 @@ sealed interface LibraryNotice {
 
     /** Kullanıcı iptali: [completed] o ana kadar kaydedilen sayfa, [total] toplam sayfa. */
     data class WorkCancelled(val completed: Int, val total: Int) : LibraryNotice
+
+    /** Kullanıcı duraklatması: tamamlanan sayfalar korunur. */
+    data class WorkPaused(val completed: Int, val total: Int) : LibraryNotice
 }

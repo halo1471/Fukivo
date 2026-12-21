@@ -20,6 +20,25 @@ class ChapterBadgeTest {
     }
 
     @Test
+    fun `duraklatilmis giris rozeti Duraklatildi ve X-Y gosterir`() {
+        val entry = TranslationQueueEntry(
+            chapterId = 1L,
+            mode = TranslationQueueMode.SCAN,
+            stage = "Duraklatıldı",
+            percent = 40,
+            completedPages = 2,
+            totalPages = 5,
+            active = false,
+            paused = true,
+        )
+        val badge = chapterBadge(ChapterStatus.RAW, entry)
+        assertTrue(badge != null)
+        assertEquals("Duraklatıldı", badge!!.label)
+        assertEquals(ChapterBadgeTone.PAUSED, badge.tone)
+        assertEquals("2/5", badge.pageProgressText)
+    }
+
+    @Test
     fun `bilinmeyen durumda rozet olmadan null doner`() {
         assertNull(chapterBadge("BİZİ", null))
     }

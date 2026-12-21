@@ -7,6 +7,7 @@ import com.example.panelceviri.domain.model.ChapterStatus
 enum class ChapterBadgeTone {
     IDLE,
     ACTIVE,
+    PAUSED,
     DONE,
     ERROR,
 }
@@ -41,6 +42,15 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
                 completedPages = entry.completedPages,
                 totalPages = entry.totalPages,
                 detail = entry.error,
+            )
+        }
+        if (entry.paused) {
+            return ChapterBadge(
+                label = "Duraklatıldı",
+                tone = ChapterBadgeTone.PAUSED,
+                percent = entry.percent.coerceIn(0, 100),
+                completedPages = entry.completedPages,
+                totalPages = entry.totalPages,
             )
         }
         return ChapterBadge(

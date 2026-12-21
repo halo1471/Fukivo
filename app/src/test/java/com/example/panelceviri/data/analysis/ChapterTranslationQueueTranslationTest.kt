@@ -122,6 +122,51 @@ class ChapterTranslationQueueTranslationTest {
     }
 
     @Test
+    fun `duraklat devam et ilerlemeyi korur ve kaldigi yerden tamamlar`() = runBlocking {
+        val engine = FakeEngine()
+        var calls = 0
+        val observedStages = mutableListOf<String>()
+        lateinit var queue: ChapterTranslationQueue
+        val runner = object : ChapterTranslationRunner {
+            override suspend fun translateChapter(
+                chapterId: Long,
+                pageIndices: Set<Int>,
+                onProgress: suspend (AnalysisProgress) -> Unit,
+            ): ChapterTranslationSummary {
+                calls += 1
+                if (calls == 1) {
+                    onProgress(AnalysisProgress(chapterId, "Çevriliyor", 50, 1, 2))
+                    kotlinx.coroutines.awaitCancellation()
+                }
+                onProgress(AnalysisProgress(chapterId, "Çevriliyor", 50, 1, 2))
+                observedStages += queue.entries.value[chapterId]?.stage ?: "yok"
+                return ChapterTranslationSummary(totalPages = 2, translatedPages = 2)
+            }
+        }
+        queue = ChapterTranslationQueue(engine, runner)
+
+        assertTrue(queue.enqueue(11L, TranslationQueueMode.TRANSLATE))
+        waitUntil {
+            queue.entries.value[11L]?.active == true &&
+                queue.entries.value[11L]?.completedPages == 1
+        }
+
+        assertTrue(queue.pause(11L))
+        val paused = queue.entries.value[11L]
+        assertNotNull(paused)
+        assertEquals("Duraklatıldı", paused?.stage)
+        assertEquals(1, paused?.completedPages)
+        assertEquals(2, paused?.totalPages)
+        assertTrue(paused?.paused == true)
+        assertEquals(listOf(11L), engine.cancelled)
+
+        assertTrue(queue.resume(11L))
+        waitUntil { queue.entries.value[11L] == null }
+        assertEquals("Çevriliyor", observedStages.firstOrNull())
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun `hatali sayfalar girisde kalir ve tekrar deneme yalniz onlari isler`() = runBlocking {
         val engine = FakeEngine()
         val runner = FakeRunner().apply {

@@ -47,6 +47,8 @@ data class TranslationQueueEntry(
     val failedPageIndices: List<Int> = emptyList(),
     /** Yeniden denemede yalnız bu sayfalar işlenir; boş = tüm bölüm. */
     val pageFilter: Set<Int> = emptySet(),
+    /** Kullanıcı duraklattı; giriş "Devam et" için korunur. */
+    val paused: Boolean = false,
 )
 
 /** Testlerde ve çeviri altyapısı yokken kullanılan boş koşucu. */
@@ -94,6 +96,7 @@ class ChapterTranslationQueue @Inject constructor(
     private val jobByChapter = mutableMapOf<Long, Job>()
     private var dispatcherJob: Job? = null
     private var activeChapterId: Long? = null
+    private var activeCompletion: CompletableDeferred<Unit>? = null
 
     private val _entries = MutableStateFlow<Map<Long, TranslationQueueEntry>>(emptyMap())
 
@@ -140,6 +143,73 @@ class ChapterTranslationQueue @Inject constructor(
             ensureDispatcher()
         }
         return added
+    }
+
+    /**
+     * Duraklat: çalışan/bekleyen işin coroutine'i durdurulur fakat tamamlanan
+     * sayfalar ve kuyruk girişi korunur (`paused = true`, "Duraklatıldı").
+     * [resume] ile aynı kipten kaldığı yerden devam edilir.
+     */
+    suspend fun pause(chapterId: Long): Boolean {
+        var jobToCancel: Job? = null
+        var completionToAwait: CompletableDeferred<Unit>? = null
+        val paused = mutex.withLock {
+            val pendingWork = pending.firstOrNull { it.entry.chapterId == chapterId }
+            if (pendingWork != null) {
+                pending.remove(pendingWork)
+                pendingWork.completion.complete(Unit)
+                val current = _entries.value[chapterId] ?: pendingWork.entry
+                _entries.value = _entries.value + (chapterId to current.copy(
+                    stage = STAGE_PAUSED,
+                    active = false,
+                    paused = true,
+                ))
+                true
+            } else {
+                val current = _entries.value[chapterId]
+                when {
+                    current == null || current.error != null -> false
+                    activeChapterId == chapterId -> {
+                        jobToCancel = jobByChapter[chapterId]
+                        completionToAwait = activeCompletion
+                        _entries.value = _entries.value + (chapterId to current.copy(
+                            stage = STAGE_PAUSED,
+                            active = false,
+                            paused = true,
+                        ))
+                        true
+                    }
+                    else -> {
+                        _entries.value = _entries.value + (chapterId to current.copy(
+                            stage = STAGE_PAUSED,
+                            active = false,
+                            paused = true,
+                        ))
+                        true
+                    }
+                }
+            }
+        }
+        jobToCancel?.cancel()
+        if (paused && completionToAwait != null) {
+            // İş gerçekten durana ve dispatcher aktif bölümü bırakana kadar bekle.
+            completionToAwait.await()
+        }
+        return paused
+    }
+
+    /** Duraklatılmış bölümü aynı kip ve sayfa filtresiyle yeniden kuyruğa alır. */
+    suspend fun resume(chapterId: Long): Boolean {
+        val data = mutex.withLock {
+            val entry = _entries.value[chapterId]
+            if (entry != null && entry.paused) {
+                _entries.value = _entries.value - chapterId
+                entry.mode to entry.pageFilter
+            } else {
+                null
+            }
+        } ?: return false
+        return enqueue(chapterId, data.first, data.second)
     }
 
     /**
@@ -196,6 +266,7 @@ class ChapterTranslationQueue @Inject constructor(
                     val next = pending.removeFirstOrNull()
                     if (next != null) {
                         activeChapterId = next.entry.chapterId
+                        activeCompletion = next.completion
                         // Giriş iptal ile araya girmiş olabilir; `!!` yerine
                         // güvenli okuma kullan (korunmasız NPE süreç çökmesi olur).
                         val current = _entries.value[next.entry.chapterId]
@@ -208,7 +279,15 @@ class ChapterTranslationQueue @Inject constructor(
                 } ?: break
                 try {
                     val job = scope.launch { processWork(work) }
-                    mutex.withLock { jobByChapter[work.entry.chapterId] = job }
+                    var cancelAfterLaunch: Job? = null
+                    mutex.withLock {
+                        jobByChapter[work.entry.chapterId] = job
+                        // Pause, iş başlar başlamaz istenmiş olabilir.
+                        if (_entries.value[work.entry.chapterId]?.paused == true) {
+                            cancelAfterLaunch = job
+                        }
+                    }
+                    cancelAfterLaunch?.cancel()
                     job.join()
                 } catch (cancellation: CancellationException) {
                     throw cancellation
@@ -222,6 +301,7 @@ class ChapterTranslationQueue @Inject constructor(
                     mutex.withLock {
                         jobByChapter.remove(work.entry.chapterId)
                         if (activeChapterId == work.entry.chapterId) activeChapterId = null
+                        if (activeCompletion === work.completion) activeCompletion = null
                     }
                     work.completion.complete(Unit)
                 }
@@ -279,12 +359,29 @@ class ChapterTranslationQueue @Inject constructor(
                 }
             }
             if (!keepEntry) {
-                mutex.withLock { _entries.value = _entries.value - chapterId }
+                mutex.withLock {
+                    val current = _entries.value[chapterId]
+                    if (current?.paused != true) {
+                        _entries.value = _entries.value - chapterId
+                    }
+                }
             }
         } catch (cancellation: CancellationException) {
             withContext(NonCancellable) {
                 runCatching { engine.onCancelled(chapterId) }
-                mutex.withLock { _entries.value = _entries.value - chapterId }
+                mutex.withLock {
+                    val current = _entries.value[chapterId]
+                    if (current == null) {
+                        // İptal girişi zaten kaldırdı.
+                    } else if (current.paused) {
+                        _entries.value = _entries.value + (chapterId to current.copy(
+                            stage = STAGE_PAUSED,
+                            active = false,
+                        ))
+                    } else {
+                        _entries.value = _entries.value - chapterId
+                    }
+                }
             }
             throw cancellation
         } catch (throwable: Throwable) {
@@ -301,8 +398,6 @@ class ChapterTranslationQueue @Inject constructor(
                     }
                 }
             }
-        } finally {
-            work.completion.complete(Unit)
         }
     }
 
@@ -317,7 +412,7 @@ class ChapterTranslationQueue @Inject constructor(
     suspend fun onStageStatus(progress: AnalysisProgress) {
         mutex.withLock {
             val current = _entries.value[progress.chapterId]
-            if (current != null) {
+            if (current != null && !current.paused) {
                 _entries.value = _entries.value + (progress.chapterId to current.copy(
                     stage = progress.stage,
                     percent = progress.percent.coerceIn(0, 100),
@@ -334,5 +429,6 @@ class ChapterTranslationQueue @Inject constructor(
 
     private companion object {
         const val TAG = "ChapterTranslationQueue"
+        const val STAGE_PAUSED = "Duraklatıldı"
     }
 }

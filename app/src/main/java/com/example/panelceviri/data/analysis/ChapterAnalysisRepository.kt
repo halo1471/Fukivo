@@ -132,7 +132,22 @@ internal fun estimateKoharuLineHeight(boxHeight: Int, text: String): Int {
 const val KOHARU_BRIDGE_DETECTOR_NAME = "Koharu PC Bridge"
 
 interface ChapterAnalysisEngine {
-    suspend fun analyzeChapter(chapterId: Long, onProgress: suspend (AnalysisProgress) -> Unit)
+    suspend fun analyzeChapter(
+        chapterId: Long,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    )
+
+    /**
+     * Kalıcı işaretçileri olan sayfaları atlayarak analiz eder. Varsayılan
+     * uygulama eski 2 parametreli sözleşmeye devreder (test sahteleri uyumlu).
+     */
+    suspend fun analyzeChapter(
+        chapterId: Long,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+        skipCompleted: Boolean,
+    ) {
+        analyzeChapter(chapterId, onProgress)
+    }
     suspend fun analyzePage(
         chapterId: Long?,
         pagePath: String,
@@ -188,6 +203,7 @@ class ChapterAnalysisRepository @Inject constructor(
     private val analysisTrace: AnalysisTrace,
     private val koharuBridgeClient: KoharuBridgeClient,
     private val koharuCleanPageCache: com.example.panelceviri.data.render.KoharuCleanPageCache,
+    private val localStageProgressStore: LocalStageProgressStore? = null,
 ) : ChapterAnalysisEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -308,6 +324,7 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         renderPatchCache.deleteFiles(patchPaths)
         koharuCleanPageCache.deleteForPages(pagePaths)
+        localStageProgressStore?.clear(pagePaths, LocalStageProgressStore.STAGE_TRANSLATE)
     }
 
     /**
@@ -333,6 +350,7 @@ class ChapterAnalysisRepository @Inject constructor(
         }
         renderPatchCache.deleteFiles(patchPaths)
         koharuCleanPageCache.deleteForPages(pagePaths)
+        localStageProgressStore?.clear(pagePaths)
     }
 
     /** Koharu algılama/OCR verisini temizler; [pageIndex] null ise tüm bölüm. */
@@ -783,6 +801,18 @@ class ChapterAnalysisRepository @Inject constructor(
     override suspend fun analyzeChapter(
         chapterId: Long,
         onProgress: suspend (AnalysisProgress) -> Unit,
+    ) = analyzeChapter(chapterId, onProgress, skipCompleted = true)
+
+    /**
+     * Normal "Baloncukları tara (OCR)": [skipCompleted] true iken kalıcı
+     * işaretçisi olan sayfalar atlanır ve sayaç atlanan sayfalarla birlikte
+     * gerçek X / total değerinden başlar. Yalnız başarıyla biten sayfalar
+     * işaretlenir; hata/iptal/eksik dosya işaretlenmez.
+     */
+    override suspend fun analyzeChapter(
+        chapterId: Long,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+        skipCompleted: Boolean,
     ) {
         val pages = pageDao.getByChapter(chapterId)
         if (pages.isEmpty()) {
@@ -791,15 +821,32 @@ class ChapterAnalysisRepository @Inject constructor(
             return
         }
         chapterDao.updateStatus(chapterId, ChapterStatus.ANALYZING)
-        var completedPages = 0
+        val store = localStageProgressStore
+        val skippedPages = if (skipCompleted) {
+            pages.filter { page -> store?.isDone(page.originalPath, LocalStageProgressStore.STAGE_ANALYZE) == true }
+        } else {
+            emptyList()
+        }
+        val skippedIndices = skippedPages.mapTo(mutableSetOf()) { it.index }
+        var completedPages = skippedPages.size
         val trace = analysisTrace.startRun(batchId = "chapter-$chapterId")
         try {
-            onProgress(AnalysisProgress(chapterId, STAGE_ANALYZING, 0, 0, pages.size))
+            val initialPercent = (completedPages * 100 / pages.size).coerceIn(0, 100)
+            onProgress(
+                AnalysisProgress(
+                    chapterId,
+                    STAGE_ANALYZING,
+                    initialPercent,
+                    completedPages,
+                    pages.size,
+                ),
+            )
             val resolvedHeights = mutableMapOf<Int, Int>()
             for (page in pages) {
                 currentCoroutineContext().ensureActive()
                 val (_, resolvedH) = resolveDimensions(page.originalPath, page.width, page.height)
                 resolvedHeights[page.index] = resolvedH
+                if (page.index in skippedIndices) continue
                 analyzePageInternal(
                     chapterId = chapterId,
                     pagePath = page.originalPath,
@@ -808,6 +855,10 @@ class ChapterAnalysisRepository @Inject constructor(
                     pageHeightInput = resolvedH,
                     trace = trace,
                 )
+                // Eksik dosya "başarılı" sayılmaz: yalnız var olan sayfa işaretlenir.
+                if (File(page.originalPath).isFile) {
+                    store?.markDone(page.originalPath, LocalStageProgressStore.STAGE_ANALYZE)
+                }
                 completedPages += 1
                 val percent = (completedPages * 100 / pages.size).coerceIn(0, 100)
                 onProgress(
@@ -841,6 +892,21 @@ class ChapterAnalysisRepository @Inject constructor(
         } finally {
             withContext(NonCancellable) { analysisTrace.endRun(trace) }
         }
+    }
+
+    /**
+     * Bölümde [stage] ("analyze" / "translate") için tamamlanan sayfa sayısı.
+     * Kullanıcı "Devam et (X/Y)" ipucu ve ilerleme sayacı bunu kullanır.
+     */
+    suspend fun getStageProgressSummary(
+        chapterId: Long,
+        stage: String = LocalStageProgressStore.STAGE_ANALYZE,
+    ): Pair<Int, Int> {
+        val pages = pageDao.getByChapter(chapterId)
+        if (pages.isEmpty()) return 0 to 0
+        val store = localStageProgressStore ?: return 0 to pages.size
+        val done = pages.count { page -> store.isDone(page.originalPath, stage) }
+        return done to pages.size
     }
 
     override suspend fun analyzePage(

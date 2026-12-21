@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +41,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -193,6 +195,12 @@ fun DownloadsLibraryScreen(
                         "İptal edildi (${notice.completed}/${notice.total} sayfa kaydedildi)"
                     } else {
                         "İptal edildi"
+                    }
+                is LibraryNotice.WorkPaused ->
+                    if (notice.total > 0) {
+                        "Duraklatıldı (${notice.completed}/${notice.total} sayfa kaydedildi)"
+                    } else {
+                        "Duraklatıldı"
                     }
             },
         )
@@ -441,6 +449,9 @@ fun DownloadsLibraryScreen(
                                     onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
                                     onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
                                     onCancelChapterWork = { viewModel.cancelChapterWork(chapter.id) },
+                                    onPauseChapterWork = { viewModel.pauseChapterWork(chapter.id) },
+                                    onResumeChapterWork = { viewModel.resumeChapterWork(chapter.id) },
+                                    partialProgress = state.partialProgress[chapter.id],
                                     onSmartStitchChapter = { viewModel.restitchChapter(chapter.id) },
                                     onRename = { chapterRenameTarget = chapter },
                                     onMove = { chapterMoveTarget = chapter },
@@ -925,6 +936,9 @@ private fun ChapterRow(
     onClearChapterTranslation: () -> Unit = {},
     onClearChapterDetection: () -> Unit = {},
     onCancelChapterWork: () -> Unit = {},
+    onPauseChapterWork: () -> Unit = {},
+    onResumeChapterWork: () -> Unit = {},
+    partialProgress: ChapterStageProgress? = null,
     onSmartStitchChapter: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -940,6 +954,8 @@ private fun ChapterRow(
     val badge = chapterBadge(chapter.status, queueEntry)
     val badgeDetail = badge?.detail
     val badgePercent = badge?.percent
+    val isActiveOperation = badge?.tone == ChapterBadgeTone.ACTIVE
+    val isPausedOperation = badge?.tone == ChapterBadgeTone.PAUSED
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -999,7 +1015,7 @@ private fun ChapterRow(
                     )
                     badge?.let { ChapterStatusBadge(it) }
                 }
-                if (badgePercent != null && badge?.tone == ChapterBadgeTone.ACTIVE) {
+                if (badgePercent != null && (isActiveOperation || isPausedOperation)) {
                     LinearProgressIndicator(
                         progress = { badgePercent / 100f },
                         modifier = Modifier
@@ -1007,18 +1023,66 @@ private fun ChapterRow(
                             .padding(top = 4.dp),
                     )
                 }
-                if (badge?.tone == ChapterBadgeTone.ACTIVE) {
+                if (isActiveOperation) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onPauseChapterWork,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text("Duraklat")
+                        }
+                        TextButton(
+                            onClick = onCancelChapterWork,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "İptal",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("İptal")
+                        }
+                    }
+                } else if (isPausedOperation) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = onResumeChapterWork,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Devam et")
+                        }
+                        TextButton(
+                            onClick = onCancelChapterWork,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "İptal",
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("İptal")
+                        }
+                    }
+                } else if (partialProgress != null) {
                     TextButton(
-                        onClick = onCancelChapterWork,
+                        onClick = onResumeChapterWork,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "İptal",
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("İptal")
+                        Text("Devam et (${partialProgress.completed}/${partialProgress.total})")
                     }
                 }
                 if (badgeDetail != null) {
@@ -1054,7 +1118,7 @@ private fun ChapterRow(
         ChapterActionsSheet(
             chapter = chapter,
             status = badge?.let { ChapterActionsStatus(label = it.label, tone = it.tone) },
-            activeOperation = badge?.tone == ChapterBadgeTone.ACTIVE,
+            activeOperation = isActiveOperation || isPausedOperation,
             koharuBridgeEnabled = koharuBridgeEnabled,
             onCancelOperation = onCancelChapterWork,
             onDismiss = { menuOpen = false },
@@ -1102,12 +1166,14 @@ private fun ChapterRow(
 private fun ChapterStatusBadge(badge: ChapterBadge) {
     val container = when (badge.tone) {
         ChapterBadgeTone.ACTIVE -> MaterialTheme.colorScheme.primaryContainer
+        ChapterBadgeTone.PAUSED -> MaterialTheme.colorScheme.tertiaryContainer
         ChapterBadgeTone.DONE -> MaterialTheme.colorScheme.secondaryContainer
         ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.errorContainer
         ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.surfaceVariant
     }
     val content = when (badge.tone) {
         ChapterBadgeTone.ACTIVE -> MaterialTheme.colorScheme.onPrimaryContainer
+        ChapterBadgeTone.PAUSED -> MaterialTheme.colorScheme.onTertiaryContainer
         ChapterBadgeTone.DONE -> MaterialTheme.colorScheme.onSecondaryContainer
         ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.onErrorContainer
         ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1116,8 +1182,12 @@ private fun ChapterStatusBadge(badge: ChapterBadge) {
         Text(
             text = buildString {
                 append(badge.label)
-                badge.percent?.let { append(" %").append(it) }
-                badge.pageProgressText?.let { append(" (").append(it).append(")") }
+                if (badge.tone == ChapterBadgeTone.PAUSED) {
+                    badge.pageProgressText?.let { append(" · ").append(it) }
+                } else {
+                    badge.percent?.let { append(" %").append(it) }
+                    badge.pageProgressText?.let { append(" (").append(it).append(")") }
+                }
             },
             style = MaterialTheme.typography.labelSmall,
             color = content,
