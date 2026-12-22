@@ -1,6 +1,7 @@
 package com.example.panelceviri.ml.render
 
 import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.render.CleanMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -38,49 +39,65 @@ class LowContrastTextMaskTest {
         assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                enclosedRegion = false,
+                hasBubbleRegion = false,
                 artworkRatio = 0.12f,
                 nearRatio = 0.95f,
+                coreMethod = CleanMethod.SOLID,
             ),
         )
         assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                enclosedRegion = false,
+                hasBubbleRegion = false,
                 artworkRatio = 0.0f,
                 nearRatio = 0.79f,
+                coreMethod = CleanMethod.SOLID,
             ),
         )
         assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                enclosedRegion = false,
+                hasBubbleRegion = false,
                 artworkRatio = 0.40f,
                 nearRatio = 0.95f,
+                coreMethod = CleanMethod.SOLID,
             ),
         )
-        assertFalse(
+        assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                enclosedRegion = false,
+                hasBubbleRegion = false,
                 artworkRatio = 0.05f,
                 nearRatio = 0.90f,
+                coreMethod = CleanMethod.TELEA,
             ),
         )
         assertFalse(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                enclosedRegion = true,
+                hasBubbleRegion = false,
+                artworkRatio = 0.05f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.SOLID,
+            ),
+        )
+        assertFalse(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
                 artworkRatio = 0.40f,
                 nearRatio = 0.20f,
+                coreMethod = CleanMethod.TELEA,
+                enclosedRegion = true,
             ),
         )
         assertFalse(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = false,
-                enclosedRegion = false,
+                hasBubbleRegion = false,
                 artworkRatio = 0.40f,
                 nearRatio = 0.20f,
+                coreMethod = CleanMethod.SOLID,
             ),
         )
     }

@@ -53,4 +53,112 @@ class OpenCvInpainterTest {
         assertNull(cache.take("a"))
         assertEquals(0, cache.size())
     }
+
+    @Test
+    fun `free text hasBubbleRegion false is enclosedRegion true olsa da LaMa adayi`() {
+        assertTrue(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = false,
+                artworkRatio = 0.12f,
+                nearRatio = 0.95f,
+                coreMethod = CleanMethod.SOLID,
+                enclosedRegion = true,
+            ),
+        )
+        assertTrue(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = false,
+                artworkRatio = 0.0f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.TELEA,
+                enclosedRegion = true,
+            ),
+        )
+        assertTrue(
+            !isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
+                artworkRatio = 0.40f,
+                nearRatio = 0.10f,
+                coreMethod = CleanMethod.TELEA,
+                enclosedRegion = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `buildAiMask free text kucuk kutuda tum padli kutu alanini maskeler`() {
+        val width = 120
+        val height = 100
+        val workRect = BubbleBox(0, 0, width, height)
+        val bubbleBox = BubbleBox(30, 20, 90, 80)
+        val base = BooleanArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            // Baloncuk kutusunun ~%10'u: eski %5 esigi asiliyor, yeni kural yine tam kutu istemeli.
+            x in 30 until 36 && y in 20 until 80
+        }
+        assertTrue(base.count { it } > (60 * 60) / 20)
+        val wall = BooleanArray(width * height) { true }
+
+        val mask = finalizeAiMask(
+            base = base,
+            width = width,
+            height = height,
+            bubbleBox = bubbleBox,
+            coreMaskCount = base.count { it },
+            coreWallMask = wall,
+            coreBubbleRect = bubbleBox,
+            coreIsBubbleType = false,
+            coreEnclosedRegion = true,
+            coreArtworkRatio = 0.40f,
+            hasRestrictedMask = true,
+            isFreeTextOrSfx = true,
+            hasBubbleRegion = false,
+            workRect = workRect,
+            pageWidth = 200,
+            pageHeight = 200,
+        )
+
+        assertTrue(mask[16 * width + 26])
+        assertTrue(mask[83 * width + 93])
+        assertTrue(!mask[15 * width + 26])
+        assertTrue(!mask[84 * width + 93])
+        assertTrue(!mask[16 * width + 25])
+        assertTrue(!mask[16 * width + 94])
+        assertEquals((94 - 26) * (84 - 16), mask.count { it })
+    }
+
+    @Test
+    fun `kucuk kutu orani under 40 percent tam kutu maskesini tetikler`() {
+        assertTrue(
+            shouldMaskFullFreeTextBox(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = false,
+                bubbleBox = BubbleBox(0, 0, 60, 66),
+                pageWidth = 100,
+                pageHeight = 100,
+            ),
+        )
+        assertTrue(
+            !shouldMaskFullFreeTextBox(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = false,
+                bubbleBox = BubbleBox(0, 0, 60, 67),
+                pageWidth = 100,
+                pageHeight = 100,
+            ),
+        )
+        assertTrue(
+            !shouldMaskFullFreeTextBox(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
+                bubbleBox = BubbleBox(0, 0, 60, 66),
+                pageWidth = 100,
+                pageHeight = 100,
+            ),
+        )
+    }
 }

@@ -115,13 +115,14 @@ class OpenCvInpainter @Inject constructor(
                         com.example.panelceviri.data.analysis.DetectionSettingsStore
                             .PERFORMANCE_BATTERY_SAVER
                     // TELEA seçildiyse veya FREE_TEXT/SFX kapalı bölge değilse AI onarım denenir.
-                    val aiEligible = core.method == CleanMethod.TELEA ||
-                        isFreeTextLamaEligible(
-                            isFreeTextOrSfx = isFreeTextOrSfx,
-                            enclosedRegion = core.enclosedRegion,
-                            artworkRatio = core.artworkRatio,
-                            nearRatio = core.nearRatio,
-                        )
+                    val aiEligible = isFreeTextLamaEligible(
+                        isFreeTextOrSfx = isFreeTextOrSfx,
+                        hasBubbleRegion = bubble.hasBubbleRegion,
+                        artworkRatio = core.artworkRatio,
+                        nearRatio = core.nearRatio,
+                        coreMethod = core.method,
+                        enclosedRegion = core.enclosedRegion,
+                    )
                     val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
                         val mask = buildAiMask(
                             crop = workCrop,
@@ -278,6 +279,8 @@ class OpenCvInpainter @Inject constructor(
      * LaMa maskesi: mümkünse DBNet harf bölgesi (baloncuk dikdörtgeni + pay ile
      * kesilir), boşsa çekirdek maskesi; FREE_TEXT/SFX'te kapalı bölge yoksa
      * DBNet ile çekirdek maskesi birleştirilir. ~4 px genişletilir ama duvar korunur.
+     * Küçük FREE_TEXT/SFX kutusunda (sayfa alanının %40 altı) duvar korunmaz ve
+     * tüm padli kutu maskelenir (global kural).
      */
     private suspend fun buildAiMask(
         crop: Bitmap,
@@ -301,42 +304,28 @@ class OpenCvInpainter @Inject constructor(
         val hasRestricted = restricted != null && restricted.any { it }
         // Serbest metin/SFX kutusunda korunacak baloncuk siyah çerçevesi yoktur:
         // DBNet satırları çekirdek maskesiyle birleştirilir, duvar maskesi geçirilmez.
-        val freeForm = !core.isBubbleType && !core.enclosedRegion
         val base = when {
             hasRestricted -> BooleanArray(width * height) { restricted!![it] || core.mask[it] }
             else -> core.mask.copyOf()
         }
-        // Çekirdek hiç harf bulamadıysa duvar maskesi harfleri engellemesin.
-        val wall = when {
-            freeForm -> null
-            core.maskCount == 0 && hasRestricted -> null
-            else -> core.wallMask
-        }
-        val fallbackBox = paddedBubbleBoxInCrop(
+        return finalizeAiMask(
+            base = base,
+            width = width,
+            height = height,
             bubbleBox = bubble.box,
+            coreMaskCount = core.maskCount,
+            coreWallMask = core.wallMask,
+            coreBubbleRect = core.bubbleRect,
+            coreIsBubbleType = core.isBubbleType,
+            coreEnclosedRegion = core.enclosedRegion,
+            coreArtworkRatio = core.artworkRatio,
+            hasRestrictedMask = hasRestricted,
+            isFreeTextOrSfx = isFreeTextOrSfx,
+            hasBubbleRegion = bubble.hasBubbleRegion,
             workRect = workRect,
             pageWidth = pageWidth,
             pageHeight = pageHeight,
-            cropWidth = width,
-            cropHeight = height,
-            padPx = AI_MASK_FALLBACK_PAD_PX,
         )
-        val covered = ensureAiMaskCoverage(
-            mask = base,
-            width = width,
-            height = height,
-            coverageBox = core.bubbleRect,
-            fallbackBox = fallbackBox,
-        )
-        if (covered !== base) {
-            return LamaInpaintEngine.dilateMaskKeepWall(covered, wall, width, height, radius = 0)
-        }
-        // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
-        // harf konturları kalmasın diye 7 px genişletilir (global).
-        // Çizim üstü (gerçek çizim oranı yüksek) veya kapalı olmayan kutuda kalın
-        // beyaz harf konturu tamamen maske içinde kalsın: LaMa beyazı değil dokuyu uzatsın.
-        val radius = if (!core.enclosedRegion || core.artworkRatio >= 0.20f) 8 else 4
-        return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = radius)
     }
 
     private fun inpaintTelea(crop: Bitmap, mask: BooleanArray, width: Int, height: Int): IntArray? {
@@ -394,18 +383,24 @@ internal const val AI_MASK_MIN_AREA_RATIO = 0.05f
 internal const val AI_MASK_FALLBACK_PAD_PX = 4
 internal const val FREE_TEXT_LAMA_MIN_ARTWORK_RATIO = 0.12f
 internal const val FREE_TEXT_LAMA_MAX_NEAR_RATIO = 0.80f
+internal const val FREE_TEXT_FULL_BOX_MAX_AREA_PERCENT = 40L
 
 /**
- * FREE_TEXT/SFX'te kapali bolge degilse ve kutu ici cizim orani yuksek ya da
- * baskin zemine yakinlik dusukse SOLID yerine LaMa onarimi zorlanir.
+ * FREE_TEXT/SFX kutusunda baloncuk bölgesi yoksa [enclosedRegion] kapısı
+ * uygulanmaz; kutu içi çizim oranı yüksekse, baskın zemine yakınlık düşükse
+ * veya çekirdek TELEA dediyse SOLID yerine LaMa onarımı zorlanır.
  */
 internal fun isFreeTextLamaEligible(
     isFreeTextOrSfx: Boolean,
-    enclosedRegion: Boolean,
+    hasBubbleRegion: Boolean,
     artworkRatio: Float,
     nearRatio: Float,
-): Boolean = isFreeTextOrSfx && !enclosedRegion &&
-    (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO || nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO)
+    coreMethod: CleanMethod,
+    @Suppress("UNUSED_PARAMETER") enclosedRegion: Boolean = false,
+): Boolean = isFreeTextOrSfx && !hasBubbleRegion &&
+    (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO ||
+        nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO ||
+        coreMethod == CleanMethod.TELEA)
 
 /**
  * Baloncuk kutusunu sayfa sinirlarina kenetleyip +[padPx] ile genisletir ve
@@ -432,6 +427,117 @@ internal fun paddedBubbleBoxInCrop(
     val right = (pageRight - workRect.left).coerceIn(0, cropWidth)
     val bottom = (pageBottom - workRect.top).coerceIn(0, cropHeight)
     return if (right > left && bottom > top) BubbleBox(left, top, right, bottom) else BubbleBox(0, 0, 0, 0)
+}
+
+/**
+ * FREE_TEXT/SFX kutusunun alanı sayfa alanının %40'ından küçükse (ve baloncuk
+ * bölgesi yoksa) tam padli kutu maskesi uygulanır. Saf; JVM'de test edilir.
+ */
+internal fun shouldMaskFullFreeTextBox(
+    isFreeTextOrSfx: Boolean,
+    hasBubbleRegion: Boolean,
+    bubbleBox: BubbleBox,
+    pageWidth: Int,
+    pageHeight: Int,
+): Boolean {
+    if (!isFreeTextOrSfx || hasBubbleRegion) return false
+    val pageArea = pageWidth.toLong() * pageHeight.toLong()
+    if (pageArea <= 0L) return false
+    val boxWidth = (bubbleBox.right - bubbleBox.left).coerceAtLeast(0).toLong()
+    val boxHeight = (bubbleBox.bottom - bubbleBox.top).coerceAtLeast(0).toLong()
+    return boxWidth * boxHeight * 100L < pageArea * FREE_TEXT_FULL_BOX_MAX_AREA_PERCENT
+}
+
+/**
+ * [mask] ile [box] dikdörtgeninin birleşimini döndürür; kutu dışındaki mevcut
+ * maskeyi korur. Saf; JVM'de test edilir.
+ */
+internal fun unionMaskWithBox(
+    mask: BooleanArray,
+    width: Int,
+    height: Int,
+    box: BubbleBox,
+): BooleanArray {
+    if (width <= 0 || height <= 0 || mask.size != width * height) return mask
+    val out = mask.copyOf()
+    val left = box.left.coerceIn(0, width)
+    val top = box.top.coerceIn(0, height)
+    val right = box.right.coerceIn(left, width)
+    val bottom = box.bottom.coerceIn(top, height)
+    for (y in top until bottom) {
+        val row = y * width
+        for (x in left until right) out[row + x] = true
+    }
+    return out
+}
+
+/**
+ * `buildAiMask` son kararı: küçük FREE_TEXT/SFX kutusunda duvar korunmaz ve
+ * tam padli kutu maskesi DBNet/çekirdek maskesiyle birleştirilir; aksi halde
+ * mevcut %5 kapsama yedeği ve dilatasyon uygulanır. Saf; JVM'de test edilir.
+ */
+internal fun finalizeAiMask(
+    base: BooleanArray,
+    width: Int,
+    height: Int,
+    bubbleBox: BubbleBox,
+    coreMaskCount: Int,
+    coreWallMask: BooleanArray?,
+    coreBubbleRect: BubbleBox,
+    coreIsBubbleType: Boolean,
+    coreEnclosedRegion: Boolean,
+    coreArtworkRatio: Float,
+    hasRestrictedMask: Boolean,
+    isFreeTextOrSfx: Boolean,
+    hasBubbleRegion: Boolean,
+    workRect: BubbleBox,
+    pageWidth: Int,
+    pageHeight: Int,
+): BooleanArray {
+    val fullBoxFreeText = shouldMaskFullFreeTextBox(
+        isFreeTextOrSfx = isFreeTextOrSfx,
+        hasBubbleRegion = hasBubbleRegion,
+        bubbleBox = bubbleBox,
+        pageWidth = pageWidth,
+        pageHeight = pageHeight,
+    )
+    // Serbest metin/SFX kutusunda korunacak baloncuk siyah çerçevesi yoktur.
+    val freeForm = !coreIsBubbleType && !coreEnclosedRegion
+    val wall = when {
+        fullBoxFreeText -> null
+        freeForm -> null
+        coreMaskCount == 0 && hasRestrictedMask -> null
+        else -> coreWallMask
+    }
+    val fallbackBox = paddedBubbleBoxInCrop(
+        bubbleBox = bubbleBox,
+        workRect = workRect,
+        pageWidth = pageWidth,
+        pageHeight = pageHeight,
+        cropWidth = width,
+        cropHeight = height,
+        padPx = AI_MASK_FALLBACK_PAD_PX,
+    )
+    if (fullBoxFreeText) {
+        // Duvar yok: tam padli kutu DBNet/çekirdek maskesiyle birleştirilir.
+        return unionMaskWithBox(base, width, height, fallbackBox)
+    }
+    val covered = ensureAiMaskCoverage(
+        mask = base,
+        width = width,
+        height = height,
+        coverageBox = coreBubbleRect,
+        fallbackBox = fallbackBox,
+    )
+    if (covered !== base) {
+        return LamaInpaintEngine.dilateMaskKeepWall(covered, wall, width, height, radius = 0)
+    }
+    // Kapalı baloncukta 4 px yeter; çizim üstü serbest metinde kalın beyaz/siyah
+    // harf konturları kalmasın diye 7 px genişletilir (global).
+    // Çizim üstü (gerçek çizim oranı yüksek) veya kapalı olmayan kutuda kalın
+    // beyaz harf konturu tamamen maske içinde kalsın: LaMa beyazı değil dokuyu uzatsın.
+    val radius = if (!coreEnclosedRegion || coreArtworkRatio >= 0.20f) 8 else 4
+    return LamaInpaintEngine.dilateMaskKeepWall(base, wall, width, height, radius = radius)
 }
 
 /**
