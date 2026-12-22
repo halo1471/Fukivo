@@ -98,6 +98,7 @@ class LowContrastTextMaskTest {
                 artworkRatio = 0.40f,
                 nearRatio = 0.20f,
                 coreMethod = CleanMethod.SOLID,
+                enclosedRegion = true,
             ),
         )
     }

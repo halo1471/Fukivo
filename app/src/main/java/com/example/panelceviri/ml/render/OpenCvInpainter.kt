@@ -115,7 +115,13 @@ class OpenCvInpainter @Inject constructor(
                     val aiAllowed = performanceMode !=
                         com.example.panelceviri.data.analysis.DetectionSettingsStore
                             .PERFORMANCE_BATTERY_SAVER
-                    // TELEA seçildiyse veya FREE_TEXT/SFX kapalı bölge değilse AI onarım denenir.
+                    val fullBoxFreeText = shouldMaskFullFreeTextBox(
+                        isFreeTextOrSfx = isFreeTextOrSfx,
+                        hasBubbleRegion = bubble.hasBubbleRegion,
+                        bubbleBox = bubble.box,
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
+                    )
                     val aiEligible = isFreeTextLamaEligible(
                         isFreeTextOrSfx = isFreeTextOrSfx,
                         hasBubbleRegion = bubble.hasBubbleRegion,
@@ -123,6 +129,7 @@ class OpenCvInpainter @Inject constructor(
                         nearRatio = core.nearRatio,
                         coreMethod = core.method,
                         enclosedRegion = core.enclosedRegion,
+                        fullBoxFreeText = fullBoxFreeText,
                     )
                     // AI maskesi LaMa'ya olduğu kadar LaMa yokken TELEA güvenli maskesine de hizmet eder.
                     val aiMask = if (aiEligible) {
@@ -175,7 +182,9 @@ class OpenCvInpainter @Inject constructor(
                             resolvedMethod = CleanMethod.SOLID
                         }
                     } else {
-                        filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
+                        val solidMask = aiMask ?: core.mask
+                        filled = pixels.copyOf().also { fillSolid(it, solidMask, core.dominantBg) }
+                        usedMask = solidMask
                         resolvedMethod = CleanMethod.SOLID
                     }
                     CropBitmaps.logMaskDiagnostics(bubble, core, resolvedMethod)
@@ -340,6 +349,13 @@ class OpenCvInpainter @Inject constructor(
             hasRestricted -> BooleanArray(width * height) { restricted!![it] || core.mask[it] }
             else -> core.mask.copyOf()
         }
+        val fullBoxFreeText = shouldMaskFullFreeTextBox(
+            isFreeTextOrSfx = isFreeTextOrSfx,
+            hasBubbleRegion = bubble.hasBubbleRegion,
+            bubbleBox = bubble.box,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+        )
         val finalized = finalizeAiMask(
             base = base,
             width = width,
@@ -358,11 +374,11 @@ class OpenCvInpainter @Inject constructor(
             pageWidth = pageWidth,
             pageHeight = pageHeight,
         )
-        val freeForm = !core.isBubbleType && !core.enclosedRegion
-        val applyHaloAbsorb = lamaWillRun &&
-            !freeForm &&
-            (core.artworkRatio >= 0.15f || core.method == CleanMethod.TELEA)
-        if (!applyHaloAbsorb) return finalized
+        val applyHaloAbsorb = shouldAbsorbWhiteHalo(
+            lamaWillRun = lamaWillRun,
+            enclosedRegion = core.enclosedRegion,
+            artworkRatio = core.artworkRatio,
+        )
         val limitBox = paddedBubbleBoxInCrop(
             bubbleBox = bubble.box,
             workRect = workRect,
@@ -372,14 +388,15 @@ class OpenCvInpainter @Inject constructor(
             cropHeight = height,
             padPx = 8,
         )
-        return absorbWhiteHaloIntoMask(
+        return finalizeAiMaskWithHalo(
+            finalizedMask = finalized,
             pixels = pixels,
-            mask = finalized,
-            wall = core.wallMask,
+            wall = if (fullBoxFreeText) null else core.wallMask,
             width = width,
             height = height,
             limitBox = limitBox,
-            maxSteps = 10,
+            fullBoxFreeText = fullBoxFreeText,
+            shouldAbsorbHalo = applyHaloAbsorb,
         )
     }
 
@@ -451,10 +468,9 @@ internal const val FREE_TEXT_LAMA_MAX_NEAR_RATIO = 0.80f
 internal const val FREE_TEXT_FULL_BOX_MAX_AREA_PERCENT = 40L
 
 /**
- * FREE_TEXT/SFX kutusunda [enclosedRegion] ve [hasBubbleRegion] kapısı
- * uygulanmaz (cihazda FREE_TEXT/SFX için de true gelebilir; tip ayrımı esastır);
- * kutu içi çizim oranı yüksekse, baskın zemine yakınlık düşükse veya çekirdek
- * TELEA dediyse SOLID yerine LaMa onarımı zorlanır.
+ * Açık çizim üstü kutularında %15 artwork oranı tek-renk nearRatio kapısını
+ * aşarak BUBBLE dahil LaMa adayına girer. FREE_TEXT/SFX için mevcut ek
+ * artwork/near/method kapıları korunur.
  */
 internal fun isFreeTextLamaEligible(
     isFreeTextOrSfx: Boolean,
@@ -462,11 +478,14 @@ internal fun isFreeTextLamaEligible(
     artworkRatio: Float,
     nearRatio: Float,
     coreMethod: CleanMethod,
-    @Suppress("UNUSED_PARAMETER") enclosedRegion: Boolean = false,
-): Boolean = isFreeTextOrSfx &&
-    (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO ||
-        nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO ||
-        coreMethod == CleanMethod.TELEA)
+    enclosedRegion: Boolean = false,
+    fullBoxFreeText: Boolean = false,
+): Boolean = fullBoxFreeText || (!enclosedRegion &&
+    artworkRatio >= InpaintPixelCore.OPEN_ARTWORK_LAMA_MIN_RATIO) ||
+    (isFreeTextOrSfx &&
+        (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO ||
+            nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO ||
+            coreMethod == CleanMethod.TELEA))
 
 /**
  * Baloncuk kutusunu sayfa sinirlarina kenetleyip +[padPx] ile genisletir ve
@@ -558,11 +577,39 @@ internal fun resolveInpaintTargetRect(
     return if (fullBoxFreeText || squeezed) bubbleBox else coreTargetRect
 }
 
-/**
- * Mevcut maskeden başlayarak [limitBox] içindeki parlak nötr beyaz haleleri
- * en fazla [maxSteps] px derinliğe kadar maskeye emer; ardından [wall]
- * piksellerini koruyarak 3 px genişletir. Saf; JVM'de test edilir.
- */
+/** Açık artwork'te LaMa çalışıyorsa halo emilir; kapalı alan ve düşük oran SOLID kalır. */
+internal fun shouldAbsorbWhiteHalo(
+    lamaWillRun: Boolean,
+    enclosedRegion: Boolean,
+    artworkRatio: Float,
+): Boolean = lamaWillRun && !enclosedRegion &&
+    artworkRatio >= InpaintPixelCore.OPEN_ARTWORK_LAMA_MIN_RATIO
+
+/** Full-box FREE_TEXT mask bypasses halo/wall processing and stays LaMa's exact mask. */
+internal fun finalizeAiMaskWithHalo(
+    finalizedMask: BooleanArray,
+    pixels: IntArray,
+    wall: BooleanArray?,
+    width: Int,
+    height: Int,
+    limitBox: BubbleBox,
+    fullBoxFreeText: Boolean,
+    shouldAbsorbHalo: Boolean,
+): BooleanArray {
+    if (fullBoxFreeText) return finalizedMask
+    if (!shouldAbsorbHalo) return finalizedMask
+    return absorbWhiteHaloIntoMask(
+        pixels = pixels,
+        mask = finalizedMask,
+        wall = wall,
+        width = width,
+        height = height,
+        limitBox = limitBox,
+        maxSteps = 10,
+    )
+}
+
+/** Absorbs bright neutral halo inside [limitBox] up to [maxSteps] px deep, then dilates 3 px while preserving [wall]. */
 internal fun absorbWhiteHaloIntoMask(
     pixels: IntArray,
     mask: BooleanArray,

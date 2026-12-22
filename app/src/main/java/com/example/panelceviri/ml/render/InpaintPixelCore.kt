@@ -94,6 +94,9 @@ object InpaintPixelCore {
     /** Baskın zemin oranı bunun altındaysa SOLID güvenli değildir (LaMa adayı). */
     const val MIN_NEAR_RATIO = 0.58f
 
+    /** Açık konturlu çizim üstü kutularında tek renk kapısını aşan çizim oranı. */
+    const val OPEN_ARTWORK_LAMA_MIN_RATIO = 0.15f
+
     /** Çizim oranı bunun üstündeyse SOLID yerine LaMa adayına yönlendir. */
     const val MAX_ARTWORK_RATIO = 0.22f
 
@@ -1617,6 +1620,10 @@ object InpaintPixelCore {
             val artworkRatio = artworkCount.toFloat() / totalPixels.toFloat()
             counters?.nearRatio = nearRatio
             counters?.artworkRatio = artworkRatio
+            // Açık kutudaki çizim, beyaz hale nearRatio'yu şişirse bile LaMa ister.
+            if (!enclosedRegion && artworkRatio >= OPEN_ARTWORK_LAMA_MIN_RATIO) {
+                return CleanMethod.TELEA
+            }
             // Saf tek renk (%68+) zemin: parlak renkli yazı çizim sayılmaz, SOLID kalır.
             val singleColor = nearRatio >= SINGLE_COLOR_NEAR_RATIO
             if (nearRatio < MIN_NEAR_RATIO || (!singleColor && artworkRatio >= MAX_ARTWORK_RATIO)) {

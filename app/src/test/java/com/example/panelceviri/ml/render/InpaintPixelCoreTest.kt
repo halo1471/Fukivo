@@ -1178,6 +1178,62 @@ class InpaintPixelCoreTest {
     }
 
     @Test
+    fun `acik cizim beyaz zemin tek renk esigini asar ve kapali baloncuk hizli kalir`() {
+        val w = 100
+        val h = 100
+        val gray = 0xFF808080.toInt()
+        val openPixels = canvas(w, h, white)
+        for (y in 0 until h) {
+            for (x in 0 until 25) put(openPixels, w, x, y, gray)
+        }
+        val openCounters = InpaintPixelCore.MethodCounters()
+        val openMethod = InpaintPixelCore.resolveMethod(
+            forced = CleanMethod.AUTO,
+            pixels = openPixels,
+            width = w,
+            height = h,
+            rect = BubbleBox(0, 0, w, h),
+            dominantBg = white,
+            enclosedRegion = false,
+            isBubbleType = true,
+            counters = openCounters,
+        )
+        assertEquals(CleanMethod.TELEA, openMethod)
+        assertTrue(openCounters.nearRatio!! >= 0.68f)
+        assertTrue(openCounters.artworkRatio!! >= 0.15f)
+
+        val enclosedMethod = InpaintPixelCore.resolveMethod(
+            forced = CleanMethod.AUTO,
+            pixels = openPixels,
+            width = w,
+            height = h,
+            rect = BubbleBox(0, 0, w, h),
+            dominantBg = white,
+            enclosedRegion = true,
+            isBubbleType = true,
+        )
+        assertEquals(CleanMethod.SOLID, enclosedMethod)
+
+        val lowArtworkPixels = canvas(w, h, white)
+        for (y in 0 until h) {
+            for (x in 0 until 10) put(lowArtworkPixels, w, x, y, gray)
+        }
+        assertEquals(
+            CleanMethod.SOLID,
+            InpaintPixelCore.resolveMethod(
+                forced = CleanMethod.AUTO,
+                pixels = lowArtworkPixels,
+                width = w,
+                height = h,
+                rect = BubbleBox(0, 0, w, h),
+                dominantBg = white,
+                enclosedRegion = false,
+                isBubbleType = true,
+            ),
+        )
+    }
+
+    @Test
     fun `mor cizim uzerinde beyaz konturlu yazi TELEA`() {
         val w = 200
         val h = 100

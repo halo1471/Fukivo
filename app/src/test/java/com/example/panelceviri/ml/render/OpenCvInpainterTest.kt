@@ -99,6 +99,64 @@ class OpenCvInpainterTest {
     }
 
     @Test
+    fun `halo emme yalniz acik artwork LaMa maskesinde calisir`() {
+        assertTrue(shouldAbsorbWhiteHalo(lamaWillRun = true, enclosedRegion = false, artworkRatio = 0.15f))
+        assertTrue(shouldAbsorbWhiteHalo(lamaWillRun = true, enclosedRegion = false, artworkRatio = 0.40f))
+        assertTrue(!shouldAbsorbWhiteHalo(lamaWillRun = true, enclosedRegion = true, artworkRatio = 0.40f))
+        assertTrue(!shouldAbsorbWhiteHalo(lamaWillRun = true, enclosedRegion = false, artworkRatio = 0.149f))
+        assertTrue(!shouldAbsorbWhiteHalo(lamaWillRun = false, enclosedRegion = false, artworkRatio = 0.40f))
+    }
+
+    @Test
+    fun `hasBubbleRegion true olsa da tam kutu free text LaMa adayi olur`() {
+        assertTrue(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
+                artworkRatio = 0.05f,
+                nearRatio = 0.95f,
+                coreMethod = CleanMethod.SOLID,
+                enclosedRegion = true,
+                fullBoxFreeText = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `acik cizim LaMa adayi olur kapali veya dusuk artwork hizli kalir`() {
+        assertTrue(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = false,
+                hasBubbleRegion = false,
+                artworkRatio = 0.15f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.TELEA,
+                enclosedRegion = false,
+            ),
+        )
+        assertTrue(
+            !isFreeTextLamaEligible(
+                isFreeTextOrSfx = false,
+                hasBubbleRegion = true,
+                artworkRatio = 0.40f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.SOLID,
+                enclosedRegion = true,
+            ),
+        )
+        assertTrue(
+            !isFreeTextLamaEligible(
+                isFreeTextOrSfx = false,
+                hasBubbleRegion = false,
+                artworkRatio = 0.149f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.SOLID,
+                enclosedRegion = false,
+            ),
+        )
+    }
+
+    @Test
     fun `buildAiMask free text kucuk kutuda tum padli kutu alanini maskeler`() {
         val width = 120
         val height = 100
@@ -139,6 +197,47 @@ class OpenCvInpainterTest {
         assertTrue(!mask[16 * width + 25])
         assertTrue(!mask[16 * width + 94])
         assertEquals((94 - 26) * (84 - 16), mask.count { it })
+    }
+
+    @Test
+    fun `full box free text maskesi halo sonrasi wall tarafindan temizlenmez`() {
+        val width = 40
+        val height = 30
+        val bubbleBox = BubbleBox(10, 8, 30, 20)
+        val workRect = BubbleBox(0, 0, width, height)
+        val coreMask = BooleanArray(width * height)
+        val wall = BooleanArray(width * height) { true }
+        val fullBoxMask = finalizeAiMask(
+            base = coreMask,
+            width = width,
+            height = height,
+            bubbleBox = bubbleBox,
+            coreMaskCount = 0,
+            coreWallMask = wall,
+            coreBubbleRect = bubbleBox,
+            coreIsBubbleType = false,
+            coreEnclosedRegion = true,
+            coreArtworkRatio = 0.30f,
+            hasRestrictedMask = false,
+            isFreeTextOrSfx = true,
+            hasBubbleRegion = true,
+            workRect = workRect,
+            pageWidth = 40,
+            pageHeight = 30,
+        )
+        val pixels = IntArray(width * height) { 0xFF808080.toInt() }
+        val afterHalo = finalizeAiMaskWithHalo(
+            finalizedMask = fullBoxMask,
+            pixels = pixels,
+            wall = wall,
+            width = width,
+            height = height,
+            limitBox = BubbleBox(6, 4, 34, 24),
+            fullBoxFreeText = true,
+            shouldAbsorbHalo = true,
+        )
+
+        assertEquals(fullBoxMask.toList(), afterHalo.toList())
     }
 
     @Test
