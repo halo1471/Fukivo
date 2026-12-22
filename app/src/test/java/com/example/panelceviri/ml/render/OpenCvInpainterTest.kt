@@ -55,7 +55,7 @@ class OpenCvInpainterTest {
     }
 
     @Test
-    fun `free text hasBubbleRegion false is enclosedRegion true olsa da LaMa adayi`() {
+    fun `free text hasBubbleRegion true olsa da dokulu kutuda LaMa adayi`() {
         assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
@@ -69,7 +69,17 @@ class OpenCvInpainterTest {
         assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
-                hasBubbleRegion = false,
+                hasBubbleRegion = true,
+                artworkRatio = 0.12f,
+                nearRatio = 0.95f,
+                coreMethod = CleanMethod.SOLID,
+                enclosedRegion = true,
+            ),
+        )
+        assertTrue(
+            isFreeTextLamaEligible(
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
                 artworkRatio = 0.0f,
                 nearRatio = 0.90f,
                 coreMethod = CleanMethod.TELEA,
@@ -80,9 +90,9 @@ class OpenCvInpainterTest {
             !isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
                 hasBubbleRegion = true,
-                artworkRatio = 0.40f,
-                nearRatio = 0.10f,
-                coreMethod = CleanMethod.TELEA,
+                artworkRatio = 0.05f,
+                nearRatio = 0.90f,
+                coreMethod = CleanMethod.SOLID,
                 enclosedRegion = false,
             ),
         )
@@ -116,7 +126,7 @@ class OpenCvInpainterTest {
             coreArtworkRatio = 0.40f,
             hasRestrictedMask = true,
             isFreeTextOrSfx = true,
-            hasBubbleRegion = false,
+            hasBubbleRegion = true,
             workRect = workRect,
             pageWidth = 200,
             pageHeight = 200,
@@ -136,7 +146,7 @@ class OpenCvInpainterTest {
         assertTrue(
             shouldMaskFullFreeTextBox(
                 isFreeTextOrSfx = true,
-                hasBubbleRegion = false,
+                hasBubbleRegion = true,
                 bubbleBox = BubbleBox(0, 0, 60, 66),
                 pageWidth = 100,
                 pageHeight = 100,
@@ -145,7 +155,7 @@ class OpenCvInpainterTest {
         assertTrue(
             !shouldMaskFullFreeTextBox(
                 isFreeTextOrSfx = true,
-                hasBubbleRegion = false,
+                hasBubbleRegion = true,
                 bubbleBox = BubbleBox(0, 0, 60, 67),
                 pageWidth = 100,
                 pageHeight = 100,
@@ -153,7 +163,7 @@ class OpenCvInpainterTest {
         )
         assertTrue(
             !shouldMaskFullFreeTextBox(
-                isFreeTextOrSfx = true,
+                isFreeTextOrSfx = false,
                 hasBubbleRegion = true,
                 bubbleBox = BubbleBox(0, 0, 60, 66),
                 pageWidth = 100,

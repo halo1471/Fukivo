@@ -81,7 +81,7 @@ class LowContrastTextMaskTest {
                 coreMethod = CleanMethod.SOLID,
             ),
         )
-        assertFalse(
+        assertTrue(
             isFreeTextLamaEligible(
                 isFreeTextOrSfx = true,
                 hasBubbleRegion = true,

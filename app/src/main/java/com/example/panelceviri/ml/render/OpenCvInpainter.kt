@@ -15,6 +15,7 @@ import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.imgproc.Imgproc
 import org.opencv.photo.Photo
 
 /**
@@ -123,8 +124,24 @@ class OpenCvInpainter @Inject constructor(
                         coreMethod = core.method,
                         enclosedRegion = core.enclosedRegion,
                     )
+                    // AI maskesi LaMa'ya olduğu kadar LaMa yokken TELEA güvenli maskesine de hizmet eder.
+                    val aiMask = if (aiEligible) {
+                        buildAiMask(
+                            crop = workCrop,
+                            bubble = bubble,
+                            core = core,
+                            workRect = workRect,
+                            pageWidth = pageWidth,
+                            pageHeight = pageHeight,
+                            width = w,
+                            height = h,
+                            isFreeTextOrSfx = isFreeTextOrSfx,
+                        )
+                    } else {
+                        null
+                    }
                     val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
-                        val mask = buildAiMask(
+                        val mask = aiMask ?: buildAiMask(
                             crop = workCrop,
                             bubble = bubble,
                             core = core,
@@ -142,12 +159,14 @@ class OpenCvInpainter @Inject constructor(
                     if (lamaPixels != null) {
                         filled = lamaPixels
                         resolvedMethod = CleanMethod.LAMA
-                    } else if (core.method == CleanMethod.TELEA && ensureOpenCv()) {
-                        val telea = inpaintTelea(workCrop, core.mask, w, h)
+                    } else if ((core.method == CleanMethod.TELEA || aiEligible) && ensureOpenCv()) {
+                        val teleaMask = aiMask ?: core.mask
+                        val telea = inpaintTelea(workCrop, teleaMask, w, h)
                         if (telea != null) {
                             filled = telea
+                            usedMask = teleaMask
                         } else {
-                            filled = pixels.copyOf().also { fillSolid(it, core.mask, core.dominantBg) }
+                            filled = pixels.copyOf().also { fillSolid(it, teleaMask, core.dominantBg) }
                             resolvedMethod = CleanMethod.SOLID
                         }
                     } else {
@@ -329,32 +348,42 @@ class OpenCvInpainter @Inject constructor(
     }
 
     private fun inpaintTelea(crop: Bitmap, mask: BooleanArray, width: Int, height: Int): IntArray? {
+        var rgba: Mat? = null
         var src: Mat? = null
         var maskMat: Mat? = null
         var dst: Mat? = null
+        var outRgba: Mat? = null
         return try {
-            src = Mat(height, width, CvType.CV_8UC4)
-            Utils.bitmapToMat(crop, src)
+            rgba = Mat(height, width, CvType.CV_8UC4)
+            Utils.bitmapToMat(crop, rgba)
+            // OpenCV inpaint yalnız 1 veya 3 kanal kabul eder; 4 kanal cv::Exception üretir.
+            src = Mat(height, width, CvType.CV_8UC3)
+            Imgproc.cvtColor(rgba, src, Imgproc.COLOR_RGBA2RGB)
             maskMat = Mat(height, width, CvType.CV_8UC1)
             val maskBytes = ByteArray(width * height) { i -> if (mask[i]) 255.toByte() else 0 }
             maskMat.put(0, 0, maskBytes)
             dst = Mat()
             Photo.inpaint(src, maskMat, dst, TELEA_RADIUS, Photo.INPAINT_TELEA)
+            outRgba = Mat(height, width, CvType.CV_8UC4)
+            Imgproc.cvtColor(dst, outRgba, Imgproc.COLOR_RGB2RGBA)
             val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             try {
-                Utils.matToBitmap(dst, out)
+                Utils.matToBitmap(outRgba, out)
                 val pixels = IntArray(width * height)
                 out.getPixels(pixels, 0, width, 0, 0, width, height)
                 pixels
             } finally {
                 if (!out.isRecycled) out.recycle()
             }
-        } catch (_: Throwable) {
+        } catch (throwable: Throwable) {
+            android.util.Log.w("OpenCvInpainter", "TELEA inpaint başarısız", throwable)
             null
         } finally {
+            rgba?.release()
             src?.release()
             maskMat?.release()
             dst?.release()
+            outRgba?.release()
         }
     }
 
@@ -386,18 +415,19 @@ internal const val FREE_TEXT_LAMA_MAX_NEAR_RATIO = 0.80f
 internal const val FREE_TEXT_FULL_BOX_MAX_AREA_PERCENT = 40L
 
 /**
- * FREE_TEXT/SFX kutusunda baloncuk bölgesi yoksa [enclosedRegion] kapısı
- * uygulanmaz; kutu içi çizim oranı yüksekse, baskın zemine yakınlık düşükse
- * veya çekirdek TELEA dediyse SOLID yerine LaMa onarımı zorlanır.
+ * FREE_TEXT/SFX kutusunda [enclosedRegion] ve [hasBubbleRegion] kapısı
+ * uygulanmaz (cihazda FREE_TEXT/SFX için de true gelebilir; tip ayrımı esastır);
+ * kutu içi çizim oranı yüksekse, baskın zemine yakınlık düşükse veya çekirdek
+ * TELEA dediyse SOLID yerine LaMa onarımı zorlanır.
  */
 internal fun isFreeTextLamaEligible(
     isFreeTextOrSfx: Boolean,
-    hasBubbleRegion: Boolean,
+    @Suppress("UNUSED_PARAMETER") hasBubbleRegion: Boolean,
     artworkRatio: Float,
     nearRatio: Float,
     coreMethod: CleanMethod,
     @Suppress("UNUSED_PARAMETER") enclosedRegion: Boolean = false,
-): Boolean = isFreeTextOrSfx && !hasBubbleRegion &&
+): Boolean = isFreeTextOrSfx &&
     (artworkRatio >= FREE_TEXT_LAMA_MIN_ARTWORK_RATIO ||
         nearRatio < FREE_TEXT_LAMA_MAX_NEAR_RATIO ||
         coreMethod == CleanMethod.TELEA)
@@ -430,17 +460,18 @@ internal fun paddedBubbleBoxInCrop(
 }
 
 /**
- * FREE_TEXT/SFX kutusunun alanı sayfa alanının %40'ından küçükse (ve baloncuk
- * bölgesi yoksa) tam padli kutu maskesi uygulanır. Saf; JVM'de test edilir.
+ * FREE_TEXT/SFX kutusunun alanı sayfa alanının %40'ından küçükse (hasBubbleRegion
+ * cihazda true gelse bile tip ayrımı esastır) tam padli kutu maskesi uygulanır.
+ * Saf; JVM'de test edilir.
  */
 internal fun shouldMaskFullFreeTextBox(
     isFreeTextOrSfx: Boolean,
-    hasBubbleRegion: Boolean,
+    @Suppress("UNUSED_PARAMETER") hasBubbleRegion: Boolean,
     bubbleBox: BubbleBox,
     pageWidth: Int,
     pageHeight: Int,
 ): Boolean {
-    if (!isFreeTextOrSfx || hasBubbleRegion) return false
+    if (!isFreeTextOrSfx) return false
     val pageArea = pageWidth.toLong() * pageHeight.toLong()
     if (pageArea <= 0L) return false
     val boxWidth = (bubbleBox.right - bubbleBox.left).coerceAtLeast(0).toLong()
