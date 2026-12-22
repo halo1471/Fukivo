@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.example.panelceviri.data.analysis.TraceScope
 import com.example.panelceviri.data.analysis.TraceSession
+import com.example.panelceviri.data.local.DetectedBubbleDao
 import com.example.panelceviri.data.local.RenderPatchDao
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
+import com.example.panelceviri.domain.analysis.BubbleBox
+import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionSource
 import com.example.panelceviri.domain.render.BubbleShapeKind
@@ -21,8 +24,12 @@ import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
 import com.example.panelceviri.ml.typeset.TypesetResult
 import com.example.panelceviri.ml.typeset.Typesetter
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -49,6 +56,7 @@ class RenderPatchGenerator @Inject constructor(
     private val typesetter: Typesetter,
     private val cacheManager: RenderPatchCacheManager,
     private val patchDao: RenderPatchDao,
+    private val bubbleDao: DetectedBubbleDao,
     private val traceScope: TraceScope,
 ) {
 
@@ -189,20 +197,26 @@ class RenderPatchGenerator @Inject constructor(
         }
         val typeset = if (!text.isNullOrBlank()) {
             val pageScale = pageScaleFor(bubble.pagePath)
-            typesetter.layout(
-                TypesetInput(
-                    text = text,
-                    box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
-                    shape = inpainted.shape,
-                    manualFontSizeSp = fixedFontSizePx ?: bubble.manualFontSizeSp?.times(pageScale),
-                    allowShrinkBelowManual = fixedFontSizePx != null,
-                    font = settings.overlayFont,
-                    minFontSizeSp = settings.overlayMinFontSize * pageScale,
-                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
-                    applyEllipseShrink = applyEllipseShrinkFor(bubble),
-                    customFontPath = settings.customFontPath,
-                    pageScale = pageScale,
-                ),
+            val input = TypesetInput(
+                text = text,
+                box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
+                shape = inpainted.shape,
+                manualFontSizeSp = fixedFontSizePx ?: bubble.manualFontSizeSp?.times(pageScale),
+                allowShrinkBelowManual = fixedFontSizePx != null,
+                font = settings.overlayFont,
+                minFontSizeSp = settings.overlayMinFontSize * pageScale,
+                maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
+                applyEllipseShrink = applyEllipseShrinkFor(bubble),
+                customFontPath = settings.customFontPath,
+                pageScale = pageScale,
+            )
+            val initial = typesetter.layout(input)
+            maybeExpandTinyFreeTextLayout(
+                bubble = bubble,
+                input = input,
+                initial = initial,
+                cropRect = inpainted.cropRect,
+                allowAutoGrow = fixedFontSizePx == null && bubble.manualFontSizeSp == null,
             )
         } else {
             null
@@ -280,6 +294,40 @@ class RenderPatchGenerator @Inject constructor(
     private fun pageScaleFor(pagePath: String): Float {
         val pageWidthPx = runCatching { CropBitmaps.pageSize(pagePath)?.first }.getOrNull() ?: 1080
         return TypesetLayoutEngine.pageScaleFor(pageWidthPx)
+    }
+
+    private suspend fun maybeExpandTinyFreeTextLayout(
+        bubble: DetectedBubble,
+        input: TypesetInput,
+        initial: TypesetResult,
+        cropRect: BubbleBox,
+        allowAutoGrow: Boolean,
+    ): TypesetResult {
+        if (!needsTinyFreeTextExpansion(bubble, input, initial)) return initial
+        val (pageWidth, pageHeight) = CropBitmaps.pageSize(bubble.pagePath) ?: return initial
+        val neighbors = try {
+            bubbleDao.getByPage(bubble.pagePath)
+                .asSequence()
+                .filterNot { it.id == bubble.id }
+                .map { BubbleBox(it.left, it.top, it.right, it.bottom) }
+                .filter { it.intersectionWith(bubble.box) == null }
+                .toList()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return typesetWithTinyFreeTextExpansion(
+            typesetter = typesetter,
+            bubble = bubble,
+            input = input,
+            initial = initial,
+            cropRect = cropRect,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            neighborBoxes = neighbors,
+            allowAutoGrow = allowAutoGrow,
+        )
     }
 
     /**
@@ -413,30 +461,46 @@ class RenderPatchGenerator @Inject constructor(
         }
         val shape = inferShape(bubble)
         val applyEllipseShrink = applyEllipseShrinkFor(bubble)
+        var expandedFromDisk = false
         val typeset = if (!text.isNullOrBlank()) {
-            typesetter.layout(
-                TypesetInput(
-                    text = text,
-                    box = inverseInnerBox(existing.innerBox, shape, applyEllipseShrink),
-                    shape = shape,
-                    manualFontSizeSp = matchedTypeset ?: existing.fontSizeSp.takeIf { it > 0f },
-                    font = settings.overlayFont,
-                    minFontSizeSp = settings.overlayMinFontSize * pageScale,
-                    maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
-                    applyEllipseShrink = applyEllipseShrink,
-                    customFontPath = settings.customFontPath,
-                    pageScale = pageScale,
-                ),
+            val input = TypesetInput(
+                text = text,
+                box = inverseInnerBox(existing.innerBox, shape, applyEllipseShrink),
+                shape = shape,
+                manualFontSizeSp = matchedTypeset ?: existing.fontSizeSp.takeIf { it > 0f },
+                font = settings.overlayFont,
+                minFontSizeSp = settings.overlayMinFontSize * pageScale,
+                maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
+                applyEllipseShrink = applyEllipseShrink,
+                customFontPath = settings.customFontPath,
+                pageScale = pageScale,
             )
+            val initial = typesetter.layout(input)
+            maybeExpandTinyFreeTextLayout(
+                bubble = bubble,
+                input = input,
+                initial = initial,
+                cropRect = expectedCropRect,
+                allowAutoGrow = matchedTypeset == null && bubble.manualFontSizeSp == null,
+            ).also { expandedFromDisk = it !== initial }
         } else {
             null
+        }
+        val patch = if (typeset != null && expandedFromDisk) {
+            existing.copy(
+                innerBox = typeset.innerBox,
+                fontSizeSp = typeset.fontSizeSp,
+                isOverflow = typeset.isOverflow,
+            ).also { patchDao.upsert(RenderPatchEntity.fromDomain(it)) }
+        } else {
+            existing
         }
         val (textColor, strokeColor) = textStyleOf(
             bitmap,
             existing.cleanMethod == CleanMethod.LAMA || existing.cleanMethod == CleanMethod.TELEA,
         )
         return GeneratedPatch(
-            patch = existing,
+            patch = patch,
             patchBitmap = bitmap,
             maskBitmap = deriveMaskBitmap(bitmap),
             typeset = typeset,
@@ -604,3 +668,89 @@ class RenderPatchGenerator @Inject constructor(
     suspend fun patchesForPage(pagePath: String): List<RenderPatch> =
         patchDao.getByPage(pagePath).map { it.toDomain() }
 }
+
+/** Expands box around its center while staying inside crop/page bounds and clear of neighbors. */
+internal fun expandTinyFreeTextBox(
+    box: BubbleBox,
+    cropRect: BubbleBox,
+    pageWidth: Int,
+    pageHeight: Int,
+    neighborBoxes: List<BubbleBox>,
+    scaleFactor: Float = 1.30f,
+): BubbleBox {
+    if (pageWidth <= 0 || pageHeight <= 0) return box
+    val pageBounds = BubbleBox(0, 0, pageWidth, pageHeight)
+    val bounds = cropRect.intersectionWith(pageBounds) ?: return box.clampTo(pageWidth, pageHeight)
+    val original = box.intersectionWith(bounds) ?: return box.clampTo(pageWidth, pageHeight)
+    if (original.width <= 0 || original.height <= 0 ||
+        !scaleFactor.isFinite() || scaleFactor <= 1f
+    ) {
+        return original
+    }
+
+    val width = (original.width * scaleFactor).roundToInt().coerceIn(original.width, bounds.width)
+    val height = (original.height * scaleFactor).roundToInt().coerceIn(original.height, bounds.height)
+    var left = (original.centerX - width / 2f).roundToInt()
+        .coerceIn(bounds.left, bounds.right - width)
+    var top = (original.centerY - height / 2f).roundToInt()
+        .coerceIn(bounds.top, bounds.bottom - height)
+    var right = left + width
+    var bottom = top + height
+
+    for (neighbor in neighborBoxes) {
+        if (neighbor == box || neighbor.intersectionWith(box) != null) continue
+        when {
+            neighbor.right <= box.left -> left = max(left, min(box.left, neighbor.right + FREE_TEXT_NEIGHBOR_GAP_PX))
+            neighbor.left >= box.right -> right = min(right, max(box.right, neighbor.left - FREE_TEXT_NEIGHBOR_GAP_PX))
+        }
+        when {
+            neighbor.bottom <= box.top -> top = max(top, min(box.top, neighbor.bottom + FREE_TEXT_NEIGHBOR_GAP_PX))
+            neighbor.top >= box.bottom -> bottom = min(bottom, max(box.bottom, neighbor.top - FREE_TEXT_NEIGHBOR_GAP_PX))
+        }
+    }
+
+    return BubbleBox(left, top, right.coerceAtLeast(left), bottom.coerceAtLeast(top))
+}
+
+internal fun needsTinyFreeTextExpansion(
+    bubble: DetectedBubble,
+    input: TypesetInput,
+    result: TypesetResult,
+): Boolean = bubble.effectiveType == BubbleType.FREE_TEXT &&
+    !bubble.hasBubbleRegion &&
+    (result.fontSizeSp < 9.5f * input.pageScale || result.isOverflow)
+
+internal suspend fun typesetWithTinyFreeTextExpansion(
+    typesetter: Typesetter,
+    bubble: DetectedBubble,
+    input: TypesetInput,
+    initial: TypesetResult,
+    cropRect: BubbleBox,
+    pageWidth: Int,
+    pageHeight: Int,
+    neighborBoxes: List<BubbleBox>,
+    allowAutoGrow: Boolean,
+): TypesetResult {
+    if (!needsTinyFreeTextExpansion(bubble, input, initial)) return initial
+    val expandedBox = expandTinyFreeTextBox(
+        box = input.box,
+        cropRect = cropRect,
+        pageWidth = pageWidth,
+        pageHeight = pageHeight,
+        neighborBoxes = neighborBoxes,
+    )
+    if (expandedBox == input.box) return initial
+    val expanded = typesetter.layout(
+        input.copy(
+            box = expandedBox,
+            manualFontSizeSp = if (allowAutoGrow) null else input.manualFontSizeSp,
+        ),
+    )
+    return if (expanded.fontSizeSp > initial.fontSizeSp * 1.05f && !expanded.isOverflow) {
+        expanded
+    } else {
+        initial
+    }
+}
+
+private const val FREE_TEXT_NEIGHBOR_GAP_PX = 6

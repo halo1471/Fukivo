@@ -8,24 +8,29 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.panelceviri.data.analysis.TraceScope
 import com.example.panelceviri.data.local.PanelCeviriDatabase
 import com.example.panelceviri.data.local.entity.ChapterEntity
+import com.example.panelceviri.data.local.entity.DetectedBubbleEntity
 import com.example.panelceviri.data.local.entity.FolderEntity
 import com.example.panelceviri.data.local.entity.RenderPatchEntity
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
 import com.example.panelceviri.domain.analysis.DetectionSource
+import com.example.panelceviri.domain.render.BubbleShapeKind
 import com.example.panelceviri.domain.render.CleanMethod
 import com.example.panelceviri.domain.render.RenderPatch
 import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.ml.render.InpaintResult
 import com.example.panelceviri.ml.render.Inpainter
 import com.example.panelceviri.ml.typeset.FakeTypesetter
+import com.example.panelceviri.ml.typeset.TypesetInput
+import com.example.panelceviri.ml.typeset.TypesetLayoutEngine
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,6 +63,141 @@ class RenderPatchGeneratorDiskTest {
     @After
     fun tearDown() {
         if (::db.isInitialized) db.close()
+    }
+
+    @Test
+    fun `diskteki kucuk free text yamasinda expanded inner box ve punto kalici olur`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db.folderDao().insert(FolderEntity(id = 1L, parentId = null, name = "S", createdAt = 0L))
+        db.chapterDao().insert(
+            ChapterEntity(id = 1L, folderId = 1L, title = "B1", pageCount = 1, status = "ANALYZED", createdAt = 0L),
+        )
+
+        val dir = Files.createTempDirectory("disk-free-text-test").toFile()
+        val pageFile = File(dir, "page.png")
+        val page = Bitmap.createBitmap(800, 1403, Bitmap.Config.ARGB_8888)
+        page.eraseColor(Color.WHITE)
+        try {
+            FileOutputStream(pageFile).use { out ->
+                assertTrue(page.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            page.recycle()
+        }
+
+        val box = BubbleBox(300, 407, 469, 474)
+        val text = "Bana \"baba\" de, ben en güçlü babayım!"
+        val bubble = DetectedBubble(
+            id = "free-text",
+            chapterId = 1L,
+            pagePath = pageFile.absolutePath,
+            pageIndex = 0,
+            box = box,
+            type = BubbleType.FREE_TEXT,
+            detectionSource = DetectionSource.MANUAL,
+            translatedText = text,
+            hasBubbleRegion = false,
+        )
+        val neighbor = DetectedBubble(
+            id = "neighbor",
+            chapterId = 1L,
+            pagePath = pageFile.absolutePath,
+            pageIndex = 0,
+            box = BubbleBox(500, 380, 640, 510),
+            type = BubbleType.BUBBLE,
+            detectionSource = DetectionSource.MANUAL,
+            hasBubbleRegion = true,
+        )
+        db.detectedBubbleDao().insertAll(
+            listOf(bubble, neighbor).map(DetectedBubbleEntity::fromDomain),
+        )
+        val settings = TranslationSettings(translateFreeText = true)
+        val scale = TypesetLayoutEngine.pageScaleFor(800)
+        val firstTypeset = FakeTypesetter().layout(
+            TypesetInput(
+                text = text,
+                box = box,
+                shape = BubbleShapeKind.RECTANGLE,
+                minFontSizeSp = settings.overlayMinFontSize * scale,
+                maxFontSizeSp = 44f,
+                applyEllipseShrink = false,
+                pageScale = scale,
+            ),
+        )
+        assertTrue(firstTypeset.fontSizeSp < 9.5f * scale || firstTypeset.isOverflow)
+
+        val inputHash = RenderPatchCacheManager.inputHash(
+            pagePath = pageFile.absolutePath,
+            pageIndex = 0,
+            left = box.left,
+            top = box.top,
+            right = box.right,
+            bottom = box.bottom,
+            text = text,
+            cleanMethod = CleanMethod.SOLID.name,
+            manualFontSizeSp = null,
+            fontName = settings.overlayFont.name,
+            minFontSizeSp = settings.overlayMinFontSize,
+            maxFontSizeSp = settings.overlayMaxFontSize,
+        )
+        val cacheDirectory = File(dir, "cache").apply { mkdirs() }
+        val patchFile = File(cacheDirectory, "$inputHash.webp")
+        val cachedBitmap = Bitmap.createBitmap(193, 91, Bitmap.Config.ARGB_8888)
+        cachedBitmap.eraseColor(Color.WHITE)
+        try {
+            FileOutputStream(patchFile).use { out ->
+                assertTrue(cachedBitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+        } finally {
+            cachedBitmap.recycle()
+        }
+        val patchKey = RenderPatch.bubbleKey(bubble.id)
+        db.renderPatchDao().upsert(
+            RenderPatchEntity.fromDomain(
+                RenderPatch(
+                    patchKey = patchKey,
+                    chapterId = 1L,
+                    pagePath = pageFile.absolutePath,
+                    pageIndex = 0,
+                    box = box,
+                    innerBox = firstTypeset.innerBox,
+                    patchFilePath = patchFile.absolutePath,
+                    inputHash = inputHash,
+                    fontSizeSp = firstTypeset.fontSizeSp,
+                    isOverflow = firstTypeset.isOverflow,
+                    cleanMethod = CleanMethod.SOLID,
+                    updatedAt = 1L,
+                ),
+            ),
+        )
+
+        val inpainter = CountingInpainter()
+        val generator = RenderPatchGenerator(
+            inpainter = inpainter,
+            typesetter = FakeTypesetter(),
+            cacheManager = RenderPatchCacheManager(cacheDirectory),
+            patchDao = db.renderPatchDao(),
+            bubbleDao = db.detectedBubbleDao(),
+            traceScope = TraceScope(),
+        )
+        val generated = generator.generate(bubble, settings)
+
+        assertNotNull(generated)
+        assertEquals(0, inpainter.calls)
+        generated!!
+        assertTrue(generated.typeset!!.fontSizeSp > firstTypeset.fontSizeSp * 1.05f)
+        assertFalse(generated.typeset.isOverflow)
+        assertEquals(generated.typeset.innerBox, generated.patch.innerBox)
+        assertTrue(generated.typeset.clipRect.right <= neighbor.box.left - 6)
+        assertEquals(
+            generated.patch.innerBox,
+            db.renderPatchDao().getByKey(patchKey)!!.toDomain().innerBox,
+        )
+        generated.patchBitmap.recycle()
+        generated.maskBitmap.recycle()
     }
 
     @Test
@@ -146,6 +286,7 @@ class RenderPatchGeneratorDiskTest {
             typesetter = FakeTypesetter(),
             cacheManager = cacheManager,
             patchDao = db.renderPatchDao(),
+            bubbleDao = db.detectedBubbleDao(),
             traceScope = TraceScope(),
         )
 

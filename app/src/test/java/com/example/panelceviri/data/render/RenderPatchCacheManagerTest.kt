@@ -27,12 +27,12 @@ class RenderPatchCacheManagerTest {
         assertFalse(a == d)
         assertFalse(a == e)
         assertFalse(a == f)
-        // clean=v30 disk yaması clean=v31 ile yenilenmelidir.
-        val previousVersion = RenderPatchCacheManager.inputHash(
+        // layout=v13 disk yaması layout=v14 ile yenilenmelidir.
+        val previousLayout = RenderPatchCacheManager.inputHash(
             "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null,
-            version = "clean=v30|layout=v13|fallbackClean=v8",
+            version = "clean=v31|layout=v13|fallbackClean=v8",
         )
-        assertFalse(a == previousVersion)
+        assertFalse(a == previousLayout)
         assertEquals(64, a.length) // SHA-256 hex
     }
 
