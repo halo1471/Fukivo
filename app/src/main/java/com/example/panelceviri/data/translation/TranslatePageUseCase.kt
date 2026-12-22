@@ -217,7 +217,7 @@ class TranslatePageUseCase @Inject constructor(
                         text, glossary, settings.targetLanguage,
                     )
                     if (cleaned.isBlank()) continue
-                    if (applyBubbleTranslation(bubble.id, cleaned)) translatedBubbles += 1
+                    if (applyBubbleTranslation(bubble.id, pagePath, cleaned)) translatedBubbles += 1
                 }
                 for (stitch in stitchTargets) {
                     val text = cached.translations[stitchKey(stitch)]?.takeIf { it.isNotBlank() }
@@ -226,7 +226,7 @@ class TranslatePageUseCase @Inject constructor(
                         text, glossary, settings.targetLanguage,
                     )
                     if (cleaned.isBlank()) continue
-                    if (applyStitchTranslation(stitch.groupId, cleaned)) translatedStitches += 1
+                    if (applyStitchTranslation(stitch.groupId, chapterId, cleaned)) translatedStitches += 1
                 }
             }
         }
@@ -469,10 +469,10 @@ class TranslatePageUseCase @Inject constructor(
             )
             if (text.isBlank()) continue
             bubbleById[item.id]?.let { bubble ->
-                if (applyBubbleTranslation(bubble.id, text)) appliedBubbles += 1
+                if (applyBubbleTranslation(bubble.id, bubble.pagePath, text)) appliedBubbles += 1
             }
             stitchById[item.id]?.let { stitch ->
-                if (applyStitchTranslation(stitch.groupId, text)) appliedStitches += 1
+                if (applyStitchTranslation(stitch.groupId, chapterId, text)) appliedStitches += 1
             }
             if (trace.enabled) {
                 val bubble = bubbleById[item.id]
@@ -493,15 +493,26 @@ class TranslatePageUseCase @Inject constructor(
         return appliedBubbles to appliedStitches
     }
 
-    private suspend fun applyBubbleTranslation(bubbleId: String, text: String): Boolean {
+    private suspend fun applyBubbleTranslation(
+        bubbleId: String,
+        expectedPagePath: String?,
+        text: String,
+    ): Boolean {
         val fresh = source.bubble(bubbleId) ?: return false
+        // Kimlik çakışması savunması: yanlış sayfadaki baloncuğa asla yazma.
+        if (expectedPagePath != null && fresh.pagePath != expectedPagePath) return false
         if (fresh.isTranslationManual) return false
         source.saveBubble(fresh.copy(translatedText = text))
         return true
     }
 
-    private suspend fun applyStitchTranslation(groupId: String, text: String): Boolean {
+    private suspend fun applyStitchTranslation(
+        groupId: String,
+        expectedChapterId: Long?,
+        text: String,
+    ): Boolean {
         val fresh = source.stitch(groupId) ?: return false
+        if (expectedChapterId != null && fresh.chapterId != expectedChapterId) return false
         if (fresh.isTranslationManual) return false
         source.saveStitch(fresh.copy(translatedText = text))
         return true

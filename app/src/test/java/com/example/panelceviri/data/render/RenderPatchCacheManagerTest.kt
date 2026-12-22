@@ -27,6 +27,11 @@ class RenderPatchCacheManagerTest {
         assertFalse(a == d)
         assertFalse(a == e)
         assertFalse(a == f)
+        // Sürüm damgası değişince eski disk yaması geçersiz olur.
+        val oldVersion = RenderPatchCacheManager.inputHash(
+            "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null, version = "clean=v1",
+        )
+        assertFalse(a == oldVersion)
         assertEquals(64, a.length) // SHA-256 hex
     }
 

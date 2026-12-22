@@ -308,8 +308,23 @@ object TypesetLayoutEngine {
             }
         }
 
-        // Son çare: en küçük kademede karakter bölme (allowWordBreak=true).
-        val last = fitWidthGuaranteed(text, textRect, smallest, measurer, allowWordBreak = true)
+        // Son çare: en küçük kademede karakter bölme. Hâlâ sığmıyorsa (çok küçük
+        // kutu + büyük sayfa ölçeği) acil durumda 1sp'ye kadar in: kırpma yerine sığdır.
+        var last = fitWidthGuaranteed(text, textRect, smallest, measurer, allowWordBreak = true)
+        if (!last.attempt.fits) {
+            var low = 1f
+            var high = smallest
+            repeat(20) {
+                val mid = (low + high) / 2f
+                val attempt = tryFit(text, textRect, mid, measurer, allowWordBreak = true)
+                if (attempt.fits) {
+                    last = SizedFit(mid, attempt)
+                    low = mid
+                } else {
+                    high = mid
+                }
+            }
+        }
         return TypesetResult(
             last.size, last.attempt.lines, last.attempt.spacing, inner, inner,
             !last.attempt.fits, true,

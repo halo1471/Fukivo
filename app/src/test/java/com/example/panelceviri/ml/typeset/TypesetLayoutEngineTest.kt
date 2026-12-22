@@ -65,6 +65,35 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `1080 ve 1280 px olcekte 250x70 serbest metin kutusu cok satira sigar`() {
+        val text = "Bana \"baba\" de, ben en güçlü babayım!"
+        for (pageWidth in listOf(1080, 1280)) {
+            val pageScale = TypesetLayoutEngine.pageScaleFor(pageWidth)
+            val result = TypesetLayoutEngine.layout(
+                TypesetInput(
+                    text = text,
+                    box = BubbleBox(0, 0, 250, 70),
+                    shape = BubbleShapeKind.RECTANGLE,
+                    minFontSizeSp = 11f * pageScale,
+                    maxFontSizeSp = 25f * pageScale,
+                    applyEllipseShrink = false,
+                    pageScale = pageScale,
+                ),
+                measurer,
+            )
+            assertTrue("$pageWidth: cumle birden fazla satira sarilmali", result.lines.size > 1)
+            assertFalse("$pageWidth: kutuya sigmali", result.isOverflow)
+            val effectiveWidth = result.innerBox.width -
+                result.fontSizeSp * TypesetLayoutEngine.STROKE_SAFETY_FACTOR
+            val widest = result.lines.maxOf { measurer.widthPx(it, result.fontSizeSp) }
+            assertTrue(
+                "$pageWidth: en genis satir sigmali: $widest <= $effectiveWidth",
+                widest <= effectiveWidth + 0.5f,
+            )
+        }
+    }
+
+    @Test
     fun `cizim genisligi kutuyu asarsa punto oranli kuculur`() {
         val size = 20f
         val widest = 120f
@@ -162,8 +191,9 @@ class TypesetLayoutEngineTest {
             TypesetInput("cok uzun bir metin burada sigmayacak kadar uzun", BubbleBox(0, 0, 40, 40)),
             measurer,
         )
-        // Acil kelime-bölmeme küçültmesi alt tabanın 0.75 katına inebilir (belgelenmiş davranış).
-        assertTrue(tiny.fontSizeSp >= TypesetLayoutEngine.MIN_SP * 0.75f - 0.001f)
+        // Çok küçük kutuda kırpma yerine punto acil durumda daha da küçültülür.
+        assertTrue(tiny.fontSizeSp >= 1f)
+        assertFalse("kutuya sığmalı", tiny.isOverflow)
         assertEquals(TypesetLayoutEngine.MIN_SP, 8f, 0.0f)
 
         val manual = TypesetLayoutEngine.layout(
@@ -184,9 +214,11 @@ class TypesetLayoutEngineTest {
             ),
             measurer,
         )
-        // FAZ A2: minSp sığmazsa kademeli küçültme 6*pageScale tabanına kadar inebilir.
+        // FAZ A2: minSp sığmazsa kademeli küçültme 6*pageScale tabanına kadar iner;
+        // hâlâ sığmıyorsa kırpma yerine acil durumda daha da küçülür.
         assertTrue("minSp aşılmamalı: ${tiny.fontSizeSp}", tiny.fontSizeSp <= 12f + 0.001f)
-        assertTrue("taban korunmalı: ${tiny.fontSizeSp}", tiny.fontSizeSp >= 6f - 0.001f)
+        assertTrue("punto pozitif kalmalı: ${tiny.fontSizeSp}", tiny.fontSizeSp >= 1f)
+        assertFalse("kutuya sığmalı", tiny.isOverflow)
 
         val roomy = TypesetLayoutEngine.layout(
             TypesetInput(

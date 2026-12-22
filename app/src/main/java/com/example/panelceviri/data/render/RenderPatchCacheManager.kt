@@ -90,8 +90,8 @@ class RenderPatchCacheManager(
     companion object {
         const val DIR_NAME = "render_patches"
         const val DEFAULT_MAX_BYTES: Long = 200L * 1024 * 1024
-        /** Hash girdisi sürüm damgası: clean=v26 | layout=v12 | fallbackClean=v8. */
-        const val VERSION_STAMP = "clean=v26|layout=v12|fallbackClean=v8"
+        /** Hash girdisi sürüm damgası: clean=v27 | layout=v13 | fallbackClean=v8. */
+        const val VERSION_STAMP = "clean=v27|layout=v13|fallbackClean=v8"
 
         fun inputHash(
             pagePath: String,
@@ -107,9 +107,10 @@ class RenderPatchCacheManager(
             minFontSizeSp: Float = 11f,
             maxFontSizeSp: Float = 25f,
             fontIdentity: String = "",
+            version: String = VERSION_STAMP,
         ): String {
             val raw = listOf(
-                VERSION_STAMP,
+                version,
                 pagePath,
                 pageIndex.toString(),
                 left.toString(), top.toString(), right.toString(), bottom.toString(),

@@ -291,7 +291,7 @@ class AiModelManager @Inject constructor(
         const val BABERU_DIR = "baberu"
         const val BABERU_LICENSE = "Apache-2.0"
         private const val BABERU_BASE_URL =
-            "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/main"
+            "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/v1.2"
         val BABERU_FILES: List<ModelFileSpec> = listOf(
             ModelFileSpec(
                 relativePath = "onnx/vision_int4.onnx",
