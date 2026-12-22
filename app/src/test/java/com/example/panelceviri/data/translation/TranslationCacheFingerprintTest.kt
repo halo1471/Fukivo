@@ -33,8 +33,8 @@ class TranslationCacheFingerprintTest {
     }
 
     @Test
-    fun `surum v6 olarak guncellendi`() {
-        assertEquals("translate=v6", RoomTranslationCacheStore.CACHE_VERSION)
+    fun `surum v7 olarak guncellendi`() {
+        assertEquals("translate=v7", RoomTranslationCacheStore.CACHE_VERSION)
     }
 
     @Test

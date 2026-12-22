@@ -133,6 +133,11 @@ fun TranslationWebViewHost(
                                 controller.onHttpError(errorResponse.statusCode)
                             }
                         }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            controller.onPageFinished(url)
+                        }
                     }
                     controller.attach(this)
                 }

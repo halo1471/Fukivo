@@ -128,6 +128,9 @@ class OpenCvInpainter @Inject constructor(
                     val aiMask = if (aiEligible) {
                         buildAiMask(
                             crop = workCrop,
+                            pixels = pixels,
+                            lamaWillRun = aiAllowed && aiEnabled &&
+                                runCatching { lamaInpaintEngine.isAvailable() }.getOrDefault(false),
                             bubble = bubble,
                             core = core,
                             workRect = workRect,
@@ -143,6 +146,8 @@ class OpenCvInpainter @Inject constructor(
                     val lamaPixels = if (aiAllowed && aiEnabled && lamaInpaintEngine.isAvailable() && aiEligible) {
                         val mask = aiMask ?: buildAiMask(
                             crop = workCrop,
+                            pixels = pixels,
+                            lamaWillRun = true,
                             bubble = bubble,
                             core = core,
                             workRect = workRect,
@@ -183,7 +188,13 @@ class OpenCvInpainter @Inject constructor(
                         maskBitmap = maskBitmap,
                         method = resolvedMethod,
                         cropRect = workRect,
-                        targetRect = CropBitmaps.offsetRect(core.targetRect, workRect),
+                        targetRect = resolveInpaintTargetRect(
+                            method = resolvedMethod,
+                            bubbleBox = bubble.box,
+                            coreTargetRect = CropBitmaps.offsetRect(core.targetRect, workRect),
+                            isFreeTextOrSfx = isFreeTextOrSfx,
+                            hasBubbleRegion = bubble.hasBubbleRegion,
+                        ),
                         shape = core.shape,
                         carvedCorner = core.carvedCorner,
                         dominantBg = core.dominantBg,
@@ -303,6 +314,8 @@ class OpenCvInpainter @Inject constructor(
      */
     private suspend fun buildAiMask(
         crop: Bitmap,
+        pixels: IntArray,
+        lamaWillRun: Boolean,
         bubble: DetectedBubble,
         core: InpaintCoreResult,
         workRect: BubbleBox,
@@ -327,7 +340,7 @@ class OpenCvInpainter @Inject constructor(
             hasRestricted -> BooleanArray(width * height) { restricted!![it] || core.mask[it] }
             else -> core.mask.copyOf()
         }
-        return finalizeAiMask(
+        val finalized = finalizeAiMask(
             base = base,
             width = width,
             height = height,
@@ -344,6 +357,29 @@ class OpenCvInpainter @Inject constructor(
             workRect = workRect,
             pageWidth = pageWidth,
             pageHeight = pageHeight,
+        )
+        val freeForm = !core.isBubbleType && !core.enclosedRegion
+        val applyHaloAbsorb = lamaWillRun &&
+            !freeForm &&
+            (core.artworkRatio >= 0.15f || core.method == CleanMethod.TELEA)
+        if (!applyHaloAbsorb) return finalized
+        val limitBox = paddedBubbleBoxInCrop(
+            bubbleBox = bubble.box,
+            workRect = workRect,
+            pageWidth = pageWidth,
+            pageHeight = pageHeight,
+            cropWidth = width,
+            cropHeight = height,
+            padPx = 8,
+        )
+        return absorbWhiteHaloIntoMask(
+            pixels = pixels,
+            mask = finalized,
+            wall = core.wallMask,
+            width = width,
+            height = height,
+            limitBox = limitBox,
+            maxSteps = 10,
         )
     }
 
@@ -500,6 +536,89 @@ internal fun unionMaskWithBox(
         for (x in left until right) out[row + x] = true
     }
     return out
+}
+
+/**
+ * LaMa sonrası hedef dikdörtgeni belirler. FREE_TEXT/SFX kutusunda tam kutu
+ * temizlendiyse veya çekirdek hedefi kutunun %75'inden küçük ezildiyse şişirilmiş
+ * [coreTargetRect] yerine [bubbleBox] kullanılır. Saf; JVM'de test edilir.
+ */
+internal fun resolveInpaintTargetRect(
+    method: CleanMethod,
+    bubbleBox: BubbleBox,
+    coreTargetRect: BubbleBox,
+    isFreeTextOrSfx: Boolean,
+    hasBubbleRegion: Boolean,
+): BubbleBox {
+    if (method != CleanMethod.LAMA) return coreTargetRect
+    if (bubbleBox.width <= 0 || bubbleBox.height <= 0) return coreTargetRect
+    val fullBoxFreeText = isFreeTextOrSfx && !hasBubbleRegion
+    val squeezed = coreTargetRect.width < bubbleBox.width * 0.75f ||
+        coreTargetRect.height < bubbleBox.height * 0.75f
+    return if (fullBoxFreeText || squeezed) bubbleBox else coreTargetRect
+}
+
+/**
+ * Mevcut maskeden başlayarak [limitBox] içindeki parlak nötr beyaz haleleri
+ * en fazla [maxSteps] px derinliğe kadar maskeye emer; ardından [wall]
+ * piksellerini koruyarak 3 px genişletir. Saf; JVM'de test edilir.
+ */
+internal fun absorbWhiteHaloIntoMask(
+    pixels: IntArray,
+    mask: BooleanArray,
+    wall: BooleanArray?,
+    width: Int,
+    height: Int,
+    limitBox: BubbleBox,
+    maxSteps: Int = 10,
+): BooleanArray {
+    if (width <= 0 || height <= 0 || mask.size != width * height) return mask
+    val safeWall = wall?.takeIf { it.size == mask.size }
+    val out = BooleanArray(mask.size) { mask[it] && safeWall?.get(it) != true }
+    if (pixels.size != mask.size) return out
+    val left = limitBox.left.coerceIn(0, width)
+    val top = limitBox.top.coerceIn(0, height)
+    val right = limitBox.right.coerceIn(left, width)
+    val bottom = limitBox.bottom.coerceIn(top, height)
+    if (right <= left || bottom <= top) {
+        return LamaInpaintEngine.dilateMaskKeepWall(out, safeWall, width, height, radius = 3)
+    }
+    val steps = maxSteps.coerceIn(0, 10)
+    var frontier = mutableListOf<Int>()
+    for (i in out.indices) if (out[i]) frontier.add(i)
+    var step = 0
+    while (step < steps && frontier.isNotEmpty()) {
+        val next = mutableListOf<Int>()
+        for (index in frontier) {
+            val x = index % width
+            val y = index / width
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in left until right || ny !in top until bottom) continue
+                    val neighbor = ny * width + nx
+                    if (out[neighbor] || safeWall?.get(neighbor) == true) continue
+                    if (!isWhiteHaloPixel(pixels[neighbor])) continue
+                    out[neighbor] = true
+                    next.add(neighbor)
+                }
+            }
+        }
+        frontier = next
+        step++
+    }
+    return LamaInpaintEngine.dilateMaskKeepWall(out, safeWall, width, height, radius = 3)
+}
+
+private fun isWhiteHaloPixel(pixel: Int): Boolean {
+    val r = (pixel shr 16) and 0xFF
+    val g = (pixel shr 8) and 0xFF
+    val b = pixel and 0xFF
+    val luminance = 0.299f * r + 0.587f * g + 0.114f * b
+    val chroma = maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))
+    return luminance >= 215f && chroma <= 28
 }
 
 /**

@@ -142,6 +142,108 @@ class OpenCvInpainterTest {
     }
 
     @Test
+    fun `lama ezilmis targetRect yerine bubble box kullanir`() {
+        val box = BubbleBox(446, 407, 615, 474)
+        val shrunk = BubbleBox(456, 413, 605, 444)
+        assertEquals(
+            box,
+            resolveInpaintTargetRect(
+                method = CleanMethod.LAMA,
+                bubbleBox = box,
+                coreTargetRect = shrunk,
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
+            ),
+        )
+        assertEquals(
+            box,
+            resolveInpaintTargetRect(
+                method = CleanMethod.LAMA,
+                bubbleBox = box,
+                coreTargetRect = BubbleBox(446, 407, 615, 474),
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = false,
+            ),
+        )
+        assertEquals(
+            shrunk,
+            resolveInpaintTargetRect(
+                method = CleanMethod.TELEA,
+                bubbleBox = box,
+                coreTargetRect = shrunk,
+                isFreeTextOrSfx = true,
+                hasBubbleRegion = true,
+            ),
+        )
+        val healthy = BubbleBox(450, 410, 610, 465)
+        assertEquals(
+            healthy,
+            resolveInpaintTargetRect(
+                method = CleanMethod.LAMA,
+                bubbleBox = box,
+                coreTargetRect = healthy,
+                isFreeTextOrSfx = false,
+                hasBubbleRegion = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `beyaz harf halesi emilir cizim ve komsu baloncuk korunur`() {
+        val width = 64
+        val height = 48
+        val grey = 0xFF808080.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        val pixels = IntArray(width * height) { grey }
+        fun fill(left: Int, top: Int, right: Int, bottom: Int, color: Int) {
+            for (y in top until bottom) {
+                for (x in left until right) pixels[y * width + x] = color
+            }
+        }
+        // Siyah harf gövdesi + 6 px beyaz hale.
+        fill(8, 10, 32, 38, white)
+        fill(14, 16, 26, 32, black)
+        // Duvar ve duvarın arkasındaki komşu beyaz baloncuk.
+        fill(40, 0, 43, height, black)
+        fill(43, 0, width, height, white)
+
+        val mask = BooleanArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            x in 14 until 26 && y in 16 until 32
+        }
+        val wall = BooleanArray(width * height) { index ->
+            val x = index % width
+            x in 40 until 43
+        }
+        val result = absorbWhiteHaloIntoMask(
+            pixels = pixels,
+            mask = mask,
+            wall = wall,
+            width = width,
+            height = height,
+            limitBox = BubbleBox(0, 0, width, height),
+            maxSteps = 10,
+        )
+
+        var haloTotal = 0
+        var haloMasked = 0
+        for (y in 10 until 38) {
+            for (x in 8 until 32) {
+                if (x in 14 until 26 && y in 16 until 32) continue
+                haloTotal++
+                if (result[y * width + x]) haloMasked++
+            }
+        }
+        assertTrue("hale %95+ maskelenmeli: $haloMasked/$haloTotal", haloMasked >= haloTotal * 95 / 100)
+        assertTrue("siyah harf maskeli kalmalı", result[20 * width + 18])
+        assertTrue("uzak gri çizim maskelenmemeli", !result[2 * width + 2])
+        assertTrue("duvar maskesi korunmalı", !result[20 * width + 41])
+        assertTrue("duvar arkasındaki beyaz baloncuk maskelenmemeli", !result[20 * width + 50])
+    }
+
+    @Test
     fun `kucuk kutu orani under 40 percent tam kutu maskesini tetikler`() {
         assertTrue(
             shouldMaskFullFreeTextBox(

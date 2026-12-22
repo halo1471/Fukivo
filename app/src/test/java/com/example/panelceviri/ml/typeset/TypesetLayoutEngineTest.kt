@@ -94,6 +94,27 @@ class TypesetLayoutEngineTest {
     }
 
     @Test
+    fun `169x67 free text kutusunda 2222 olcekte yazi en az 16sp ve iki satir olur`() {
+        val pageScale = TypesetLayoutEngine.pageScaleFor(800)
+        val text = "Bana \"baba\" de, ben en güçlü babayım!"
+        val result = TypesetLayoutEngine.layout(
+            TypesetInput(
+                text = text,
+                box = BubbleBox(0, 0, 169, 67),
+                shape = BubbleShapeKind.RECTANGLE,
+                minFontSizeSp = 11f * pageScale,
+                maxFontSizeSp = 25f * pageScale,
+                applyEllipseShrink = false,
+                pageScale = pageScale,
+            ),
+            measurer,
+        )
+        assertTrue("punto en az 16sp olmalı: ${result.fontSizeSp}", result.fontSizeSp >= 16f)
+        assertTrue("en az 2 satır olmalı: ${result.lines}", result.lines.size >= 2)
+        assertFalse("kutuya sığmalı", result.isOverflow)
+    }
+
+    @Test
     fun `cizim genisligi kutuyu asarsa punto oranli kuculur`() {
         val size = 20f
         val widest = 120f

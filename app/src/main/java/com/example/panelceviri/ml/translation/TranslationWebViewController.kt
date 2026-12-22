@@ -55,6 +55,7 @@ class TranslationWebViewController @Inject constructor() {
     private var webView: WebView? = null
     private val mutex = Mutex()
     private var pendingVerification: CompletableDeferred<Boolean>? = null
+    private var pendingPageLoad: CompletableDeferred<Unit>? = null
     private var lastPageError: String? = null
     private var lastHttpError: String? = null
 
@@ -149,6 +150,10 @@ class TranslationWebViewController @Inject constructor() {
 
     fun onPageError(description: String) {
         lastPageError = description
+    }
+
+    fun onPageFinished(url: String?) {
+        pendingPageLoad?.complete(Unit)
     }
 
     fun onHttpError(code: Int) {
@@ -347,7 +352,11 @@ class TranslationWebViewController @Inject constructor() {
     /** WebView'i [TranslationWebViewFlow]'a bağlayan ince sürücü. */
     private inner class WebViewDriver(private val view: WebView) : TranslationWebViewDriver {
         override suspend fun loadUrl(url: String) {
+            val gate = CompletableDeferred<Unit>()
+            pendingPageLoad = gate
             view.loadUrl(url)
+            withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { gate.await() }
+            if (pendingPageLoad === gate) pendingPageLoad = null
         }
 
         override suspend fun evaluate(script: String): String = eval(view, script)
@@ -356,6 +365,7 @@ class TranslationWebViewController @Inject constructor() {
     private companion object {
         const val VERIFICATION_TIMEOUT_MS = 180_000L
         const val IDLE_CHECK_MS = 30_000L
+        const val PAGE_LOAD_TIMEOUT_MS = 15_000L
         const val DEEPL_INPUT_SELECTOR =
             "[data-testid=\"translator-source-input\"] [contenteditable=\"true\"]"
         const val DEEPL_TARGET_SELECTOR =

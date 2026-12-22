@@ -36,12 +36,14 @@ class TranslationWebViewSessionTest {
     @Test
     fun `sayfa kaybolunca sonraki plan soguk olur`() {
         val session = TranslationWebViewSession(clock = { 5_000L })
-        session.onSuccess(google, "Hello")
+        session.onSuccess(google, "Hello", "Merhaba")
         session.onPageLost()
 
         assertEquals(TranslationWebViewPlan.COLD_LOAD, session.plan(google))
         assertEquals(null, session.currentKey)
         assertEquals(null, session.lastRequestedText)
+        assertEquals("Hello", session.lastSuccessfulSourceText)
+        assertEquals("Merhaba", session.lastSuccessfulTargetText)
     }
 
     @Test

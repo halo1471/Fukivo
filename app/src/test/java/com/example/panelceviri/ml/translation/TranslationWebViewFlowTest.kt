@@ -81,7 +81,7 @@ class TranslationWebViewFlowTest {
     fun `ayni metin tekrar istendiginde dom degeri kabul edilir`() = runBlocking {
         nowMs = 0
         val session = session()
-        session.onSuccess(TranslationWebViewKey("google", "en", "tr"), "Aynı")
+        session.onSuccess(TranslationWebViewKey("google", "en", "tr"), "Aynı", "Aynı")
         val driver = FakeDriver(outputProvider = { "Aynı" }, input = "")
 
         val result = flow(session).translate(
@@ -96,6 +96,55 @@ class TranslationWebViewFlowTest {
         assertEquals(1, driver.evaluations.count { it == "clear" })
         assertEquals(1, driver.evaluations.count { it.startsWith("write:") })
         assertTrue("kararlılık sonrası dönmeliydi: ${nowMs}ms", nowMs < 2_000L)
+    }
+
+    @Test
+    fun `bos stale sonrasi gec gelen eski ceviri kabul edilmez`() = runBlocking {
+        nowMs = 0
+        val session = session()
+        val key = TranslationWebViewKey("deepl", "auto", "tr")
+        session.onSuccess(
+            key,
+            "I JUST FINISHED COOKING! ARE YOU HUNGRY?",
+            "Yemeği az önce pişirdim! Acıkmış mısın?",
+        )
+        var written = false
+        var pollsAfterWrite = 0
+        lateinit var driver: FakeDriver
+        driver = FakeDriver(
+            outputProvider = {
+                if (!written) {
+                    ""
+                } else {
+                    pollsAfterWrite++
+                    if (pollsAfterWrite <= 4) {
+                        "Yemeği az önce pişirdim! Acıkmış mısın?"
+                    } else {
+                        "Öyleyse nasıl bu kadar kolay başarılı olmasına izin verebilirim?"
+                    }
+                }
+            },
+            input = "",
+        )
+        driver.onWrite = { written = true }
+
+        val result = flow(session).translate(
+            driver,
+            FakeOps(textQuery = false, siteKey = "deepl"),
+            WebViewJob("IN THAT CASE, HOW CAN I LET HIM SUCCEED SO EASILY?", "auto", "tr"),
+        )
+
+        assertTrue(result is WebViewFlowResult.Success)
+        result as WebViewFlowResult.Success
+        assertEquals(
+            "Öyleyse nasıl bu kadar kolay başarılı olmasına izin verebilirim?",
+            result.text,
+        )
+        assertTrue("eski çeviri reddedilip yeni çeviri beklenmeli: $pollsAfterWrite", pollsAfterWrite > 4)
+        assertEquals(
+            "Öyleyse nasıl bu kadar kolay başarılı olmasına izin verebilirim?",
+            session.lastSuccessfulTargetText,
+        )
     }
 
     @Test

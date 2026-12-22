@@ -295,18 +295,35 @@ object TypesetLayoutEngine {
             return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
         }
 
-        // Kademeli küçültme: minSp sığmıyorsa kademelerle dene; taban 6*pageScale.
+        // Kademeli küçültme: minSp sığmıyorsa [floorSize, minSp] aralığında
+        // sığan en büyük puntoyu ara (kaba katsayı adımları okunabilir punto
+        // aralıklarını atlamaz). Taban 6*pageScale.
         val floorSize = maxOf(6f * input.pageScale, 1f)
-        var smallest = minSp
-        for (factor in listOf(0.85f, 0.72f, 0.60f, 0.50f)) {
-            val reduced = maxOf(minSp * factor, floorSize)
-            smallest = reduced
-            val (rLines, rSpacing, rFits, _) =
-                tryFit(text, textRect, reduced, measurer, allowWordBreak = false)
-            if (rFits) {
-                return TypesetResult(reduced, rLines, rSpacing, inner, inner, false, false)
+        if (floorSize < minSp) {
+            var low = floorSize
+            var high = minSp
+            var bestSize: Float? = null
+            var bestLines: List<String> = emptyList()
+            var bestSpacing = LINE_SPACING_MIN
+            repeat(20) {
+                val mid = (low + high) / 2f
+                val (rLines, rSpacing, rFits, _) =
+                    tryFit(text, textRect, mid, measurer, allowWordBreak = false)
+                if (rFits) {
+                    bestSize = mid
+                    bestLines = rLines
+                    bestSpacing = rSpacing
+                    low = mid
+                } else {
+                    high = mid
+                }
+                if (high - low < 0.05f) return@repeat
+            }
+            if (bestSize != null) {
+                return TypesetResult(bestSize, bestLines, bestSpacing, inner, inner, false, false)
             }
         }
+        val smallest = floorSize
 
         // Son çare: en küçük kademede karakter bölme. Hâlâ sığmıyorsa (çok küçük
         // kutu + büyük sayfa ölçeği) acil durumda 1sp'ye kadar in: kırpma yerine sığdır.

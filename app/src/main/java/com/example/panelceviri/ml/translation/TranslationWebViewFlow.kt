@@ -164,7 +164,7 @@ internal class TranslationWebViewFlow(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val now: () -> Long = { System.currentTimeMillis() },
     private val pollMs: Long = 120L,
-    private val stabilityMs: Long = 300L,
+    private val stabilityMs: Long = 180L,
     private val coldReadyMs: Long = 12_000L,
     private val warmReadyMs: Long = 5_000L,
     private val coldOutputMs: Long = 15_000L,
@@ -184,10 +184,14 @@ internal class TranslationWebViewFlow(
         )
         val plan = session.plan(key)
         val requestedText = job.text.trim()
-        // Aynı metin yeniden istendiyse hedef kutuda kalan değer bu metnin
-        // gerçek çevirisidir; farklı metinde bayat değer asla kabul edilmez.
-        val sameAsLast = plan == TranslationWebViewPlan.WARM &&
-            session.lastRequestedText == requestedText
+        val previousSource = session.lastSuccessfulSourceText?.trim()
+        val previousTarget = session.lastSuccessfulTargetText
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        // Aynı kaynak metin yalnızca önceki hedef çıktı da biliniyorsa tekrar kabul edilir.
+        val sameAsLast = previousSource != null &&
+            previousSource == requestedText &&
+            previousTarget != null
 
         val readyTimeout = if (plan == TranslationWebViewPlan.COLD_LOAD) {
             coldReadyMs
@@ -226,7 +230,7 @@ internal class TranslationWebViewFlow(
             return WebViewFlowResult.Failure(prepareError, false)
         }
 
-        var stale = ""
+        var staleSet: Set<String> = setOfNotNull(previousTarget)
         if (plan == TranslationWebViewPlan.COLD_LOAD && ops.usesTextQuery(job.text)) {
             // Metin URL ile geldi; hazır gelen çıktı stale değildir.
             val current = readOnce(driver, ops.inputScript())
@@ -249,7 +253,8 @@ internal class TranslationWebViewFlow(
                     true,
                 )
             }
-            stale = ops.sanitize(current.text)
+            val initialDomText = ops.sanitize(current.text).trim().takeIf { it.isNotBlank() }
+            staleSet = setOfNotNull(initialDomText, previousTarget)
 
             val cleared = readOnce(driver, ops.clearScript())
             if (cleared.status == "error") {
@@ -267,6 +272,13 @@ internal class TranslationWebViewFlow(
                     false,
                 )
             }
+            if (!waitForInputText(driver, ops, requestedText, warmReadyMs)) {
+                session.onPageLost()
+                return WebViewFlowResult.Failure(
+                    "kaynak metin enjeksiyonu doğrulanamadı",
+                    false,
+                )
+            }
         }
 
         val timeout = if (plan == TranslationWebViewPlan.COLD_LOAD) coldOutputMs else warmOutputMs
@@ -274,6 +286,8 @@ internal class TranslationWebViewFlow(
         var lastText = ""
         var lastChangeAt = now()
         var lastStatus = "pending"
+        var stableReads = 0
+        var sawBlank = false
 
         while (now() <= deadline) {
             val poll = readOnce(driver, ops.outputScript())
@@ -283,23 +297,30 @@ internal class TranslationWebViewFlow(
                 return WebViewFlowResult.Failure(poll.detail.ifBlank { "sayfa engeli" }, true)
             }
 
-            val text = ops.sanitize(poll.text)
+            val text = ops.sanitize(poll.text).trim()
             if (text.isBlank()) {
+                sawBlank = true
                 lastText = ""
                 lastChangeAt = now()
+                stableReads = 0
             } else {
                 if (text != lastText) {
                     lastText = text
                     lastChangeAt = now()
+                    stableReads = 1
+                } else {
+                    stableReads++
                 }
                 val stableFor = now() - lastChangeAt
                 val transient = ops.isTransient(text, job.targetLanguage)
-                // Farklı kaynakta bayat değer asla taze sayılmaz: hedef kutu bir an
-                // boşalsa bile (sawBlank) eski çeviri geri gelebilir. Yalnız aynı
-                // metin yeniden istendiğinde DOM değeri gerçek çeviridir.
-                val fresh = sameAsLast || (text != requestedText && text != stale)
-                if (!transient && stableFor >= stabilityMs && fresh) {
-                    session.onSuccess(key, requestedText)
+                val fresh = if (sameAsLast) {
+                    text == previousTarget || text !in staleSet
+                } else {
+                    text != requestedText && text !in staleSet
+                }
+                val transitioned = sameAsLast || sawBlank || text !in staleSet
+                if (!transient && fresh && transitioned && stableReads >= 2 && stableFor >= stabilityMs) {
+                    session.onSuccess(key, requestedText, text)
                     return WebViewFlowResult.Success(text, plan)
                 }
             }
@@ -308,7 +329,7 @@ internal class TranslationWebViewFlow(
 
         // Hedef kutu bayat değerde takıldı: oturumu geçersizleştirip bir kez
         // soğuk yükleme dene (sawBlank olsa bile bayat metin kabul edilmez).
-        if (allowColdRetry && !sameAsLast && stale.isNotEmpty() && lastText == stale) {
+        if (allowColdRetry && !sameAsLast && staleSet.isNotEmpty() && lastText in staleSet) {
             session.onPageLost()
             return translate(driver, ops, job, allowColdRetry = false)
         }
@@ -317,6 +338,28 @@ internal class TranslationWebViewFlow(
             "çeviri çıktısı ${timeout / 1000} sn içinde gelmedi (son durum: $lastStatus)",
             false,
         )
+    }
+
+    /** Giriş kutusuna istenen metnin gerçekten yazıldığını doğrular (eski DOM yarışını keser). */
+    private suspend fun waitForInputText(
+        driver: TranslationWebViewDriver,
+        ops: WebViewSiteOps,
+        expected: String,
+        timeoutMs: Long,
+    ): Boolean {
+        val deadline = now() + timeoutMs
+        val normalizedExpected = expected.filterNot { it.isWhitespace() }
+        while (now() <= deadline) {
+            val poll = readOnce(driver, ops.inputScript())
+            if (poll.status == "error") return false
+            if (poll.status == "ready" &&
+                poll.text.filterNot { it.isWhitespace() } == normalizedExpected
+            ) {
+                return true
+            }
+            pause(pollMs)
+        }
+        return false
     }
 
     private suspend fun pollDom(

@@ -38,11 +38,26 @@ class TranslationWebViewSession(
      */
     private var lastSourceText: String? = null
 
+    /**
+     * Önceki başarılı isteğin hedef çıktısı. Sayfa kaybolsa bile bellekte kalır:
+     * WebView eski DOM çıktısını geri getirirse aynı değer asla yeni çeviri
+     * sayılmaz.
+     */
+    private var completedSourceText: String? = null
+    private var completedTargetText: String? = null
+
     val currentKey: TranslationWebViewKey?
         get() = loadedKey
 
     val lastRequestedText: String?
         get() = lastSourceText
+
+    /** Son başarılı isteğin kaynak/hedef çifti; oturum sayfası kaybolunca da korunur. */
+    val lastSuccessfulSourceText: String?
+        get() = completedSourceText
+
+    val lastSuccessfulTargetText: String?
+        get() = completedTargetText
 
     /** İstenen iş için tam yükleme mi, sıcak oturum mu gerekiyor? */
     fun plan(requested: TranslationWebViewKey): TranslationWebViewPlan {
@@ -58,9 +73,14 @@ class TranslationWebViewSession(
     fun onSuccess(
         requested: TranslationWebViewKey,
         sourceText: String? = null,
+        targetText: String? = null,
     ) {
         loadedKey = requested
         lastSourceText = sourceText
+        if (!sourceText.isNullOrBlank() && !targetText.isNullOrBlank()) {
+            completedSourceText = sourceText
+            completedTargetText = targetText
+        }
         lastUsedAt = clock()
     }
 
