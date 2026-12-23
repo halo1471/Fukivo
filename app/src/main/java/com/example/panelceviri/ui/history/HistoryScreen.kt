@@ -6,19 +6,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,8 +29,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +48,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.domain.history.HistoryGrouping
 import com.example.panelceviri.domain.model.LibraryUpdate
 import com.example.panelceviri.domain.model.ReadingHistory
+import com.example.panelceviri.ui.components.ModernEmptyState
+import com.example.panelceviri.ui.components.ModernIconBadge
+import com.example.panelceviri.ui.components.ModernStatusPill
+import com.example.panelceviri.ui.components.ModernTabBar
 import com.example.panelceviri.ui.reader.StreamChapterRequest
 import java.time.Instant
 import java.time.ZoneId
@@ -77,23 +82,16 @@ fun HistoryScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column {
-                TabRow(selectedTabIndex = selectedTab) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("Geçmiş") },
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("Güncellemeler") },
-                    )
-                }
+                ModernTabBar(
+                    tabs = listOf("Geçmiş", "Güncellemeler"),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
                 if (selectedTab == 0) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -112,7 +110,7 @@ fun HistoryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -120,20 +118,26 @@ fun HistoryScreen(
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        Button(
+                        FilledTonalButton(
                             enabled = !state.updateRunning,
                             onClick = viewModel::runUpdates,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             if (state.updateRunning) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.padding(end = 8.dp),
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(18.dp),
                                     strokeWidth = 2.dp,
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = null,
-                                    modifier = Modifier.padding(end = 4.dp),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .size(18.dp),
                                 )
                             }
                             Text("Şimdi güncelle")
@@ -160,6 +164,7 @@ fun HistoryScreen(
                     }
                 },
                 onDelete = viewModel::deleteHistory,
+                onShowUpdates = { selectedTab = 1 },
                 modifier = Modifier.padding(innerPadding),
             )
         } else {
@@ -167,6 +172,7 @@ fun HistoryScreen(
                 updates = state.updates,
                 onOpen = onOpenManga,
                 onDownload = viewModel::downloadUpdate,
+                onRefresh = viewModel::runUpdates,
                 modifier = Modifier.padding(innerPadding),
             )
         }
@@ -197,29 +203,37 @@ private fun HistoryList(
     entries: List<ReadingHistory>,
     onOpen: (ReadingHistory) -> Unit,
     onDelete: (Long) -> Unit,
+    onShowUpdates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) {
-        EmptyState(text = "Henüz okuma geçmişi yok", modifier = modifier)
+        ModernEmptyState(
+            icon = Icons.AutoMirrored.Filled.List,
+            title = "Henüz okuma geçmişi yok",
+            description = "Okuduğunuz bölümler burada listelenir.",
+            actionLabel = "Güncellemelere bak",
+            onAction = onShowUpdates,
+            modifier = modifier,
+        )
         return
     }
     val groups = HistoryGrouping.group(entries)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         groups.forEach { group ->
             item(key = "history-${group.label}") {
                 Text(
                     text = group.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
             items(group.entries, key = { "history-${it.id}" }) { entry ->
                 HistoryRow(entry = entry, onClick = { onOpen(entry) }, onDelete = { onDelete(entry.id) })
-                HorizontalDivider()
             }
         }
     }
@@ -235,18 +249,25 @@ private fun HistoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(0.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ModernIconBadge(
+                icon = Icons.AutoMirrored.Filled.List,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = entry.mangaTitle,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -257,10 +278,11 @@ private fun HistoryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                Spacer(Modifier.size(4.dp))
+                ModernStatusPill(
                     text = progressText(entry),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
             IconButton(onClick = onDelete) {
@@ -285,10 +307,18 @@ private fun UpdatesList(
     updates: List<LibraryUpdate>,
     onOpen: (LibraryUpdate) -> Unit,
     onDownload: (LibraryUpdate) -> Unit,
+    onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (updates.isEmpty()) {
-        EmptyState(text = "Yeni bölüm yok", modifier = modifier)
+        ModernEmptyState(
+            icon = Icons.Filled.Refresh,
+            title = "Yeni bölüm yok",
+            description = "Takip edilen serilerde yeni bölümler burada görünür.",
+            actionLabel = "Şimdi güncelle",
+            onAction = onRefresh,
+            modifier = modifier,
+        )
         return
     }
     val grouped = updates
@@ -296,15 +326,16 @@ private fun UpdatesList(
         .groupBy { dayLabel(it.chapter.discoveredAt) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         grouped.forEach { (label, dayUpdates) ->
             item(key = "updates-$label") {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
             items(dayUpdates, key = { "update-${it.chapter.id}" }) { update ->
@@ -312,17 +343,25 @@ private fun UpdatesList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpen(update) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        ModernIconBadge(
+                            icon = Icons.Filled.Refresh,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = update.manga.title,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -330,6 +369,7 @@ private fun UpdatesList(
                             Text(
                                 text = update.chapter.name,
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -338,16 +378,8 @@ private fun UpdatesList(
                         TextButton(onClick = { onOpen(update) }) { Text("Aç") }
                     }
                 }
-                HorizontalDivider()
             }
         }
-    }
-}
-
-@Composable
-private fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

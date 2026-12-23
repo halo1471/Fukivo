@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +69,7 @@ import coil.request.ImageRequest
 import com.example.panelceviri.domain.model.LibraryCategory
 import com.example.panelceviri.domain.model.LibraryMangaCard
 import com.example.panelceviri.domain.model.LibrarySort
+import com.example.panelceviri.ui.components.ModernEmptyState
 
 @Composable
 fun TrackedLibraryTab(
@@ -93,17 +95,23 @@ fun TrackedLibraryTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 placeholder = { Text("Kitaplıkta ara") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
             )
             Box {
                 IconButton(onClick = { sortMenuOpen = true }) {
@@ -133,7 +141,7 @@ fun TrackedLibraryTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -155,8 +163,16 @@ fun TrackedLibraryTab(
                     },
                 )
             }
-            IconButton(onClick = { showCreateCategory = true }) {
-                Icon(Icons.Filled.Add, contentDescription = "Kategori ekle")
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                IconButton(
+                    onClick = { showCreateCategory = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Kategori ekle")
+                }
             }
         }
 
@@ -192,24 +208,33 @@ fun TrackedLibraryTab(
             }
 
             state.visibleCards.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (state.cards.isEmpty()) {
-                            "Takip edilen seri yok"
+                val noCards = state.cards.isEmpty()
+                ModernEmptyState(
+                    icon = Icons.Filled.Search,
+                    title = if (noCards) "Takip edilen seri yok" else "Sonuç bulunamadı",
+                    description = if (noCards) {
+                        "Kaynaklardan seri takip ettiğinizde burada görünür."
+                    } else {
+                        "Arama veya kategori filtresini değiştirin."
+                    },
+                    actionLabel = if (noCards) "Kategori ekle" else "Filtreyi temizle",
+                    onAction = {
+                        if (noCards) {
+                            showCreateCategory = true
                         } else {
-                            "Sonuç bulunamadı"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                            viewModel.setQuery("")
+                            viewModel.selectCategory(null)
+                        }
+                    },
+                )
             }
 
             else -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 108.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.visibleCards, key = { it.manga.id }) { card ->
@@ -333,14 +358,20 @@ private fun CategoryPill(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(50),
         color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
+            MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant
+            MaterialTheme.colorScheme.surfaceContainerLow
         },
     ) {
         Text(
             text = name,
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -372,14 +403,16 @@ private fun TrackedMangaCard(
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(6.dp)
                 .aspectRatio(0.7f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
@@ -447,14 +480,16 @@ private fun TrackedMangaCard(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = manga.title,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
         )
+        Spacer(Modifier.height(10.dp))
     }
 }
 

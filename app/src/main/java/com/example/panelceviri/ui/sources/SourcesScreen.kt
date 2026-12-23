@@ -4,24 +4,33 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.panelceviri.extension.ExtensionLanguages
+import com.example.panelceviri.ui.components.ModernEmptyState
+import com.example.panelceviri.ui.components.ModernIconBadge
 import eu.kanade.tachiyomi.source.Source
 import java.util.Locale
 
@@ -88,7 +99,14 @@ fun SourcesScreen(
 
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text("Kaynaklar") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Kaynaklar") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            )
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -100,25 +118,36 @@ fun SourcesScreen(
                 onValueChange = { query = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 label = { Text("Kaynak ara") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
             )
 
-            Row(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                FilterChip(
-                    selected = favoritesOnly,
-                    onClick = { favoritesOnly = !favoritesOnly },
-                    label = { Text("Favoriler") },
-                )
-                Spacer(Modifier.weight(1f))
-                Text("NSFW", style = MaterialTheme.typography.labelLarge)
-                Switch(checked = showNsfw, onCheckedChange = viewModel::setShowNsfw)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = favoritesOnly,
+                        onClick = { favoritesOnly = !favoritesOnly },
+                        label = { Text("Favoriler") },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("NSFW", style = MaterialTheme.typography.labelLarge)
+                    Switch(checked = showNsfw, onCheckedChange = viewModel::setShowNsfw)
+                }
             }
 
             if (content.availableLanguages.isNotEmpty()) {
@@ -165,34 +194,52 @@ fun SourcesScreen(
                 )
             }
 
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                content.groups.forEach { group ->
-                    item(key = "lang-${group.language}") {
-                        Text(
-                            text = languageLabel(group.language),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                        )
-                    }
-                    items(group.sources, key = { it.key }) { entry ->
-                        SourceRow(
-                            entry = entry,
-                            isFavorite = entry.key in favorites,
-                            onOpen = { onOpenSource(entry.source) },
-                            onToggleFavorite = { viewModel.toggleFavorite(entry.key) },
-                        )
-                    }
-                }
-
-                if (content.isEmpty && !loading) {
-                    item {
-                        Text(
-                            text = "Kaynak bulunamadı.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
+            val hasActiveFilters = query.isNotBlank() || favoritesOnly ||
+                content.selectedLanguage != null
+            if (content.isEmpty && !loading) {
+                ModernEmptyState(
+                    icon = Icons.Rounded.Search,
+                    title = "Kaynak bulunamadı",
+                    description = if (hasActiveFilters) {
+                        "Arama veya filtreleri değiştirin."
+                    } else {
+                        "Kurulu eklentilerin kaynakları burada görünür."
+                    },
+                    actionLabel = if (hasActiveFilters) "Filtreleri temizle" else null,
+                    onAction = if (hasActiveFilters) {
+                        {
+                            query = ""
+                            favoritesOnly = false
+                            viewModel.setLanguageFilter(null)
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    content.groups.forEach { group ->
+                        item(key = "lang-${group.language}") {
+                            Text(
+                                text = languageLabel(group.language),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                        items(group.sources, key = { it.key }) { entry ->
+                            SourceRow(
+                                entry = entry,
+                                isFavorite = entry.key in favorites,
+                                onOpen = { onOpenSource(entry.source) },
+                                onToggleFavorite = { viewModel.toggleFavorite(entry.key) },
+                            )
+                        }
                     }
                 }
             }
@@ -207,36 +254,50 @@ private fun SourceRow(
     onOpen: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
-    Row(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = entry.source.name, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = entry.extensionName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TextButton(
-            onClick = onToggleFavorite,
-            modifier = Modifier.semantics {
-                contentDescription = if (isFavorite) "Favoriden çıkar" else "Favorilere ekle"
-            },
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (isFavorite) "★" else "☆",
-                style = MaterialTheme.typography.titleLarge,
-                color = if (isFavorite) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            ModernIconBadge(
+                icon = Icons.Rounded.Build,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = entry.source.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = entry.extensionName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = onToggleFavorite,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.semantics {
+                    contentDescription = if (isFavorite) "Favoriden çıkar" else "Favorilere ekle"
+                },
+            ) {
+                Text(
+                    text = if (isFavorite) "★" else "☆",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (isFavorite) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
         }
     }
 }

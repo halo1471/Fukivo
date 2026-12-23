@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +85,9 @@ import com.example.panelceviri.domain.library.LibraryNaming
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.ui.components.ModernEmptyState
+import com.example.panelceviri.ui.components.ModernIconBadge
+import com.example.panelceviri.ui.components.ModernStatusPill
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -299,9 +304,15 @@ fun DownloadsLibraryScreen(
                         )
                     },
                     actions = {
-                        TextButton(onClick = { importSourceOpen = true }) {
-                            Text(stringResource(R.string.archive_import))
+                        FilledTonalButton(
+                            onClick = { importSourceOpen = true },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Text(stringResource(R.string.archive_import), maxLines = 1)
                         }
+                        Spacer(Modifier.width(6.dp))
                         DownloadsBadgeIcon(count = downloadBadgeCount, onClick = onOpenDownloads)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -338,18 +349,14 @@ fun DownloadsLibraryScreen(
             }
 
             state.isEmpty -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                ModernEmptyState(
+                    icon = Icons.Rounded.Home,
+                    title = stringResource(R.string.library_empty),
+                    description = "İçe aktar veya yeni bir klasör oluştur.",
+                    actionLabel = stringResource(R.string.archive_import),
+                    onAction = { importSourceOpen = true },
+                    modifier = Modifier.padding(innerPadding),
+                )
             }
 
             else -> {
@@ -383,8 +390,8 @@ fun DownloadsLibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(
                             items = state.folders,
@@ -752,7 +759,8 @@ private fun Breadcrumb(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(scrollState),
+            .horizontalScroll(scrollState)
+            .padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BreadcrumbItem(
@@ -765,7 +773,7 @@ private fun Breadcrumb(
                 text = "›",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
             BreadcrumbItem(
                 label = folder.name,
@@ -785,21 +793,28 @@ private fun BreadcrumbItem(
     Text(
         text = label,
         style = MaterialTheme.typography.titleMedium,
-        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
         color = if (emphasized) {
-            MaterialTheme.colorScheme.onSurface
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onSurfaceVariant
         },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (emphasized) {
+                    Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                } else {
+                    Modifier
+                },
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = null,
             )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     )
 }
 
@@ -819,7 +834,7 @@ private fun FolderRow(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.surfaceContainerLow
         },
         label = "folder-color",
     )
@@ -828,37 +843,38 @@ private fun FolderRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
+            ModernIconBadge(
                 painter = painterResource(R.drawable.ic_folder),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = folder.name,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                Spacer(Modifier.height(3.dp))
+                ModernStatusPill(
                     text = stringResource(R.string.library_folder_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
 
@@ -998,17 +1014,17 @@ private fun ChapterRow(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+            MaterialTheme.colorScheme.surfaceContainerLow
         },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
                 .combinedClickable(
                     onClick = {
                         if (selectionMode) onToggleSelection() else onOpenChapter(false)
@@ -1028,10 +1044,11 @@ private fun ChapterRow(
                 // Kitap ikonu: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
                 // Satır ortası: OCR/baloncuk katmanı açık (cleanRead=false).
                 IconButton(onClick = { onOpenChapter(true) }) {
-                    Icon(
+                    ModernIconBadge(
                         painter = painterResource(R.drawable.ic_chapter),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         contentDescription = "Temiz oku",
-                        tint = MaterialTheme.colorScheme.secondary,
                     )
                 }
             }
@@ -1039,18 +1056,19 @@ private fun ChapterRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = chapter.title,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(
+                    modifier = Modifier.padding(top = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
+                    ModernStatusPill(
                         text = stringResource(R.string.library_pages, chapter.pageCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     if (!workActive) badge?.let { ChapterStatusBadge(it) }
                 }
@@ -1220,7 +1238,7 @@ private fun ChapterStatusBadge(badge: ChapterBadge) {
         ChapterBadgeTone.PAUSED -> MaterialTheme.colorScheme.tertiaryContainer
         ChapterBadgeTone.DONE -> MaterialTheme.colorScheme.secondaryContainer
         ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.errorContainer
-        ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.surfaceVariant
+        ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
     }
     val content = when (badge.tone) {
         ChapterBadgeTone.ACTIVE -> MaterialTheme.colorScheme.onPrimaryContainer
@@ -1229,24 +1247,19 @@ private fun ChapterStatusBadge(badge: ChapterBadge) {
         ChapterBadgeTone.ERROR -> MaterialTheme.colorScheme.onErrorContainer
         ChapterBadgeTone.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(color = container, shape = RoundedCornerShape(6.dp)) {
-        Text(
-            text = buildString {
-                append(badge.label)
-                if (badge.tone == ChapterBadgeTone.PAUSED) {
-                    badge.pageProgressText?.let { append(" · ").append(it) }
-                } else {
-                    badge.percent?.let { append(" %").append(it) }
-                    badge.pageProgressText?.let { append(" (").append(it).append(")") }
-                }
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
+    ModernStatusPill(
+        text = buildString {
+            append(badge.label)
+            if (badge.tone == ChapterBadgeTone.PAUSED) {
+                badge.pageProgressText?.let { append(" · ").append(it) }
+            } else {
+                badge.percent?.let { append(" %").append(it) }
+                badge.pageProgressText?.let { append(" (").append(it).append(")") }
+            }
+        },
+        containerColor = container,
+        contentColor = content,
+    )
 }
 
 @Composable

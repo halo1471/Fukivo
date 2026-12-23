@@ -45,8 +45,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -604,30 +606,45 @@ fun ReaderScreen(
                             }
                         },
                         actions = {
-                            TextButton(
+                            FilledTonalButton(
                                 onClick = { showTranslateConfirm = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                             ) {
                                 Text("Çevir", maxLines = 1)
                             }
-                            TextButton(
+                            Spacer(Modifier.width(4.dp))
+                            FilledTonalButton(
                                 onClick = {
                                     viewModel.openKoharuBridgeSheet()
                                     showKoharuSheet = true
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
                             ) {
                                 Text("Koharu", maxLines = 1)
                             }
                             if (state.sourceKind == ReaderSourceKind.STREAM) {
-                                IconButton(onClick = { showFolderPicker = true }) {
+                                IconButton(
+                                    onClick = { showFolderPicker = true },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_download),
                                         contentDescription = "Bu bölümü indir",
                                     )
                                 }
                             }
-                            IconButton(onClick = { showSettingsSheet = true }) {
+                            IconButton(
+                                onClick = { showSettingsSheet = true },
+                                modifier = Modifier.size(40.dp),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
                                     contentDescription = "Okuyucu ayarları",
@@ -635,6 +652,7 @@ fun ReaderScreen(
                             }
                             IconButton(
                                 onClick = { viewModel.toggleTheme(currentlyDark = themeDark) },
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
                                     painter = painterResource(
@@ -655,7 +673,8 @@ fun ReaderScreen(
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = readerBackground,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
                         ),
                     )
                 }
@@ -853,7 +872,7 @@ fun ReaderScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 12.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -861,15 +880,16 @@ fun ReaderScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
                             text = "Sayfa çevriliyor...",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         TextButton(
                             onClick = { viewModel.cancelPageTranslation() },
+                            shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Icon(
@@ -891,14 +911,14 @@ fun ReaderScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 56.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.62f))
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Orijinal",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -923,15 +943,15 @@ fun ReaderScreen(
                             .navigationBarsPadding()
                             .padding(bottom = 16.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.55f))
+                            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
                             .clickable { viewModel.toggleChrome() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = state.progressLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -1656,11 +1676,14 @@ private fun KoharuReaderProgressBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+        tonalElevation = 2.dp,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1682,16 +1705,35 @@ private fun KoharuReaderProgressBar(
                     )
                 }
                 if (progress.isPaused) {
-                    TextButton(onClick = onResume, enabled = !progress.isCancelling) {
-                        Text("Devam et")
+                    FilledTonalButton(
+                        onClick = onResume,
+                        enabled = !progress.isCancelling,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text("Devam et", maxLines = 1)
                     }
                 } else {
-                    TextButton(onClick = onPause, enabled = !progress.isCancelling) {
-                        Text("Duraklat")
+                    TextButton(
+                        onClick = onPause,
+                        enabled = !progress.isCancelling,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("Duraklat", maxLines = 1)
                     }
                 }
-                TextButton(onClick = onCancel, enabled = !progress.isCancelling) {
-                    Text(if (progress.isCancelling) "İptal ediliyor…" else "× İptal")
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !progress.isCancelling,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (progress.isCancelling) "İptal ediliyor…" else "× İptal",
+                        maxLines = 1,
+                    )
                 }
             }
             LinearProgressIndicator(

@@ -1,9 +1,11 @@
 package com.example.panelceviri.ui.downloads
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,24 +14,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -41,13 +45,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.panelceviri.R
 import com.example.panelceviri.domain.download.DownloadQueueItem
 import com.example.panelceviri.domain.download.DownloadQueueStatus
 import com.example.panelceviri.domain.download.formatDownloadSpeed
+import com.example.panelceviri.ui.components.ModernEmptyState
+import com.example.panelceviri.ui.components.ModernIconBadge
+import com.example.panelceviri.ui.components.ModernStatusPill
+import com.example.panelceviri.ui.components.ModernTabBar
 
 /**
  * İndirmeler ekranı sekmeleri. İleride "Çeviriler" sekmesi buraya eklenir;
@@ -105,6 +115,9 @@ fun DownloadsScreen(
                         }
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
             )
         },
     ) { innerPadding ->
@@ -114,48 +127,53 @@ fun DownloadsScreen(
                 .padding(innerPadding),
         ) {
             if (DownloadsTab.entries.size > 1) {
-                TabRow(selectedTabIndex = selectedTab.ordinal) {
-                    DownloadsTab.entries.forEach { tab ->
-                        Tab(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            text = { Text(tab.label) },
-                        )
-                    }
-                }
+                ModernTabBar(
+                    tabs = DownloadsTab.entries.map { it.label },
+                    selectedIndex = selectedTab.ordinal,
+                    onSelect = { selectedTab = DownloadsTab.entries[it] },
+                )
             }
 
             if (selectedTab == DownloadsTab.DOWNLOADS) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DownloadSettingsControls(
-                    wifiOnly = state.wifiOnly,
-                    maxConcurrentChapters = state.maxConcurrentChapters,
-                    onWifiOnlyChange = viewModel::setWifiOnly,
-                    onMaxConcurrentChange = viewModel::setMaxConcurrentChapters,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    TextButton(
-                        onClick = viewModel::pauseAll,
-                        enabled = state.hasPausable,
-                    ) { Text("Tümünü duraklat") }
-                    TextButton(
-                        onClick = viewModel::resumeAll,
-                        enabled = state.hasResumable,
-                    ) { Text("Tümünü sürdür") }
-                    TextButton(
-                        onClick = viewModel::clearCompleted,
-                        enabled = state.hasCompleted,
-                    ) { Text("Tamamlananları temizle") }
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DownloadSettingsControls(
+                            wifiOnly = state.wifiOnly,
+                            maxConcurrentChapters = state.maxConcurrentChapters,
+                            onWifiOnlyChange = viewModel::setWifiOnly,
+                            onMaxConcurrentChange = viewModel::setMaxConcurrentChapters,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = viewModel::pauseAll,
+                                enabled = state.hasPausable,
+                            ) { Text("Tümünü duraklat") }
+                            TextButton(
+                                onClick = viewModel::resumeAll,
+                                enabled = state.hasResumable,
+                            ) { Text("Tümünü sürdür") }
+                            TextButton(
+                                onClick = viewModel::clearCompleted,
+                                enabled = state.hasCompleted,
+                            ) { Text("Tamamlananları temizle") }
+                        }
+                    }
                 }
-                HorizontalDivider()
-            }
             }
 
             if (selectedTab == DownloadsTab.TRANSLATIONS) {
@@ -165,17 +183,21 @@ fun DownloadsScreen(
                     onRetry = viewModel::retryTranslation,
                 )
             } else if (state.items.isEmpty()) {
-                Box(
+                ModernEmptyState(
+                    painter = painterResource(R.drawable.ic_download),
+                    title = "İndirme yok",
+                    description = "Kuyruğa bölüm eklediğinizde indirmeler burada görünür.",
+                    actionLabel = if (onBack != null) "Geri dön" else null,
+                    onAction = onBack,
                     modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "İndirme yok",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                )
             } else {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
                         DownloadQueueRow(
                             item = item,
@@ -203,7 +225,6 @@ fun DownloadsScreen(
                                 dragTranslation = 0f
                             },
                         )
-                        HorizontalDivider()
                     }
                 }
             }
@@ -218,71 +239,80 @@ private fun TranslationQueueList(
     onRetry: (Long) -> Unit,
 ) {
     if (entries.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "Çeviri/analiz kuyruğu boş",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        ModernEmptyState(
+            icon = Icons.Filled.Refresh,
+            title = "Çeviri/analiz kuyruğu boş",
+            description = "Çeviri veya analiz başlatıldığında ilerleme burada görünür.",
+            modifier = Modifier.fillMaxSize(),
+        )
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         items(entries, key = { it.chapterId }) { entry ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                Text(
-                    text = entry.chapterTitle.ifBlank { "Bölüm #${entry.chapterId}" },
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "${entry.stage} %${entry.percent}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { entry.percent.coerceIn(0, 100) / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (entry.failedPageIndices.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = "Hatalı sayfalar: ${entry.failedPageIndices.joinToString(", ")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = entry.chapterTitle.ifBlank { "Bölüm #${entry.chapterId}" },
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                }
-                if (entry.error != null || entry.failedPageIndices.isNotEmpty()) {
-                    if (entry.error != null) {
+                    ModernStatusPill(
+                        text = "${entry.stage} %${entry.percent}",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    LinearProgressIndicator(
+                        progress = { entry.percent.coerceIn(0, 100) / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (entry.failedPageIndices.isNotEmpty()) {
                         Text(
-                            text = entry.error,
+                            text = "Hatalı sayfalar: ${entry.failedPageIndices.joinToString(", ")}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { onRetry(entry.chapterId) }) {
+                    if (entry.error != null || entry.failedPageIndices.isNotEmpty()) {
+                        if (entry.error != null) {
                             Text(
-                                if (entry.failedPageIndices.isEmpty()) {
-                                    "Tekrar dene"
-                                } else {
-                                    "Hatalıları tekrar dene"
-                                },
+                                text = entry.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        TextButton(onClick = { onCancel(entry.chapterId) }) {
-                            Text("Kapat")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { onRetry(entry.chapterId) }) {
+                                Text(
+                                    if (entry.failedPageIndices.isEmpty()) {
+                                        "Tekrar dene"
+                                    } else {
+                                        "Hatalıları tekrar dene"
+                                    },
+                                )
+                            }
+                            TextButton(onClick = { onCancel(entry.chapterId) }) {
+                                Text("Kapat")
+                            }
                         }
-                    }
-                } else {
-                    TextButton(onClick = { onCancel(entry.chapterId) }) {
-                        Text("İptal")
+                    } else {
+                        TextButton(onClick = { onCancel(entry.chapterId) }) {
+                            Text("İptal")
+                        }
                     }
                 }
             }
-            HorizontalDivider()
         }
     }
 }
@@ -311,7 +341,7 @@ private fun DownloadQueueRow(
     var menuOpen by remember(item.id) { mutableStateOf(false) }
     var failuresExpanded by remember(item.id) { mutableStateOf(false) }
 
-    Column(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
@@ -327,20 +357,27 @@ private fun DownloadQueueRow(
                     onDragEnd = { onDragEnd() },
                     onDragCancel = { onDragCancel() },
                 )
-            }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Filled.Menu,
+            ModernIconBadge(
+                icon = Icons.Filled.Menu,
                 contentDescription = "Sıralamak için sürükle",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(
                     text = item.chapterName,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -353,10 +390,11 @@ private fun DownloadQueueRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
+                ModernStatusPill(
                     text = item.statusLabel(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
             Box {
@@ -457,6 +495,7 @@ private fun DownloadQueueRow(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
         }
     }
 }
