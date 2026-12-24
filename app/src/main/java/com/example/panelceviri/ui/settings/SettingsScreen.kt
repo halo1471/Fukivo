@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -206,6 +207,27 @@ fun SettingsScreen(
             "Takip: ${intervalLabel(libraryUpdateInterval)}"
     val dataSummary =
         "Yerel & Drive · Önbellek: ${Formatter.formatFileSize(context, streamCacheBytes)}"
+    val activeOcrLabel = when (ocrEngineMode) {
+        DetectionSettingsStore.OCR_MODE_PADDLE -> "PaddleOCR"
+        DetectionSettingsStore.OCR_MODE_ML_KIT -> "ML Kit"
+        DetectionSettingsStore.OCR_MODE_BABERU -> "Baberu"
+        else -> ocrEngineMode
+    }
+    val lamaSummary = when (aiModelState) {
+        is AiModelState.Ready -> SystemSummaryItem("LaMa", "Hazır", SystemSummaryTone.SUCCESS)
+        is AiModelState.Downloading -> SystemSummaryItem("LaMa", "İndiriliyor", SystemSummaryTone.PRIMARY)
+        else -> SystemSummaryItem("LaMa", "Yok", SystemSummaryTone.NEUTRAL)
+    }
+    val koharuSummaryReady = koharuBridgeEnabled && koharuHealth == KoharuHealthResult.Ready
+    val systemSummaryItems = listOf(
+        SystemSummaryItem("OCR", activeOcrLabel, SystemSummaryTone.PRIMARY),
+        lamaSummary,
+        SystemSummaryItem(
+            label = "Koharu",
+            value = if (koharuSummaryReady) "Hazır" else "Kapalı",
+            tone = if (koharuSummaryReady) SystemSummaryTone.SUCCESS else SystemSummaryTone.NEUTRAL,
+        ),
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedContent(
@@ -223,7 +245,7 @@ fun SettingsScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
-                        .padding(top = 24.dp, bottom = 32.dp),
+                        .padding(top = 28.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
@@ -235,8 +257,10 @@ fun SettingsScreen(
                         text = "Çeviri, görünüm ve depolama",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 4.dp),
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SystemSummaryCard(items = systemSummaryItems)
 
                     SettingsSectionLabel("Hızlı Erişim")
                     SettingsCardGroup {
@@ -272,8 +296,8 @@ fun SettingsScreen(
                     SettingsCardGroup {
                         SettingsHubTile(
                             icon = Icons.Rounded.Send,
-                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
                             title = SettingsCategory.TRANSLATION_AI.title,
                             subtitle = aiSummary,
                             onClick = { category = SettingsCategory.TRANSLATION_AI },
@@ -281,8 +305,8 @@ fun SettingsScreen(
                         SettingsGroupDivider(startIndent = 70.dp)
                         SettingsHubTile(
                             icon = Icons.Rounded.Star,
-                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                             title = SettingsCategory.APPEARANCE_READER.title,
                             subtitle = appearanceSummary,
                             onClick = { category = SettingsCategory.APPEARANCE_READER },
@@ -290,8 +314,8 @@ fun SettingsScreen(
                         SettingsGroupDivider(startIndent = 70.dp)
                         SettingsHubTile(
                             icon = Icons.Rounded.Home,
-                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
                             title = SettingsCategory.LIBRARY_DOWNLOADS.title,
                             subtitle = librarySummary,
                             onClick = { category = SettingsCategory.LIBRARY_DOWNLOADS },
@@ -299,8 +323,8 @@ fun SettingsScreen(
                         SettingsGroupDivider(startIndent = 70.dp)
                         SettingsHubTile(
                             icon = Icons.Rounded.Share,
-                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconContainer = MaterialTheme.colorScheme.surfaceVariant,
                             title = SettingsCategory.DATA_BACKUP.title,
                             subtitle = dataSummary,
                             onClick = { category = SettingsCategory.DATA_BACKUP },
@@ -736,7 +760,7 @@ private fun TranslationAiSettings(
     AiModelStatusCard(
         title = "Baberu OCR",
         subtitle = "Deneysel ONNX OCR modeli; yoksa ML Kit kullanılır.",
-        sizeHint = "Paket boyutu ~122 MB",
+        sizeHint = "~122 MB · v1.2",
         isReady = baberuReady,
         isDownloading = baberuDownloading,
         progress = (baberuModelState as? AiModelState.Downloading)?.progress,
@@ -744,26 +768,22 @@ private fun TranslationAiSettings(
         onDownload = onDownloadBaberu,
         onDelete = onDeleteBaberu,
     )
-    SettingsCardGroup {
-        SettingsSwitchTile(
-            title = "AI Arka Plan Onarımı (LaMa)",
-            subtitle = "LaMa yoksa OpenCV TELEA kullanılır.",
-            checked = aiInpaintEnabled,
-            onCheckedChange = onAiInpaintChange,
-        )
-    }
     val lamaReady = aiModelState is AiModelState.Ready
     val lamaDownloading = aiModelState is AiModelState.Downloading
     AiModelStatusCard(
         title = "LaMa AI Onarım",
         subtitle = "Metin temizleme için yerel AI arka plan onarımı.",
-        sizeHint = "Model boyutu ~197 MB",
+        sizeHint = "~197 MB",
         isReady = lamaReady,
         isDownloading = lamaDownloading,
         progress = (aiModelState as? AiModelState.Downloading)?.progress,
         error = (aiModelState as? AiModelState.Error)?.message,
         onDownload = onDownloadAi,
         onDelete = onDeleteAi,
+        toggleTitle = "AI Arka Plan Onarımı (LaMa)",
+        toggleSubtitle = "LaMa yoksa OpenCV TELEA kullanılır.",
+        toggleChecked = aiInpaintEnabled,
+        onToggleChange = onAiInpaintChange,
     )
 
     SettingsSectionLabel("Algılama & Okuma")
@@ -916,6 +936,8 @@ private fun AppearanceReaderSettings(
     readerSummary: String,
     onOpenReaderSettings: () -> Unit,
 ) {
+    ThemeLivePreviewCard(preferences = themePreferences)
+
     SettingsSectionLabel("Tema Modu")
     SettingsCardGroup {
         Column(

@@ -115,10 +115,7 @@ internal fun ColorScheme.withAmoledBlack(): ColorScheme = copy(
 )
 
 @Composable
-fun PanelCeviriTheme(
-    preferences: ThemePreferences = ThemePreferences.DEFAULTS,
-    content: @Composable () -> Unit,
-) {
+internal fun colorSchemeFor(preferences: ThemePreferences): ColorScheme {
     val darkTheme = preferences.resolvesToDark(isSystemInDarkTheme())
     val context = LocalContext.current
     val baseScheme = when {
@@ -128,14 +125,20 @@ fun PanelCeviriTheme(
         else -> lightSchemeFor(preferences.palette)
     }
     // AMOLED yalnızca karanlık tema çözüldüğünde uygulanır.
-    val colorScheme = if (preferences.amoledBlack && darkTheme) {
+    return if (preferences.amoledBlack && darkTheme) {
         baseScheme.withAmoledBlack()
     } else {
         baseScheme
     }
+}
 
+@Composable
+fun PanelCeviriTheme(
+    preferences: ThemePreferences = ThemePreferences.DEFAULTS,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = colorSchemeFor(preferences),
         typography = PanelCeviriTypography,
         shapes = PanelCeviriShapes,
         content = content,
