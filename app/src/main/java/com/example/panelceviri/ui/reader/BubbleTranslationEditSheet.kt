@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.reader
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,11 +14,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +57,8 @@ fun BubbleTranslationEditSheet(
         translateOverride: String?,
     ) -> Unit,
     onClearTranslation: () -> Unit,
+    onAddGlossary: (source: String, target: String) -> Unit,
+    onAddGlossaryAndRetranslate: (source: String, target: String) -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         var translatedText by remember(bubble.id) { mutableStateOf(bubble.translatedText.orEmpty()) }
@@ -63,6 +68,12 @@ fun BubbleTranslationEditSheet(
         }
         var cleanMethod by remember(bubble.id) { mutableStateOf(bubble.manualCleanMethod) }
         var type by remember(bubble.id) { mutableStateOf(bubble.manualType) }
+        var showGlossaryForm by remember(bubble.id) { mutableStateOf(false) }
+        var glossarySource by remember(bubble.id) { mutableStateOf("") }
+        var glossaryTarget by remember(bubble.id) { mutableStateOf("") }
+        var glossaryError by remember(bubble.id) { mutableStateOf<String?>(null) }
+        var glossaryNotice by remember(bubble.id) { mutableStateOf<String?>(null) }
+        val sourceSuggestion = (bubble.ocrText ?: "").trim().take(60)
 
         Column(
             modifier = Modifier
@@ -116,6 +127,101 @@ fun BubbleTranslationEditSheet(
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
                 ) { Text("Kısaltarak çevir") }
+            }
+
+            FilledTonalButton(
+                onClick = {
+                    showGlossaryForm = !showGlossaryForm
+                    glossaryError = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Sözlüğe terim ekle") }
+
+            if (showGlossaryForm) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Seri sözlüğüne ekle",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        OutlinedTextField(
+                            value = glossarySource,
+                            onValueChange = {
+                                glossarySource = it
+                                glossaryError = null
+                            },
+                            label = { Text("Kaynak terim") },
+                            placeholder = {
+                                if (sourceSuggestion.isNotBlank()) Text(sourceSuggestion.take(24))
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = glossaryTarget,
+                            onValueChange = {
+                                glossaryTarget = it
+                                glossaryError = null
+                            },
+                            label = { Text("Türkçe karşılık") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        glossaryError?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        glossaryNotice?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val source = glossarySource.trim()
+                                val target = glossaryTarget.trim()
+                                if (source.isEmpty() || target.isEmpty()) {
+                                    glossaryError = "Kaynak terim ve Türkçe karşılık gerekli."
+                                } else {
+                                    onAddGlossaryAndRetranslate(source, target)
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Kaydet ve yeniden çevir") }
+                        OutlinedButton(
+                            onClick = {
+                                val source = glossarySource.trim()
+                                val target = glossaryTarget.trim()
+                                if (source.isEmpty() || target.isEmpty()) {
+                                    glossaryError = "Kaynak terim ve Türkçe karşılık gerekli."
+                                } else {
+                                    onAddGlossary(source, target)
+                                    glossaryNotice = "Sözlüğe eklendi: $source → $target"
+                                    glossarySource = ""
+                                    glossaryTarget = ""
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Sadece kaydet") }
+                    }
+                }
             }
 
             Text("Kaynak metin (isteğe bağlı)", style = MaterialTheme.typography.labelLarge)

@@ -1055,6 +1055,20 @@ fun ReaderScreen(
                     viewModel.clearBubbleTranslation(bubble)
                     selectedBubble = null
                 },
+                onAddGlossary = { source, target ->
+                    viewModel.addGlossaryTerm(source, target)
+                },
+                onAddGlossaryAndRetranslate = { source, target ->
+                    val cleanSource = source.trim()
+                    val cleanTarget = target.trim()
+                    viewModel.addGlossaryTerm(cleanSource, cleanTarget)
+                    viewModel.retranslateBubble(
+                        bubble = bubble,
+                        shorten = false,
+                        successNotice = "Sözlüğe eklendi: $cleanSource → $cleanTarget",
+                    )
+                    selectedBubble = null
+                },
             )
         }
 

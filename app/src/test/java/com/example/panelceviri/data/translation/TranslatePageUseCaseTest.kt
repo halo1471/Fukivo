@@ -251,6 +251,42 @@ class TranslatePageUseCaseTest {
     }
 
     @Test
+    fun `sozluge terim eklenince cacheKeyFor degisir ve ceviri onbellegi yenilenir`() = runBlocking {
+        val source = FakeSource()
+        source.bubbles["b1"] = bubble("b1", "/p1.jpg", 1, ocr = "Little Light")
+        val cache = InMemoryTranslationCacheStore()
+        val translator = CountingTranslator()
+        val useCase = newUseCase(source, cache, translator)
+        val settings = TranslationSettings.DEFAULTS
+        val resolved = ResolvedTranslator(
+            translator = translator,
+            profile = EngineProfile(
+                id = "profile-1",
+                name = "Test",
+                type = TranslationEngineType.OPENAI,
+                model = "test-model",
+            ),
+        )
+        val glossary = mapOf("Little Light" to "Küçük Işık")
+        val before = useCase.cacheKeyFor(1L, "/p1.jpg", "hash-1", settings, emptyMap(), resolved)
+        val after = useCase.cacheKeyFor(1L, "/p1.jpg", "hash-1", settings, glossary, resolved)
+        assertTrue("Sozluk parmak izi degismeli", before != after)
+        cache.put(
+            cacheKey = before,
+            pageHash = "hash-1",
+            targetLang = "tr",
+            modelKey = "OPENAI:test-model:profile-1",
+            translations = mapOf("b1" to "eski ceviri"),
+        )
+
+        val result = useCase.translatePage(1L, "/p1.jpg", settings, glossary = glossary)
+
+        assertFalse(result.usedCache)
+        assertEquals(1, translator.requestCount)
+        assertEquals(glossary, translator.lastRequest?.glossary)
+    }
+
+    @Test
     fun `sfx kapaliyken sfx kutusu motora ve temizlemeye girmez`() = runBlocking {
         val source = FakeSource()
         source.bubbles["sfx"] = bubble(

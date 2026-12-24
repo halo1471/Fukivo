@@ -1146,7 +1146,11 @@ class ReaderViewModel @Inject constructor(
     }
 
     /** Geçici motorla yeniden çevir; [shorten] true ise "kısa tut" yönergesi eklenir. */
-    fun retranslateBubble(bubble: DetectedBubble, shorten: Boolean) {
+    fun retranslateBubble(
+        bubble: DetectedBubble,
+        shorten: Boolean,
+        successNotice: String? = null,
+    ) {
         val useCase = translatePageUseCase ?: return
         val position = _state.value.pages.indexOfFirst { it.path == bubble.pagePath }
         claimLocalWork(_state.value.chapterId)
@@ -1163,6 +1167,7 @@ class ReaderViewModel @Inject constructor(
                 val notice = when {
                     translated == null ->
                         "Yeniden çeviri yapılamadı. Aktif motoru ve çevrilecek metni kontrol edin."
+                    successNotice != null -> successNotice
                     shorten -> "Çeviri kısaltılarak yenilendi."
                     else -> "Çeviri yenilendi."
                 }
@@ -1207,7 +1212,10 @@ class ReaderViewModel @Inject constructor(
         val cleanTarget = target.trim()
         if (cleanSource.isEmpty() || cleanTarget.isEmpty()) return
         _state.update { current ->
-            current.copy(translationGlossary = current.translationGlossary + (cleanSource to cleanTarget))
+            current.copy(
+                translationGlossary = current.translationGlossary + (cleanSource to cleanTarget),
+                translationNotice = "Sözlüğe eklendi: $cleanSource → $cleanTarget",
+            )
         }
         viewModelScope.launch {
             runCatching { translationGlossaryStore.upsert(key, cleanSource, cleanTarget) }
