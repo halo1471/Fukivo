@@ -26,4 +26,34 @@ class TranslationSettingsFontDefaultsTest {
         assertEquals(8f, custom.overlayMinFontSize)
         assertEquals(21f, custom.overlayMaxFontSize)
     }
+
+    @Test
+    fun `custom font seciliyken dosya korunur ve yerlesik fonta gecis calisir`() {
+        val custom = TranslationSettings(
+            overlayFont = TranslationFont.CUSTOM,
+            customFontPath = "/data/user/0/com.example.panelceviri/files/fonts/custom_font.ttf",
+            customFontName = "CCWildWords",
+        ).normalized()
+        assertEquals(TranslationFont.CUSTOM, custom.overlayFont)
+        assertEquals("CCWildWords", custom.customFontName)
+
+        val switched = custom.copy(overlayFont = TranslationFont.PATRICK_HAND).normalized()
+        assertEquals(TranslationFont.PATRICK_HAND, switched.overlayFont)
+        assertEquals(custom.customFontPath, switched.customFontPath)
+        assertEquals("CCWildWords", switched.customFontName)
+
+        val back = switched.copy(overlayFont = TranslationFont.CUSTOM).normalized()
+        assertEquals(TranslationFont.CUSTOM, back.overlayFont)
+        assertEquals(custom.customFontPath, back.customFontPath)
+    }
+
+    @Test
+    fun `custom font yolu yoksa CUSTOM patrick hande doner`() {
+        val broken = TranslationSettings(
+            overlayFont = TranslationFont.CUSTOM,
+            customFontPath = null,
+        ).normalized()
+        assertEquals(TranslationFont.PATRICK_HAND, broken.overlayFont)
+        assertEquals(null, broken.customFontName)
+    }
 }

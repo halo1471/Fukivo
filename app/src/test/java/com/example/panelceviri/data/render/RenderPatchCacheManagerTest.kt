@@ -48,6 +48,27 @@ class RenderPatchCacheManagerTest {
     }
 
     @Test
+    fun `custom font kimligi sadece aktifken hash degistirir`() {
+        val builtIn = RenderPatchCacheManager.inputHash(
+            "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null,
+            fontName = "PATRICK_HAND",
+            fontIdentity = "",
+        )
+        val customActive = RenderPatchCacheManager.inputHash(
+            "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null,
+            fontName = "CUSTOM",
+            fontIdentity = "custom:custom_font.ttf:10:20",
+        )
+        val customActiveSamePath = RenderPatchCacheManager.inputHash(
+            "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null,
+            fontName = "PATRICK_HAND",
+            fontIdentity = "",
+        )
+        assertTrue(builtIn != customActive)
+        assertEquals(builtIn, customActiveSamePath)
+    }
+
+    @Test
     fun `style yan dosyasi yazilip okunur stroke null korunur`() = runBlocking {
         val manager = RenderPatchCacheManager(tempDir())
         manager.putTextStyle("h1", 0xFFE55050.toInt(), 0xFFFFFFFF.toInt())

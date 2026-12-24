@@ -7,6 +7,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -206,48 +219,48 @@ fun TranslationPreferencesSection(
     }
 
     Text("Çeviri yazı tipi", style = MaterialTheme.typography.bodySmall)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TranslationFont.entries.forEach { font ->
-            val selected = settings.overlayFont == font
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = selected,
-                        onClick = { onUpdate(settings.copy(overlayFont = font)) },
-                        role = Role.RadioButton,
-                    ),
-                shape = MaterialTheme.shapes.medium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    },
-                ),
+    val activeFont = settings.overlayFont
+    val activeFontName = when {
+        activeFont == TranslationFont.CUSTOM -> settings.customFontName ?: "Özel Font"
+        else -> activeFont.label
+    }
+    var showFontSheet by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { showFontSheet = true },
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(
-                        text = font.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                    FontPreviewText(font = font)
-                }
+                Text(
+                    text = activeFontName,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Değiştir ›",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
+            FontPreviewText(
+                font = activeFont,
+                customFontPath = settings.customFontPath.takeIf { activeFont == TranslationFont.CUSTOM },
+            )
         }
     }
-    CustomFontSection(settings, onUpdate)
+    if (showFontSheet) {
+        FontPickerSheet(
+            settings = settings,
+            onUpdate = onUpdate,
+            onDismiss = { showFontSheet = false },
+        )
+    }
     Text(
         "Minimum yazı boyutu: ${(settings.overlayMinFontSize * 10).roundToInt() / 10f} sp",
         style = MaterialTheme.typography.bodySmall,
@@ -309,11 +322,232 @@ fun TranslationPreferencesSection(
     }
 }
 
-/** Font seçeneğini kendi gerçek Android Typeface'i ile kısa Türkçe örnekle önizler. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FontPreviewText(font: TranslationFont) {
+private fun FontPickerSheet(
+    settings: TranslationSettings,
+    onUpdate: (TranslationSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
-    val typeface = remember(font) { previewTypeface(context, font) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var errorText by remember { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { copyCustomFont(context, uri) }
+            result.fold(
+                onSuccess = { loaded ->
+                    errorText = null
+                    onUpdate(
+                        settings.copy(
+                            customFontPath = loaded.path,
+                            customFontName = loaded.displayName,
+                            overlayFont = TranslationFont.CUSTOM,
+                        ),
+                    )
+                },
+                onFailure = {
+                    errorText = "Font y\u00fcklenemedi: .ttf veya .otf dosyas\u0131 se\u00e7in."
+                },
+            )
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("\u00c7eviri Yaz\u0131 Tipi", style = MaterialTheme.typography.titleMedium)
+            errorText?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (!settings.customFontPath.isNullOrBlank()) {
+                CustomFontRow(
+                    settings = settings,
+                    selected = settings.overlayFont == TranslationFont.CUSTOM,
+                    onSelect = { onUpdate(settings.copy(overlayFont = TranslationFont.CUSTOM)) },
+                    onReplace = { launcher.launch(arrayOf("*/*")) },
+                    onRemove = {
+                        val path = settings.customFontPath
+                        scope.launch(Dispatchers.IO) { path?.let { runCatching { File(it).delete() } } }
+                        onUpdate(
+                            settings.copy(
+                                customFontPath = null,
+                                customFontName = null,
+                                overlayFont = if (settings.overlayFont == TranslationFont.CUSTOM) {
+                                    TranslationFont.PATRICK_HAND
+                                } else {
+                                    settings.overlayFont
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+
+            val builtIns = TranslationFont.entries.filter { it != TranslationFont.CUSTOM }
+            builtIns.chunked(2).forEach { rowFonts ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowFonts.forEach { font ->
+                        FontChoiceCard(
+                            font = font,
+                            label = font.label,
+                            selected = settings.overlayFont == font,
+                            customFontPath = null,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onUpdate(settings.copy(overlayFont = font)) },
+                        )
+                    }
+                    if (rowFonts.size == 1) {
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { launcher.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("\u00d6zel Font Y\u00fckle (.ttf/.otf)") }
+        }
+    }
+}
+
+@Composable
+private fun CustomFontRow(
+    settings: TranslationSettings,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onReplace: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val label = settings.customFontName ?: settings.customFontPath?.substringAfterLast('/') ?: "\u00d6zel Font"
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Se\u00e7ili",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                FontPreviewText(font = TranslationFont.CUSTOM, customFontPath = settings.customFontPath)
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "\u00d6zel font se\u00e7enekleri",
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Fontu de\u011fi\u015ftir") },
+                        onClick = {
+                            menuOpen = false
+                            onReplace()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Kald\u0131r", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            onRemove()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FontChoiceCard(
+    font: TranslationFont,
+    label: String,
+    selected: Boolean,
+    customFontPath: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier.selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Se\u00e7ili",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            FontPreviewText(font = font, customFontPath = customFontPath)
+        }
+    }
+}
+
+/** Font se\u00e7ene\u011fini kendi ger\u00e7ek Android Typeface'i ile k\u0131sa T\u00fcrk\u00e7e \u00f6rnekle \u00f6nizler. */
+@Composable
+private fun FontPreviewText(font: TranslationFont, customFontPath: String? = null) {
+    val context = LocalContext.current
+    val typeface = remember(font, customFontPath) { previewTypeface(context, font, customFontPath) }
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     AndroidView(
         factory = { ctx ->
@@ -323,7 +557,7 @@ private fun FontPreviewText(font: TranslationFont) {
             }
         },
         update = { view ->
-            view.text = "Şey… Ğ/İ/ı hazır!"
+            view.text = "\u015eey\u2026 \u011e/\u0130/\u0131 haz\u0131r!"
             view.setTextColor(textColor)
             view.typeface = typeface
         },
@@ -331,8 +565,16 @@ private fun FontPreviewText(font: TranslationFont) {
     )
 }
 
-private fun previewTypeface(context: android.content.Context, font: TranslationFont): android.graphics.Typeface {
+private fun previewTypeface(
+    context: android.content.Context,
+    font: TranslationFont,
+    customFontPath: String?,
+): android.graphics.Typeface {
     val boldSans = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+    if (font == TranslationFont.CUSTOM) {
+        val path = customFontPath?.trim()?.takeIf { it.isNotEmpty() } ?: return boldSans
+        return runCatching { android.graphics.Typeface.createFromFile(File(path)) }.getOrNull() ?: boldSans
+    }
     val assetPath = AndroidTypesetter.assetPathFor(font)
     if (assetPath != null) {
         return runCatching {
@@ -346,86 +588,10 @@ private fun previewTypeface(context: android.content.Context, font: TranslationF
     }
 }
 
-/** SAF ile özel .ttf/.otf çizgi roman fontu yükleme + canlı Türkçe önizleme. */
-@Composable
-private fun CustomFontSection(
-    settings: TranslationSettings,
-    onUpdate: (TranslationSettings) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var previewTick by remember { mutableStateOf(0) }
+private data class LoadedCustomFont(val path: String, val displayName: String)
 
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { copyCustomFont(context, uri) }
-            result.fold(
-                onSuccess = { path ->
-                    errorText = null
-                    previewTick++
-                    onUpdate(settings.copy(customFontPath = path))
-                },
-                onFailure = {
-                    errorText = "Font yüklenemedi: .ttf veya .otf dosyası seçin."
-                },
-            )
-        }
-    }
-
-    Text("Özel font", style = MaterialTheme.typography.bodySmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-            onClick = { launcher.launch(arrayOf("*/*")) },
-        ) { Text("Özel Font Yükle (.ttf/.otf)") }
-        if (!settings.customFontPath.isNullOrBlank()) {
-            TextButton(
-                onClick = {
-                    val path = settings.customFontPath
-                    scope.launch(Dispatchers.IO) { path?.let { runCatching { File(it).delete() } } }
-                    onUpdate(settings.copy(customFontPath = null))
-                },
-            ) { Text("Kaldır") }
-        }
-    }
-    errorText?.let { message ->
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-    val customPath = settings.customFontPath
-    if (!customPath.isNullOrBlank()) {
-        Text(
-            text = "Yüklü özel font: ${File(customPath).name}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        androidx.compose.runtime.key(customPath, previewTick) {
-        AndroidView(
-            factory = { ctx ->
-                TextView(ctx).apply {
-                    text = "Şey… Ğ/İ/ı hazır!"
-                    textSize = 20f
-                }
-            },
-            update = { view ->
-                view.typeface = runCatching {
-                    android.graphics.Typeface.createFromFile(File(customPath))
-                }.getOrNull()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        }
-    }
-}
-
-/** SAF belgesini uygulama içi fonts klasörüne kopyalar; uzantı doğrulanır. */
-private fun copyCustomFont(context: android.content.Context, uri: Uri): Result<String> = runCatching {
+/** SAF belgesini uygulama i\u00e7i fonts klas\u00f6r\u00fcne kopyalar; uzant\u0131 do\u011frulan\u0131r. */
+private fun copyCustomFont(context: android.content.Context, uri: Uri): Result<LoadedCustomFont> = runCatching {
     var displayName = ""
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -434,13 +600,14 @@ private fun copyCustomFont(context: android.content.Context, uri: Uri): Result<S
         }
     }
     val extension = displayName.substringAfterLast('.', "").lowercase()
-    require(extension == "ttf" || extension == "otf") { "Geçersiz font uzantısı: $displayName" }
+    require(extension == "ttf" || extension == "otf") { "Ge\u00e7ersiz font uzant\u0131s\u0131: $displayName" }
     val dir = File(context.filesDir, "fonts").apply { mkdirs() }
     val target = File(dir, "custom_font.$extension")
     val input = context.contentResolver.openInputStream(uri)
-        ?: throw IllegalStateException("Dosya açılamadı")
+        ?: throw IllegalStateException("Dosya a\u00e7\u0131lamad\u0131")
     input.use { stream ->
         target.outputStream().use { out -> stream.copyTo(out) }
     }
-    target.absolutePath
+    val shownName = displayName.substringBeforeLast('.').trim().ifBlank { "\u00d6zel Font" }
+    LoadedCustomFont(path = target.absolutePath, displayName = shownName)
 }

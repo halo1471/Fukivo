@@ -78,6 +78,7 @@ internal data class TranslationSettingsBackupDto(
     val overlayMinFontSize: Float = 11f,
     val overlayMaxFontSize: Float = 25f,
     val customFontPath: String? = null,
+    val customFontName: String? = null,
 )
 
 @Serializable
@@ -242,6 +243,7 @@ class SettingsBackupManager @Inject constructor(
                 overlayMinFontSize = settings.overlayMinFontSize,
                 overlayMaxFontSize = settings.overlayMaxFontSize,
                 customFontPath = settings.customFontPath,
+                customFontName = settings.customFontName,
             )
         },
         detection = DetectionBackupDto(
@@ -310,6 +312,7 @@ class SettingsBackupManager @Inject constructor(
                 overlayMinFontSize = translation.overlayMinFontSize,
                 overlayMaxFontSize = translation.overlayMaxFontSize,
                 customFontPath = translation.customFontPath,
+                customFontName = translation.customFontName,
             )
         }
 

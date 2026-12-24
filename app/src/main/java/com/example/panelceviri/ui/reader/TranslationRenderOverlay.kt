@@ -182,8 +182,9 @@ private fun resolvePrimaryTypeface(
     customFontPath: String? = null,
 ): Typeface {
     val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
-    // Kullanıcının yüklediği özel font varsa önce o denenir (#5).
-    resolveCustomTypeface(customFontPath)?.let { return it }
+    if (font == TranslationFont.CUSTOM) {
+        return resolveCustomTypeface(customFontPath) ?: boldSans
+    }
     AndroidTypesetter.assetPathFor(font)?.let { assetPath ->
         return resolveBundledTypeface(context, assetPath) ?: boldSans
     }

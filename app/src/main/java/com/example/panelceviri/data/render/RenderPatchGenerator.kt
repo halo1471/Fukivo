@@ -197,6 +197,8 @@ class RenderPatchGenerator @Inject constructor(
         }
         val typeset = if (!text.isNullOrBlank()) {
             val pageScale = pageScaleFor(bubble.pagePath)
+            val activeCustomFontPath = settings.customFontPath
+                .takeIf { settings.overlayFont == com.example.panelceviri.domain.translation.TranslationFont.CUSTOM }
             val input = TypesetInput(
                 text = text,
                 box = widenForStitch(inpainted.targetRect, typesetWidthOverride),
@@ -207,7 +209,7 @@ class RenderPatchGenerator @Inject constructor(
                 minFontSizeSp = settings.overlayMinFontSize * pageScale,
                 maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
                 applyEllipseShrink = applyEllipseShrinkFor(bubble),
-                customFontPath = settings.customFontPath,
+                customFontPath = activeCustomFontPath,
                 pageScale = pageScale,
             )
             val initial = typesetter.layout(input)
@@ -357,6 +359,7 @@ class RenderPatchGenerator @Inject constructor(
 
     /** Özel font dosyası kimliği: inputHash'e girer, dosya değişirse yama yenilenir. */
     private fun customFontIdentity(settings: TranslationSettings): String {
+        if (settings.overlayFont != com.example.panelceviri.domain.translation.TranslationFont.CUSTOM) return ""
         val path = settings.customFontPath?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
         val file = File(path)
         return if (file.canRead()) {
@@ -465,6 +468,8 @@ class RenderPatchGenerator @Inject constructor(
         val applyEllipseShrink = applyEllipseShrinkFor(bubble)
         var expandedFromDisk = false
         val typeset = if (!text.isNullOrBlank()) {
+            val activeCustomFontPath = settings.customFontPath
+                .takeIf { settings.overlayFont == com.example.panelceviri.domain.translation.TranslationFont.CUSTOM }
             val input = TypesetInput(
                 text = text,
                 box = inverseInnerBox(existing.innerBox, shape, applyEllipseShrink),
@@ -474,7 +479,7 @@ class RenderPatchGenerator @Inject constructor(
                 minFontSizeSp = settings.overlayMinFontSize * pageScale,
                 maxFontSizeSp = effectiveMaxSp(settings, bubble, pageScale),
                 applyEllipseShrink = applyEllipseShrink,
-                customFontPath = settings.customFontPath,
+                customFontPath = activeCustomFontPath,
                 pageScale = pageScale,
             )
             val initial = typesetter.layout(input)

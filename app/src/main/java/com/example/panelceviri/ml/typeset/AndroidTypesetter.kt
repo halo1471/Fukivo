@@ -62,21 +62,26 @@ class AndroidTypesetter @Inject constructor(
         font: TranslationFont,
         customFontPath: String? = null,
     ): Typeface {
-        val cacheKey = font.name + "|" + (customFontPath ?: "-")
+        val activeCustomPath = customFontPath.takeIf { font == TranslationFont.CUSTOM }
+        val cacheKey = font.name + "|" + (activeCustomPath ?: "-")
         synchronized(resolvedByFont) {
             resolvedByFont[cacheKey]?.let { return it }
-            val assetPath = assetPathFor(font)
-            val resolved = resolveCustomFont(customFontPath) ?: if (assetPath != null) {
-                tryResolveAsset(assetPath) ?: fallbackTypeface()
+            val resolved = if (font == TranslationFont.CUSTOM) {
+                resolveCustomFont(activeCustomPath) ?: fallbackTypeface()
             } else {
-                when (font) {
-                    TranslationFont.SANS_SERIF ->
-                        Typeface.create("sans-serif", Typeface.BOLD)
-                    TranslationFont.SERIF ->
-                        Typeface.create("serif", Typeface.BOLD)
-                    TranslationFont.MONOSPACE ->
-                        Typeface.create("monospace", Typeface.BOLD)
-                    else -> fallbackTypeface()
+                val assetPath = assetPathFor(font)
+                if (assetPath != null) {
+                    tryResolveAsset(assetPath) ?: fallbackTypeface()
+                } else {
+                    when (font) {
+                        TranslationFont.SANS_SERIF ->
+                            Typeface.create("sans-serif", Typeface.BOLD)
+                        TranslationFont.SERIF ->
+                            Typeface.create("serif", Typeface.BOLD)
+                        TranslationFont.MONOSPACE ->
+                            Typeface.create("monospace", Typeface.BOLD)
+                        else -> fallbackTypeface()
+                    }
                 }
             }
             resolvedByFont[cacheKey] = resolved
@@ -131,6 +136,7 @@ class AndroidTypesetter @Inject constructor(
             TranslationFont.SANS_SERIF,
             TranslationFont.SERIF,
             TranslationFont.MONOSPACE,
+            TranslationFont.CUSTOM,
             -> null
         }
     }

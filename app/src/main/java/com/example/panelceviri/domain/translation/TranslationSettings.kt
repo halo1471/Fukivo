@@ -18,6 +18,7 @@ enum class TranslationFont(val label: String) {
     COMIC_RELIEF("Comic Relief"),
     BALSAMIQ_SANS("Balsamiq Sans"),
     ITIM("Itim"),
+    CUSTOM("Özel Font"),
     ;
 }
 
@@ -43,6 +44,8 @@ data class TranslationSettings(
     val overlayMaxFontSize: Float = 25f,
     /** Kullanıcının SAF ile yüklediği özel font dosyasının yolu (cihaza özel). */
     val customFontPath: String? = null,
+    /** Özel fontun listede gösterilecek adı (SAF displayName). */
+    val customFontName: String? = null,
 ) {
 
     fun normalized(): TranslationSettings {
@@ -68,13 +71,23 @@ data class TranslationSettings(
         }
         val cleanMinFontSize = upgradedMin.coerceIn(8f, 32f)
         val cleanMaxFontSize = upgradedMax.coerceIn(cleanMinFontSize, 32f)
+        val cleanCustomFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanCustomFontName = customFontName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cleanCustomFontPath?.substringAfterLast('/')?.substringAfterLast('\\')
+        val cleanOverlayFont = when {
+            cleanCustomFontPath == null && overlayFont == TranslationFont.CUSTOM ->
+                TranslationFont.PATRICK_HAND
+            else -> overlayFont
+        }
         return copy(
-            customFontPath = customFontPath?.trim()?.takeIf { it.isNotEmpty() },
+            customFontPath = cleanCustomFontPath,
+            customFontName = if (cleanCustomFontPath == null) null else cleanCustomFontName,
             activeProfileId = activeProfileId?.trim()?.takeIf { it.isNotEmpty() },
             mode = cleanMode,
             sourceLanguage = cleanSource,
             targetLanguage = cleanTarget,
             replaceSfx = replaceSfx && translateSfx,
+            overlayFont = cleanOverlayFont,
             overlayMinFontSize = cleanMinFontSize,
             overlayMaxFontSize = cleanMaxFontSize,
         )
