@@ -8,6 +8,13 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -135,6 +143,7 @@ import kotlinx.coroutines.launch
 /** Tek bir sayfa için çözülecek en büyük yükseklik (piksel). */
 private const val MAX_DECODE_HEIGHT_PX = 4096
 private val PENDING_PAGE_HEIGHT = 400.dp
+private val ReaderChromeEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** Aktif çeviri motorunun görünen adı (seçili ve etkin profil; yoksa ilk etkin). */
 internal fun activeTranslationEngineName(
@@ -576,7 +585,13 @@ fun ReaderScreen(
             containerColor = readerBackground,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                if (state.toolbarVisible && !state.fullscreen) {
+                AnimatedVisibility(
+                    visible = state.toolbarVisible && !state.fullscreen,
+                    enter = fadeIn(tween(220, easing = ReaderChromeEasing)) +
+                        slideInVertically(tween(220, easing = ReaderChromeEasing)) { -it },
+                    exit = fadeOut(tween(160, easing = ReaderChromeEasing)) +
+                        slideOutVertically(tween(160, easing = ReaderChromeEasing)) { -it },
+                ) {
                     TopAppBar(
                         title = {
                             Column {
@@ -601,7 +616,7 @@ fun ReaderScreen(
                             IconButton(onClick = onBack) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = null,
+                                    contentDescription = "Geri",
                                 )
                             }
                         },
@@ -610,16 +625,20 @@ fun ReaderScreen(
                                 onClick = { showTranslateConfirm = true },
                                 shape = RoundedCornerShape(50),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(34.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 ),
                             ) {
-                                Text("Çevir", maxLines = 1)
+                                Text(
+                                    text = "Çevir",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
                             }
                             if (koharuBridgeEnabled) {
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(8.dp))
                                 FilledTonalButton(
                                     onClick = {
                                         viewModel.openKoharuBridgeSheet()
@@ -627,35 +646,31 @@ fun ReaderScreen(
                                     },
                                     shape = RoundedCornerShape(50),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(34.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
-                                    Text("Koharu", maxLines = 1)
+                                    Text(
+                                        text = "Koharu",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
+                            Spacer(Modifier.width(4.dp))
                             if (state.sourceKind == ReaderSourceKind.STREAM) {
-                                IconButton(
-                                    onClick = { showFolderPicker = true },
-                                    modifier = Modifier.size(40.dp),
-                                ) {
+                                IconButton(onClick = { showFolderPicker = true }) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_download),
                                         contentDescription = "Bu bölümü indir",
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { showSettingsSheet = true },
-                                modifier = Modifier.size(40.dp),
-                            ) {
+                            IconButton(onClick = { showSettingsSheet = true }) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
                                     contentDescription = "Okuyucu ayarları",
                                 )
                             }
-                            IconButton(
-                                onClick = { viewModel.toggleTheme(currentlyDark = themeDark) },
-                                modifier = Modifier.size(40.dp),
-                            ) {
+                            IconButton(onClick = { viewModel.toggleTheme(currentlyDark = themeDark) }) {
                                 Icon(
                                     painter = painterResource(
                                         if (readerDark) {
@@ -936,18 +951,24 @@ fun ReaderScreen(
                     )
                 }
 
-                if (settings.showPageNumber && !state.isLoading && state.error == null &&
-                    (state.fullscreen || !state.toolbarVisible) && state.pageCount > 0
+                AnimatedVisibility(
+                    visible = settings.showPageNumber && !state.isLoading && state.error == null &&
+                        (state.fullscreen || !state.toolbarVisible) && state.pageCount > 0,
+                    enter = fadeIn(tween(220, easing = ReaderChromeEasing)) +
+                        slideInVertically(tween(220, easing = ReaderChromeEasing)) { it },
+                    exit = fadeOut(tween(160, easing = ReaderChromeEasing)) +
+                        slideOutVertically(tween(160, easing = ReaderChromeEasing)) { it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(bottom = 16.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
                             .clickable { viewModel.toggleChrome() }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 14.dp, vertical = 0.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

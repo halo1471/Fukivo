@@ -897,7 +897,7 @@ private fun FolderRow(
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
-                            contentDescription = null,
+                            contentDescription = "Klasör seçenekleri",
                         )
                     }
                     DropdownMenu(
@@ -1186,7 +1186,7 @@ private fun ChapterRow(
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
-                        contentDescription = null,
+                        contentDescription = "Bölüm seçenekleri",
                     )
                 }
             }

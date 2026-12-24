@@ -5,9 +5,9 @@ import androidx.compose.ui.graphics.Color
 // DEFAULT (Lavanta)
 val Lavender40 = Color(0xFF5F56C8)
 val Lavender80 = Color(0xFFC3BFF5)
-val Lilac40 = Color(0xFF7A6FB8)
+val Lilac40 = Color(0xFF756AB3)
 val Lilac80 = Color(0xFFA79BD8)
-val DustyRose40 = Color(0xFF9A6B8F)
+val DustyRose40 = Color(0xFF946484)
 val DustyRose80 = Color(0xFFD3A6C9)
 
 // MIDNIGHT (Gece Yarısı)

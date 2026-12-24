@@ -27,8 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +45,7 @@ import com.example.panelceviri.domain.reader.ReaderScreenOrientation
 import com.example.panelceviri.domain.reader.ReaderSettings
 import com.example.panelceviri.domain.reader.ReaderTapZone
 import com.example.panelceviri.domain.reader.ReaderTransitionAnimation
+import com.example.panelceviri.ui.components.ModernTabBar
 import kotlin.math.roundToInt
 
 /** Ayar düzenleme kapsamı. */
@@ -154,7 +153,10 @@ fun ReaderSettingsSheet(
             }
 
             if (showScopeToggle) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = scope == ReaderSettingsScope.GLOBAL,
                         onClick = { onScopeChange(ReaderSettingsScope.GLOBAL) },
@@ -180,15 +182,12 @@ fun ReaderSettingsSheet(
                 }
             }
 
-            TabRow(selectedTabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)) {
-                tabs.forEach { tab ->
-                    Tab(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        text = { Text(tab.label) },
-                    )
-                }
-            }
+            ModernTabBar(
+                tabs = tabs.map { it.label },
+                selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
+                onSelect = { index -> selectedTab = tabs[index] },
+                scrollable = true,
+            )
 
             when (selectedTab) {
                 ReaderSettingsTab.READING_MODE -> ReadingModeForm(values, onPatch)
@@ -203,7 +202,10 @@ fun ReaderSettingsSheet(
                     text = "Performans / Pil modu",
                     style = MaterialTheme.typography.titleSmall,
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     val modes = listOf(
                         "BALANCED" to "Dengeli",
                         "BATTERY_SAVER" to "Pil Tasarrufu",
@@ -256,7 +258,10 @@ fun ReaderSettingsSheet(
 @Composable
 private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Unit) {
     SectionTitle("Okuma modu")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ReaderReadingMode.entries.forEach { mode ->
             FilterChip(
                 selected = values.readingMode == mode,
@@ -288,7 +293,10 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
 
     HorizontalDivider()
     SectionTitle("Ekran yönü")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ReaderScreenOrientation.entries.forEach { orientation ->
             FilterChip(
                 selected = values.screenOrientation == orientation,
@@ -311,7 +319,10 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
 @Composable
 private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Unit) {
     SectionTitle("Arka plan")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ReaderBackgroundMode.entries.forEach { mode ->
             FilterChip(
                 selected = values.backgroundMode == mode,
@@ -339,7 +350,10 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
 
     HorizontalDivider()
     SectionTitle("Dokunma bölgeleri")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ReaderTapZone.entries.forEach { zone ->
             FilterChip(
                 selected = values.tapZone == zone,
@@ -364,7 +378,10 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
 
     HorizontalDivider()
     SectionTitle("Geçiş")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ReaderTransitionAnimation.entries.forEach { animation ->
             FilterChip(
                 selected = values.transitionAnimation == animation,

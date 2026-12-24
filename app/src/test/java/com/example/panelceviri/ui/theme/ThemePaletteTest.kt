@@ -51,18 +51,64 @@ class ThemePaletteTest {
         }
     }
 
+    private fun relativeLuminance(color: Color): Double {
+        fun linear(channel: Float): Double {
+            val c = channel.toDouble()
+            return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    }
+
+    private fun contrastRatio(foreground: Color, background: Color): Double {
+        val lumA = relativeLuminance(foreground)
+        val lumB = relativeLuminance(background)
+        val lighter = maxOf(lumA, lumB)
+        val darker = minOf(lumA, lumB)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
     @Test
-    fun `AMOLED koyu semada yuzey ve containerlari siyaha ceker`() {
+    fun `AMOLED koyu semada yuzey siyah kalir, container katmanlari hiyerarsiyi korur`() {
         for (palette in AppPalette.entries) {
             val scheme = darkSchemeFor(palette).withAmoledBlack()
             assertEquals(Color.Black, scheme.background)
             assertEquals(Color.Black, scheme.surface)
-            assertEquals(Color.Black, scheme.surfaceContainer)
+            assertEquals(Color(0xFF000000), scheme.surfaceContainerLowest)
+            assertEquals(Color(0xFF0F1014), scheme.surfaceContainerLow)
+            assertEquals(Color(0xFF16171C), scheme.surfaceContainer)
+            assertEquals(Color(0xFF1E2027), scheme.surfaceContainerHigh)
+            assertEquals(Color(0xFF262932), scheme.surfaceContainerHighest)
+            assertEquals(Color(0xFF1C1E24), scheme.surfaceVariant)
+            assertEquals(Color(0xFF2E313B), scheme.outlineVariant)
+            assertNotEquals(
+                "$palette AMOLED kart yuzeyi arka plandan ayrilmali",
+                scheme.background,
+                scheme.surfaceContainerLow,
+            )
             // Seçili haplar (secondaryContainer) da siyaha yakın olmalı.
             val container = scheme.secondaryContainer
             assertTrue(
                 "$palette AMOLED secondaryContainer siyaha yakin olmali: $container",
                 container.red < 0.25f && container.green < 0.25f && container.blue < 0.25f,
+            )
+        }
+    }
+
+    @Test
+    fun `acik semada ana aksan tonlari beyaz metinle en az 4_5 kontrast verir`() {
+        for (palette in AppPalette.entries) {
+            val scheme = lightSchemeFor(palette)
+            assertTrue(
+                "$palette primary kontrasti: ${contrastRatio(scheme.primary, scheme.onPrimary)}",
+                contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5,
+            )
+            assertTrue(
+                "$palette secondary kontrasti: ${contrastRatio(scheme.secondary, scheme.onSecondary)}",
+                contrastRatio(scheme.secondary, scheme.onSecondary) >= 4.5,
+            )
+            assertTrue(
+                "$palette tertiary kontrasti: ${contrastRatio(scheme.tertiary, scheme.onTertiary)}",
+                contrastRatio(scheme.tertiary, scheme.onTertiary) >= 4.5,
             )
         }
     }

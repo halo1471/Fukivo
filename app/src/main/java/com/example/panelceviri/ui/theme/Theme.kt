@@ -93,18 +93,20 @@ internal fun darkSchemeFor(palette: AppPalette): ColorScheme {
 }
 
 /**
- * AMOLED: yüzeyler saf siyah; container'lar da siyaha yakın palet tonuna çekilir
- * (seçili haplar siyahlaşır, onContainer metinleri açık palet tonunda kalır).
+ * AMOLED: arka plan ve yüzey saf siyah kalır; container katmanları kart
+ * hiyerarşisini korumak için kademeli koyu tonlara ayrılır. Seçili haplar
+ * siyaha yakın palet tonuna çekilir, onContainer metinleri açık kalır.
  */
 internal fun ColorScheme.withAmoledBlack(): ColorScheme = copy(
     background = Color.Black,
     surface = Color.Black,
-    surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color.Black,
-    surfaceContainer = Color.Black,
-    surfaceContainerHigh = Color.Black,
-    surfaceContainerHighest = Color.Black,
-    surfaceVariant = Color.Black,
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0F1014),
+    surfaceContainer = Color(0xFF16171C),
+    surfaceContainerHigh = Color(0xFF1E2027),
+    surfaceContainerHighest = Color(0xFF262932),
+    surfaceVariant = Color(0xFF1C1E24),
+    outlineVariant = Color(0xFF2E313B),
     surfaceTint = Color.Black,
     primaryContainer = lerp(primary, Color.Black, 0.88f),
     onPrimaryContainer = lerp(primary, Color.White, 0.70f),
