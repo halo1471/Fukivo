@@ -1,5 +1,6 @@
 package com.example.panelceviri.ui.settings
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -341,27 +343,32 @@ fun <T> SettingsSegmentedSelector(
     ) {
         options.forEach { option ->
             val isSelected = option == selected
-            val contentColor = when {
-                !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
+            val contentColor by animateColorAsState(
+                targetValue = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                label = "segmented-content",
+            )
+            val segmentColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    if (enabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                } else {
+                    Color.Transparent
+                },
+                label = "segmented-container",
+            )
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (isSelected) {
-                            if (enabled) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        } else {
-                            Color.Transparent
-                        },
-                    )
+                    .background(segmentColor)
                     .then(
                         if (isSelected) {
                             Modifier.border(

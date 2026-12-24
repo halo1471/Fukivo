@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,6 +84,8 @@ import com.example.panelceviri.ui.downloads.DownloadSettingsControls
 import com.example.panelceviri.ui.reader.ReaderSettingsScope
 import com.example.panelceviri.ui.reader.ReaderSettingsSheet
 import com.example.panelceviri.ui.reader.label
+
+private val SettingsEmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 private enum class SettingsCategory(val title: String) {
     TRANSLATION_AI("Çeviri & AI Motoru"),
@@ -234,8 +237,10 @@ fun SettingsScreen(
             targetState = category,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                (fadeIn(tween(200)) + slideInHorizontally(tween(200)) { it / 10 }) togetherWith
-                    (fadeOut(tween(120)) + slideOutHorizontally(tween(200)) { -it / 12 })
+                (fadeIn(tween(260, easing = SettingsEmphasizedEasing)) +
+                    slideInHorizontally(tween(260, easing = SettingsEmphasizedEasing)) { it / 10 }) togetherWith
+                    (fadeOut(tween(160, easing = SettingsEmphasizedEasing)) +
+                        slideOutHorizontally(tween(260, easing = SettingsEmphasizedEasing)) { -it / 12 })
             },
             label = "settingsCategory",
         ) { target ->
