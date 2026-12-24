@@ -1,5 +1,11 @@
 package com.example.panelceviri.domain.render
 
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
 /**
  * Baloncuk metin rengi + dış kontur (stroke) çözümü (#53, #56 Paket 3).
  *
@@ -90,12 +96,74 @@ object BubbleTextStyle {
     }
 
     /**
+     * Maskedeki (harf) piksellerden baskın doygun renkli mürekkebi örnekler.
+     * Siyah/gri/beyaz normal yazıda veya renk oranı düşükse null döner; böylece
+     * mevcut DARK_TEXT/WHITE davranışı değişmez.
+     */
+    fun sampleChromaticInkColor(
+        pixels: IntArray,
+        mask: BooleanArray,
+        dominantBgArgb: Int,
+    ): Int? {
+        val count = min(pixels.size, mask.size)
+        var letterPixels = 0
+        var chromaticPixels = 0
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        for (i in 0 until count) {
+            if (!mask[i]) continue
+            val pixel = pixels[i]
+            if ((pixel ushr 24) < 128) continue
+            if (colorDistance(pixel, dominantBgArgb) <= INK_BG_DISTANCE) continue
+            letterPixels++
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            val hi = max(r, max(g, b))
+            val lo = min(r, min(g, b))
+            val chroma = hi - lo
+            val saturation = if (hi > 0) chroma / hi.toFloat() else 0f
+            if (chroma >= INK_MIN_CHROMA && saturation >= INK_MIN_SATURATION) {
+                chromaticPixels++
+                sumR += r
+                sumG += g
+                sumB += b
+            }
+        }
+        if (letterPixels == 0 || chromaticPixels < INK_MIN_CHROMATIC_PIXELS) return null
+        if (chromaticPixels.toFloat() / letterPixels < INK_MIN_CHROMATIC_RATIO) return null
+        var r = (sumR / chromaticPixels).toInt()
+        var g = (sumG / chromaticPixels).toInt()
+        var b = (sumB / chromaticPixels).toInt()
+        val sampled = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        // Çok karanlık mürekkep zemin üstünde kaybolmasın: hafif parlaklık güvenliği.
+        val lum = luminance(sampled)
+        if (lum < INK_MIN_READABLE_LUMINANCE) {
+            val factor = min(1.8f, INK_MIN_READABLE_LUMINANCE / max(lum, 1f))
+            r = (r * factor).toInt().coerceIn(0, 255)
+            g = (g * factor).toInt().coerceIn(0, 255)
+            b = (b * factor).toInt().coerceIn(0, 255)
+        }
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /**
      * Zemin baskın renginden metin + stroke çifti üretir.
      * Açık zeminde stroke null (düz metin); koyu zeminde beyaz metin + siyah stroke.
      * [texturedBackground] true (TELEA/LaMa ile onarılmış dokulu zemin) ise açık
      * zeminde bile net kontrastlı dış kontur üretilir: yazı kaybolmaz.
+     * [sampledInkColor] doluysa metin bu renkle çizilir ve her zaman yüksek
+     * kontrastlı zıt bir dış kontur seçilir.
      */
-    fun analyze(dominantBgArgb: Int, texturedBackground: Boolean = false): Pair<Int, Int?> {
+    fun analyze(
+        dominantBgArgb: Int,
+        texturedBackground: Boolean = false,
+        sampledInkColor: Int? = null,
+    ): Pair<Int, Int?> {
+        if (sampledInkColor != null) {
+            return sampledInkColor to contrastingStrokeColor(sampledInkColor, dominantBgArgb)
+        }
         val text = resolveTextColor(dominantBgArgb)
         val darkBackground = luminance(dominantBgArgb) < DARK_LUMINANCE_THRESHOLD
         val stroke = if (darkBackground || texturedBackground) {
@@ -105,4 +173,51 @@ object BubbleTextStyle {
         }
         return text to stroke
     }
+
+    private fun contrastingStrokeColor(textColor: Int, background: Int): Int {
+        val blackScore = contrastRatio(textColor, BLACK) + contrastRatio(background, BLACK)
+        val whiteScore = contrastRatio(textColor, WHITE) + contrastRatio(background, WHITE)
+        return if (whiteScore > blackScore) WHITE else BLACK
+    }
+
+    private fun contrastRatio(a: Int, b: Int): Float {
+        val la = relativeLuminance(a)
+        val lb = relativeLuminance(b)
+        val lighter = max(la, lb)
+        val darker = min(la, lb)
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    private fun relativeLuminance(argb: Int): Float {
+        fun channel(value: Int): Float {
+            val c = value / 255f
+            return if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
+        }
+        val r = channel((argb shr 16) and 0xFF)
+        val g = channel((argb shr 8) and 0xFF)
+        val b = channel(argb and 0xFF)
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b
+    }
+
+    private fun colorDistance(a: Int, b: Int): Float {
+        val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+        val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+        val db = (a and 0xFF) - (b and 0xFF)
+        val rgb = sqrt((dr * dr + dg * dg + db * db).toFloat())
+        return rgb + 0.5f * abs(chroma(a) - chroma(b))
+    }
+
+    private fun chroma(argb: Int): Int {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        return max(r, max(g, b)) - min(r, min(g, b))
+    }
+
+    private const val INK_BG_DISTANCE = 56f
+    private const val INK_MIN_CHROMA = 55
+    private const val INK_MIN_SATURATION = 0.38f
+    private const val INK_MIN_CHROMATIC_PIXELS = 24
+    private const val INK_MIN_CHROMATIC_RATIO = 0.35f
+    private const val INK_MIN_READABLE_LUMINANCE = 42f
 }

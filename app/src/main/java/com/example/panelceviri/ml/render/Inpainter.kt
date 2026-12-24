@@ -27,6 +27,8 @@ data class InpaintResult(
     val dominantBg: Int = 0xFFFFFFFF.toInt(),
     /** Teşhis: çekirdeğin tüm iç karar bayrakları (davranışa etkisi yok). */
     val core: InpaintCoreResult? = null,
+    /** Orijinal harf maskesinden örneklenen doygun mürekkep rengi; nötr yazıda null. */
+    val sampledInkColor: Int? = null,
 )
 
 interface Inpainter {

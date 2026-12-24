@@ -5,6 +5,7 @@ import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.domain.analysis.BubbleBox
 import com.example.panelceviri.domain.analysis.BubbleType
 import com.example.panelceviri.domain.analysis.DetectedBubble
+import com.example.panelceviri.domain.render.BubbleTextStyle
 import com.example.panelceviri.domain.render.CleanMethod
 import java.io.File
 import javax.inject.Inject
@@ -98,6 +99,11 @@ class OpenCvInpainter @Inject constructor(
                     val core = InpaintPixelCore.compute(
                         pixels, w, h,
                         CropBitmaps.paramsFor(bubble, forcedMethod, workRect),
+                    )
+                    val sampledInkColor = BubbleTextStyle.sampleChromaticInkColor(
+                        pixels,
+                        core.mask,
+                        core.dominantBg,
                     )
                     val filled: IntArray
                     var resolvedMethod = core.method
@@ -208,6 +214,7 @@ class OpenCvInpainter @Inject constructor(
                         carvedCorner = core.carvedCorner,
                         dominantBg = core.dominantBg,
                         core = core,
+                        sampledInkColor = sampledInkColor,
                     )
                 } finally {
                     if (workCrop !== crop && !workCrop.isRecycled) workCrop.recycle()

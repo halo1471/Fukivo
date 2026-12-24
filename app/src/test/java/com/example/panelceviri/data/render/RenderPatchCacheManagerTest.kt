@@ -37,6 +37,20 @@ class RenderPatchCacheManagerTest {
     }
 
     @Test
+    fun `style yan dosyasi yazilip okunur stroke null korunur`() = runBlocking {
+        val manager = RenderPatchCacheManager(tempDir())
+        manager.putTextStyle("h1", 0xFFE55050.toInt(), 0xFFFFFFFF.toInt())
+        manager.putTextStyle("h2", 0xFF111111.toInt(), null)
+        assertEquals(
+            0xFFE55050.toInt() to 0xFFFFFFFF.toInt(),
+            manager.readTextStyle("h1"),
+        )
+        assertEquals(0xFF111111.toInt() to null, manager.readTextStyle("h2"))
+        assertEquals(null, manager.readTextStyle("yok"))
+        Unit
+    }
+
+    @Test
     fun `LRU 200MB sinirinda en eski dosyalari tahliye eder`() = runBlocking {
         val dir = tempDir()
         val manager = RenderPatchCacheManager(dir, maxBytes = 300)

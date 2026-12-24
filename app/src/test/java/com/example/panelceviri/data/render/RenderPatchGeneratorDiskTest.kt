@@ -290,9 +290,13 @@ class RenderPatchGeneratorDiskTest {
             traceScope = TraceScope(),
         )
 
-        val generated = generator.generate(bubble, settings)
-        assertNotNull(generated)
+        cacheManager.putTextStyle(hash, 0xFFE55050.toInt(), 0xFFFFFFFF.toInt())
+        val generatedRaw = generator.generate(bubble, settings)
+        assertNotNull(generatedRaw)
+        val generated = generatedRaw!!
         assertEquals("disk yamasi varken inpainter cagrilmamali", 0, inpainter.calls)
+        assertEquals(0xFFE55050.toInt(), generated.textColor)
+        assertEquals(0xFFFFFFFF.toInt(), generated.strokeColor)
         // ONNX_TEXT sıkı metin kutusu: ikinci elips daraltması ve OVAL şekli yok.
         val tight = bubble.copy(
             type = BubbleType.BUBBLE,
@@ -301,7 +305,7 @@ class RenderPatchGeneratorDiskTest {
         )
         assertEquals(com.example.panelceviri.domain.render.BubbleShapeKind.RECTANGLE, generator.inferShape(tight))
         org.junit.Assert.assertFalse(generator.applyEllipseShrinkFor(tight))
-        assertEquals(155, generated!!.patchBitmap.width)
+        assertEquals(155, generated.patchBitmap.width)
         assertEquals(143, generated.patchBitmap.height)
         assertEquals(14f, generated.typeset?.fontSizeSp ?: -1f, 0.001f)
         generated.patchBitmap.recycle()

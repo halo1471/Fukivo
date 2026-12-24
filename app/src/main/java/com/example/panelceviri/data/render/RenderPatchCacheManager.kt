@@ -18,7 +18,34 @@ class RenderPatchCacheManager(
 
     fun fileFor(inputHash: String): File = File(directory, "$inputHash.webp")
 
+    fun styleFileFor(inputHash: String): File = File(directory, "$inputHash.style")
+
     fun directory(): File = directory
+
+    /** Metin/stroke stilini küçük yan dosyaya yazar; görsel yeniden decode edilmez. */
+    suspend fun putTextStyle(inputHash: String, textColor: Int, strokeColor: Int?) =
+        withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            val target = styleFileFor(inputHash)
+            val tmp = File(directory, "$inputHash.style.tmp")
+            val body = "${textColor.toUInt().toString(16)}|${strokeColor?.toUInt()?.toString(16) ?: "-"}"
+            tmp.writeText(body)
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) tmp.delete()
+        }
+
+    /** Yan dosyadaki çözülmüş (textColor, strokeColor) çiftini okur; yoksa null. */
+    suspend fun readTextStyle(inputHash: String): Pair<Int, Int?>? = withContext(Dispatchers.IO) {
+        val file = styleFileFor(inputHash)
+        if (!file.isFile) return@withContext null
+        runCatching {
+            val parts = file.readText().trim().split("|")
+            if (parts.size != 2) return@runCatching null
+            val text = parts[0].toLong(16).toInt()
+            val stroke = if (parts[1] == "-") null else parts[1].toLong(16).toInt()
+            text to stroke
+        }.getOrNull()
+    }
 
     suspend fun putBitmap(inputHash: String, bitmap: Bitmap): File = withContext(Dispatchers.IO) {
         val bytes = encodeWebp(bitmap)
@@ -53,7 +80,10 @@ class RenderPatchCacheManager(
         for (file in sorted) {
             if (total <= maxBytes) break
             val len = file.length()
-            if (file.delete()) total -= len
+            if (file.delete()) {
+                total -= len
+                styleFileFor(file.nameWithoutExtension).delete()
+            }
         }
     }
 
@@ -68,6 +98,9 @@ class RenderPatchCacheManager(
                     val canonical = file.canonicalPath
                     if (canonical.startsWith(root + File.separator) && file.exists()) {
                         file.delete()
+                        if (file.extension == "webp") {
+                            styleFileFor(file.nameWithoutExtension).delete()
+                        }
                     }
                 }
             }
@@ -91,7 +124,7 @@ class RenderPatchCacheManager(
         const val DIR_NAME = "render_patches"
         const val DEFAULT_MAX_BYTES: Long = 200L * 1024 * 1024
         /** Hash girdisi sürüm damgası; cleaner/layout değişiklikleri eski yama girdilerini yeniler. */
-        const val VERSION_STAMP = "clean=v31|layout=v14|fallbackClean=v8"
+        const val VERSION_STAMP = "clean=v32|layout=v14|fallbackClean=v8"
 
         fun inputHash(
             pagePath: String,

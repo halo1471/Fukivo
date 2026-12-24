@@ -262,7 +262,9 @@ class RenderPatchGenerator @Inject constructor(
             com.example.panelceviri.domain.render.BubbleTextStyle.analyze(
                 inpainted.dominantBg,
                 texturedBackground = isTextured,
+                sampledInkColor = inpainted.sampledInkColor,
             )
+        cacheManager.putTextStyle(hash, textColor, strokeColor)
         typeset?.let { t ->
             traceEvent(
                 "render_typeset",
@@ -495,10 +497,11 @@ class RenderPatchGenerator @Inject constructor(
         } else {
             existing
         }
-        val (textColor, strokeColor) = textStyleOf(
-            bitmap,
-            existing.cleanMethod == CleanMethod.LAMA || existing.cleanMethod == CleanMethod.TELEA,
-        )
+        val (textColor, strokeColor) = cacheManager.readTextStyle(existing.inputHash)
+            ?: textStyleOf(
+                bitmap,
+                existing.cleanMethod == CleanMethod.LAMA || existing.cleanMethod == CleanMethod.TELEA,
+            )
         return GeneratedPatch(
             patch = patch,
             patchBitmap = bitmap,

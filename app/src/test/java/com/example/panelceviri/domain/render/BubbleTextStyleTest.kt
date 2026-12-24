@@ -1,6 +1,7 @@
 package com.example.panelceviri.domain.render
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BubbleTextStyleTest {
@@ -76,6 +77,63 @@ class BubbleTextStyleTest {
             texturedBackground = true,
         )
         org.junit.Assert.assertNotNull(texturedStroke)
+    }
+
+    @Test
+    fun `siyah zemin ve kirmizi harf kirmizi metin ile beyaz stroke uretir`() {
+        val bg = argb(10, 10, 12)
+        val red = argb(229, 80, 80)
+        val pixels = IntArray(64) { red }
+        val mask = BooleanArray(64) { true }
+        val sampled = BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg)
+        org.junit.Assert.assertNotNull(sampled)
+        sampled!!
+        assertTrue((sampled shr 16 and 0xFF) > 180)
+        assertTrue((sampled shr 8 and 0xFF) < 130)
+        val (text, stroke) = BubbleTextStyle.analyze(bg, sampledInkColor = sampled)
+        assertEquals(sampled, text)
+        assertEquals(BubbleTextStyle.WHITE, stroke)
+    }
+
+    @Test
+    fun `beyaz zemin ve siyah harf renk orneklemez mevcut davranis korunur`() {
+        val bg = argb(250, 250, 250)
+        val black = argb(17, 17, 17)
+        val pixels = IntArray(64) { black }
+        val mask = BooleanArray(64) { true }
+        assertEquals(null, BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg))
+        val (text, stroke) = BubbleTextStyle.analyze(bg)
+        assertEquals(BubbleTextStyle.DARK_TEXT, text)
+        assertEquals(null, stroke)
+    }
+
+    @Test
+    fun `beyaz zemin ve kirmizi harf kirmizi metin ile yuksek kontrastli stroke uretir`() {
+        val bg = argb(250, 250, 250)
+        val red = argb(229, 80, 80)
+        val pixels = IntArray(64) { red }
+        val mask = BooleanArray(64) { true }
+        val sampled = BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg)
+        org.junit.Assert.assertNotNull(sampled)
+        val (text, stroke) = BubbleTextStyle.analyze(bg, sampledInkColor = sampled)
+        assertEquals(sampled, text)
+        org.junit.Assert.assertNotNull(stroke)
+        assertEquals(BubbleTextStyle.BLACK, stroke)
+    }
+
+    @Test
+    fun `jpeg renk gurultulu gri harfler yanlis renk secmez`() {
+        val bg = argb(245, 245, 245)
+        // Yaklasik %10 chroma: gri tonlar hafif renkli gurultu icerir.
+        val noise = intArrayOf(
+            argb(120, 108, 132),
+            argb(132, 120, 108),
+            argb(112, 128, 116),
+            argb(140, 128, 120),
+        )
+        val pixels = IntArray(64) { noise[it % noise.size] }
+        val mask = BooleanArray(64) { true }
+        assertEquals(null, BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg))
     }
 
     @Test
