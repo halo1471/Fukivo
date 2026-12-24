@@ -37,6 +37,17 @@ class RenderPatchCacheManagerTest {
     }
 
     @Test
+    fun `yeni font adlari farkli inputHash uretir`() {
+        val names = listOf("PATRICK_HAND", "COMIC_RELIEF", "BALSAMIQ_SANS", "ITIM")
+        val hashes = names.map { name ->
+            RenderPatchCacheManager.inputHash(
+                "/p/1.jpg", 1, 0, 0, 10, 10, "metin", "AUTO", null, fontName = name,
+            )
+        }
+        assertEquals(names.size, hashes.toSet().size)
+    }
+
+    @Test
     fun `style yan dosyasi yazilip okunur stroke null korunur`() = runBlocking {
         val manager = RenderPatchCacheManager(tempDir())
         manager.putTextStyle("h1", 0xFFE55050.toInt(), 0xFFFFFFFF.toInt())

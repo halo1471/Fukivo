@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.test.core.app.ApplicationProvider
+import com.example.panelceviri.domain.translation.TranslationFont
+import com.example.panelceviri.domain.translation.TranslationSettings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +42,47 @@ class PatrickHandAssetTest {
             "Türkçe harfler eksiksiz olmalı",
             TurkishGlyphValidator.TURKISH_CHARS.all { it.code in covered },
         )
+    }
+
+    @Test
+    fun `yeni comic fontlari gercek TTF ve tam Turkce glifleri kapsar`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bundled = mapOf(
+            TranslationFont.COMIC_RELIEF to AndroidTypesetter.COMIC_RELIEF_ASSET,
+            TranslationFont.BALSAMIQ_SANS to AndroidTypesetter.BALSAMIQ_SANS_ASSET,
+            TranslationFont.ITIM to AndroidTypesetter.ITIM_ASSET,
+        )
+        bundled.forEach { (font, assetPath) ->
+            assertEquals(assetPath, AndroidTypesetter.assetPathFor(font))
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
+            assertTrue("$assetPath boyutu >20KB olmalı: ${bytes.size}", bytes.size > 20_000)
+            assertTrue(
+                "$assetPath TTF magic bytes beklenir",
+                bytes[0] == 0x00.toByte() && bytes[1] == 0x01.toByte() &&
+                    bytes[2] == 0x00.toByte() && bytes[3] == 0x00.toByte(),
+            )
+            Typeface.createFromAsset(context.assets, assetPath)
+            val covered = coveredCodepoints(bytes)
+            val missing = TurkishGlyphValidator.TEST_CHARS.filter { ch ->
+                !ch.isWhitespace() && ch.code !in covered
+            }
+            assertTrue("$assetPath eksik glifler: $missing", missing.isEmpty())
+            assertTrue(
+                "$assetPath Türkçe harfler eksiksiz olmalı",
+                TurkishGlyphValidator.TURKISH_CHARS.all { it.code in covered },
+            )
+        }
+    }
+
+    @Test
+    fun `font enum eslemesi ve varsayilan secim korunur`() {
+        assertEquals("Comic Relief", TranslationFont.COMIC_RELIEF.label)
+        assertEquals("Balsamiq Sans", TranslationFont.BALSAMIQ_SANS.label)
+        assertEquals("Itim", TranslationFont.ITIM.label)
+        assertEquals(AndroidTypesetter.PATRICK_HAND_ASSET, AndroidTypesetter.assetPathFor(TranslationFont.PATRICK_HAND))
+        assertNull(AndroidTypesetter.assetPathFor(TranslationFont.DEFAULT))
+        assertNull(AndroidTypesetter.assetPathFor(TranslationFont.SANS_SERIF))
+        assertEquals(TranslationFont.PATRICK_HAND, TranslationSettings.DEFAULTS.overlayFont)
     }
 
     private fun u16(bytes: ByteArray, offset: Int): Int =

@@ -184,12 +184,14 @@ private fun resolvePrimaryTypeface(
     val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
     // Kullanıcının yüklediği özel font varsa önce o denenir (#5).
     resolveCustomTypeface(customFontPath)?.let { return it }
+    AndroidTypesetter.assetPathFor(font)?.let { assetPath ->
+        return resolveBundledTypeface(context, assetPath) ?: boldSans
+    }
     return when (font) {
-        TranslationFont.PATRICK_HAND -> resolvePatrickHand(context) ?: boldSans
-        TranslationFont.DEFAULT -> boldSans
         TranslationFont.SANS_SERIF -> Typeface.create("sans-serif", Typeface.BOLD)
         TranslationFont.SERIF -> Typeface.create("serif", Typeface.BOLD)
         TranslationFont.MONOSPACE -> Typeface.create("monospace", Typeface.BOLD)
+        else -> boldSans
     }
 }
 
@@ -207,20 +209,19 @@ private fun resolveCustomTypeface(customFontPath: String?): Typeface? {
     }
 }
 
-private fun resolvePatrickHand(context: android.content.Context): Typeface? {
-    val boldSans = Typeface.create("sans-serif", Typeface.BOLD)
+private fun resolveBundledTypeface(context: android.content.Context, assetPath: String): Typeface? {
     val exists = runCatching {
-        context.assets.open(AndroidTypesetter.PATRICK_HAND_ASSET).use { true }
+        context.assets.open(assetPath).use { true }
     }.getOrDefault(false)
     if (!exists) return null
-    val patrick = runCatching {
-        Typeface.createFromAsset(context.assets, AndroidTypesetter.PATRICK_HAND_ASSET)
+    val typeface = runCatching {
+        Typeface.createFromAsset(context.assets, assetPath)
     }.getOrNull() ?: return null
-    val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = patrick }
+    val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface = typeface }
     return if (TurkishGlyphValidator.supportsFullTurkish { ch -> probe.hasGlyph(ch.toString()) }) {
-        patrick
+        typeface
     } else {
-        boldSans
+        null
     }
 }
 

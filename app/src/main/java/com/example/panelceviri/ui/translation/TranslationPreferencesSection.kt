@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import android.widget.TextView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -21,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,10 +34,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.panelceviri.domain.translation.TranslationFont
+import com.example.panelceviri.ml.typeset.AndroidTypesetter
 import com.example.panelceviri.domain.translation.TranslationLanguages
 import com.example.panelceviri.domain.translation.TranslationMode
 import com.example.panelceviri.domain.translation.TranslationSettings
@@ -200,13 +206,45 @@ fun TranslationPreferencesSection(
     }
 
     Text("Çeviri yazı tipi", style = MaterialTheme.typography.bodySmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TranslationFont.entries.forEach { font ->
-            FilterChip(
-                selected = settings.overlayFont == font,
-                onClick = { onUpdate(settings.copy(overlayFont = font)) },
-                label = { Text(font.label) },
-            )
+            val selected = settings.overlayFont == font
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = selected,
+                        onClick = { onUpdate(settings.copy(overlayFont = font)) },
+                        role = Role.RadioButton,
+                    ),
+                shape = MaterialTheme.shapes.medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    },
+                ),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        text = font.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    FontPreviewText(font = font)
+                }
+            }
         }
     }
     CustomFontSection(settings, onUpdate)
@@ -268,6 +306,43 @@ fun TranslationPreferencesSection(
                 TextButton(onClick = { showConsent = false }) { Text("Vazgeç") }
             },
         )
+    }
+}
+
+/** Font seçeneğini kendi gerçek Android Typeface'i ile kısa Türkçe örnekle önizler. */
+@Composable
+private fun FontPreviewText(font: TranslationFont) {
+    val context = LocalContext.current
+    val typeface = remember(font) { previewTypeface(context, font) }
+    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    AndroidView(
+        factory = { ctx ->
+            TextView(ctx).apply {
+                textSize = 18f
+                includeFontPadding = false
+            }
+        },
+        update = { view ->
+            view.text = "Şey… Ğ/İ/ı hazır!"
+            view.setTextColor(textColor)
+            view.typeface = typeface
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+private fun previewTypeface(context: android.content.Context, font: TranslationFont): android.graphics.Typeface {
+    val boldSans = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+    val assetPath = AndroidTypesetter.assetPathFor(font)
+    if (assetPath != null) {
+        return runCatching {
+            android.graphics.Typeface.createFromAsset(context.assets, assetPath)
+        }.getOrNull() ?: boldSans
+    }
+    return when (font) {
+        TranslationFont.SERIF -> android.graphics.Typeface.create("serif", android.graphics.Typeface.BOLD)
+        TranslationFont.MONOSPACE -> android.graphics.Typeface.create("monospace", android.graphics.Typeface.BOLD)
+        else -> boldSans
     }
 }
 
@@ -334,7 +409,7 @@ private fun CustomFontSection(
         AndroidView(
             factory = { ctx ->
                 TextView(ctx).apply {
-                    text = "Türkçe Önizleme: ğüşöçıİ 123"
+                    text = "Şey… Ğ/İ/ı hazır!"
                     textSize = 20f
                 }
             },

@@ -15,6 +15,9 @@ enum class TranslationFont(val label: String) {
     SANS_SERIF("Sans serif"),
     SERIF("Serif"),
     MONOSPACE("Monospace"),
+    COMIC_RELIEF("Comic Relief"),
+    BALSAMIQ_SANS("Balsamiq Sans"),
+    ITIM("Itim"),
     ;
 }
 

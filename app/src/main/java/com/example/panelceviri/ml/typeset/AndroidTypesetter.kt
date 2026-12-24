@@ -3,6 +3,7 @@ package com.example.panelceviri.ml.typeset
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
+import com.example.panelceviri.domain.translation.TranslationFont
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -58,23 +59,25 @@ class AndroidTypesetter @Inject constructor(
      * Patrick Hand asset'i yoksa/eksik glifliyse kalın sans.
      */
     private fun resolveTypeface(
-        font: com.example.panelceviri.domain.translation.TranslationFont,
+        font: TranslationFont,
         customFontPath: String? = null,
     ): Typeface {
         val cacheKey = font.name + "|" + (customFontPath ?: "-")
         synchronized(resolvedByFont) {
             resolvedByFont[cacheKey]?.let { return it }
-            val resolved = resolveCustomFont(customFontPath) ?: when (font) {
-                com.example.panelceviri.domain.translation.TranslationFont.PATRICK_HAND ->
-                    tryResolvePatrickHand() ?: fallbackTypeface()
-                com.example.panelceviri.domain.translation.TranslationFont.DEFAULT ->
-                    fallbackTypeface()
-                com.example.panelceviri.domain.translation.TranslationFont.SANS_SERIF ->
-                    Typeface.create("sans-serif", Typeface.BOLD)
-                com.example.panelceviri.domain.translation.TranslationFont.SERIF ->
-                    Typeface.create("serif", Typeface.BOLD)
-                com.example.panelceviri.domain.translation.TranslationFont.MONOSPACE ->
-                    Typeface.create("monospace", Typeface.BOLD)
+            val assetPath = assetPathFor(font)
+            val resolved = resolveCustomFont(customFontPath) ?: if (assetPath != null) {
+                tryResolveAsset(assetPath) ?: fallbackTypeface()
+            } else {
+                when (font) {
+                    TranslationFont.SANS_SERIF ->
+                        Typeface.create("sans-serif", Typeface.BOLD)
+                    TranslationFont.SERIF ->
+                        Typeface.create("serif", Typeface.BOLD)
+                    TranslationFont.MONOSPACE ->
+                        Typeface.create("monospace", Typeface.BOLD)
+                    else -> fallbackTypeface()
+                }
             }
             resolvedByFont[cacheKey] = resolved
             return resolved
@@ -95,8 +98,7 @@ class AndroidTypesetter @Inject constructor(
         }
     }
 
-    private fun tryResolvePatrickHand(): Typeface? {
-        val assetPath = PATRICK_HAND_ASSET
+    private fun tryResolveAsset(assetPath: String): Typeface? {
         val exists = runCatching {
             context.assets.open(assetPath).use { true }
         }.getOrDefault(false)
@@ -115,6 +117,22 @@ class AndroidTypesetter @Inject constructor(
     companion object {
         /** Kullanıcı bu dosyayı kopyaladığında otomatik devreye girer (SIL OFL 1.1). */
         const val PATRICK_HAND_ASSET = "font/patrick_hand.ttf"
+        const val COMIC_RELIEF_ASSET = "font/comic_relief_bold.ttf"
+        const val BALSAMIQ_SANS_ASSET = "font/balsamiq_sans_bold.ttf"
+        const val ITIM_ASSET = "font/itim_regular.ttf"
+
+        /** Pakete gömülü SIL OFL font asset yolu; sistem fontlarında null. */
+        fun assetPathFor(font: TranslationFont): String? = when (font) {
+            TranslationFont.PATRICK_HAND -> PATRICK_HAND_ASSET
+            TranslationFont.COMIC_RELIEF -> COMIC_RELIEF_ASSET
+            TranslationFont.BALSAMIQ_SANS -> BALSAMIQ_SANS_ASSET
+            TranslationFont.ITIM -> ITIM_ASSET
+            TranslationFont.DEFAULT,
+            TranslationFont.SANS_SERIF,
+            TranslationFont.SERIF,
+            TranslationFont.MONOSPACE,
+            -> null
+        }
     }
 }
 
