@@ -4,7 +4,9 @@ import com.example.panelceviri.data.local.ChapterDao
 import com.example.panelceviri.data.translation.PageTranslationSource
 import com.example.panelceviri.data.translation.TranslatePageUseCase
 import com.example.panelceviri.data.translation.TranslationGlossaryStore
+import com.example.panelceviri.data.translation.TranslationPageInfo
 import com.example.panelceviri.data.translation.TranslationSettingsStore
+import com.example.panelceviri.domain.translation.TranslationSettings
 import com.example.panelceviri.domain.analysis.AnalysisProgress
 import com.example.panelceviri.domain.model.ChapterStatus
 import com.example.panelceviri.domain.translation.FailedPageRetryPolicy
@@ -34,7 +36,20 @@ interface ChapterTranslationRunner {
         pageIndices: Set<Int> = emptySet(),
         onProgress: suspend (AnalysisProgress) -> Unit,
     ): ChapterTranslationSummary
+
+    /**
+     * Yerel analiz + çeviri zinciri. Koharu köprüsüne asla düşmez; iki aşama
+     * da kalıcı sayfa işaretlerini atlar.
+     */
+    suspend fun analyzeAndTranslateChapter(
+        chapterId: Long,
+        pageIndices: Set<Int> = emptySet(),
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary = translateChapter(chapterId, pageIndices, onProgress)
 }
+
+internal const val STAGE_COMBINED_ANALYZE = "Algıla + Çevir · Algılanıyor"
+internal const val STAGE_COMBINED_TRANSLATE = "Algıla + Çevir · Çevriliyor"
 
 /**
  * RAW/ERROR/PENDING bölümde analyze işareti olmayan sayfa varsa yerel analiz
@@ -83,6 +98,69 @@ class DefaultChapterTranslationRunner @Inject constructor(
             engine.analyzeChapter(chapterId) { progress -> onProgress(progress) }
         }
 
+        return translatePages(
+            chapterId = chapterId,
+            allPages = allPages,
+            pageIndices = pageIndices,
+            settings = settings,
+            glossary = glossary,
+            onProgress = onProgress,
+        )
+    }
+
+    override suspend fun analyzeAndTranslateChapter(
+        chapterId: Long,
+        pageIndices: Set<Int>,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary {
+        val chapter = source.chapter(chapterId)
+            ?: return ChapterTranslationSummary(error = "Bölüm bulunamadı.")
+        val allPages = source.pages(chapterId)
+        if (allPages.isEmpty()) {
+            return ChapterTranslationSummary(error = "Bölümde çevrilecek sayfa yok.")
+        }
+        val settings = settingsStore.current().normalized()
+        val glossary = chapter.seriesKey?.let { key ->
+            runCatching { glossaryStore.get(key) }.getOrDefault(emptyMap())
+        }.orEmpty()
+
+        // Aşama 1: yalnız yerel OCR/analiz; tamamlanan sayfalar atlanır.
+        // Tüm sayfaların analizi bittiyse (ör. duraklatılan çeviri aşamasına
+        // dönüş) analiz hattı hiç çalıştırılmaz; doğrudan çeviriye devam edilir.
+        val store = localStageProgressStore
+        val allAnalyzed = store != null && allPages.all { page ->
+            store.isDone(page.path, LocalStageProgressStore.STAGE_ANALYZE)
+        }
+        if (!allAnalyzed) {
+            engine.analyzeChapter(
+                chapterId = chapterId,
+                onProgress = { progress ->
+                    onProgress(progress.copy(stage = STAGE_COMBINED_ANALYZE))
+                },
+                skipCompleted = true,
+            )
+        }
+        // Aşama 2: aktif çeviri motoru + yerel render; çevrilmiş sayfalar atlanır.
+        return translatePages(
+            chapterId = chapterId,
+            allPages = allPages,
+            pageIndices = pageIndices,
+            settings = settings,
+            glossary = glossary,
+            onProgress = { progress ->
+                onProgress(progress.copy(stage = STAGE_COMBINED_TRANSLATE))
+            },
+        )
+    }
+
+    private suspend fun translatePages(
+        chapterId: Long,
+        allPages: List<TranslationPageInfo>,
+        pageIndices: Set<Int>,
+        settings: TranslationSettings,
+        glossary: Map<String, String>,
+        onProgress: suspend (AnalysisProgress) -> Unit,
+    ): ChapterTranslationSummary {
         val pages = if (pageIndices.isEmpty()) {
             allPages
         } else {
@@ -92,6 +170,7 @@ class DefaultChapterTranslationRunner @Inject constructor(
             return ChapterTranslationSummary(error = "Çevrilecek sayfa bulunamadı.")
         }
 
+        val store = localStageProgressStore
         chapterDao.updateStatus(chapterId, ChapterStatus.TRANSLATING)
         val donePages = pages.filter { page ->
             store?.isDone(page.path, LocalStageProgressStore.STAGE_TRANSLATE) == true

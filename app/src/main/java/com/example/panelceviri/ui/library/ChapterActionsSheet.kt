@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -77,6 +78,7 @@ fun ChapterActionsSheet(
     onDismiss: () -> Unit,
     onScan: () -> Unit,
     onTranslate: () -> Unit,
+    onAnalyzeAndTranslate: () -> Unit = {},
     onKoharu: () -> Unit,
     onSmartStitch: () -> Unit,
     onExport: () -> Unit,
@@ -138,6 +140,13 @@ fun ChapterActionsSheet(
 
             // Grup 1: Çeviri & Algılama
             ChapterActionsGroup(title = "Çeviri & Algılama") {
+                ChapterActionRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = "Algıla + Çevir",
+                    subtitle = "Telefon içi OCR ve çeviriyi tek adımda yapar",
+                    onClick = action(onAnalyzeAndTranslate),
+                )
+                ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Search,
                     title = "Baloncukları tara (OCR)",

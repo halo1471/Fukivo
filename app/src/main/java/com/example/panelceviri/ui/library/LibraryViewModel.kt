@@ -237,6 +237,54 @@ class LibraryViewModel @Inject constructor(
 
     fun translateChapter(chapterId: Long) = enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.TRANSLATE)
 
+    /** Tek bölümde yerel algıla + çevir; aynı bölümdeki eski işi iptal eder. */
+    fun analyzeAndTranslateChapter(chapterId: Long) {
+        analyzeAndTranslateChapters(listOf(chapterId))
+    }
+
+    /** Seçili bölümleri sırayla yerel algıla + çevir kuyruğuna alır. */
+    fun analyzeAndTranslateChapters(chapterIds: List<Long>) {
+        if (chapterIds.isEmpty()) return
+        viewModelScope.launch {
+            var added = 0
+            chapterIds.forEach { chapterId ->
+                if (claimWork(chapterId, ChapterWorkEngine.LOCAL) == ChapterWorkEngine.KOHARU) {
+                    cancelKoharuPipeline(chapterId)
+                }
+                try {
+                    translationQueue.cancel(chapterId)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    // Önceki iş zaten bitmiş olabilir; yeni zincir yine de başlasın.
+                }
+                val ok = try {
+                    translationQueue.enqueue(
+                        chapterId,
+                        com.example.panelceviri.data.analysis.TranslationQueueMode.ANALYZE_AND_TRANSLATE,
+                    )
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) added++
+            }
+            if (added > 0) {
+                notice.value = LibraryNotice.BulkAnalyzeTranslateSummary(added)
+            } else {
+                notice.value = LibraryNotice.AlreadyQueued
+            }
+        }
+    }
+
+    fun bulkAnalyzeAndTranslateChapters() {
+        val ids = uiState.value.chapters
+            .filter { it.id in selectedChapterIds.value }
+            .map { it.id }
+        analyzeAndTranslateChapters(ids)
+    }
+
     fun clearChapterTranslation(chapterId: Long) =
         enqueueTranslation(chapterId, com.example.panelceviri.data.analysis.TranslationQueueMode.CLEAR_TRANSLATION)
 

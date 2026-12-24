@@ -618,17 +618,19 @@ fun ReaderScreen(
                             ) {
                                 Text("Çevir", maxLines = 1)
                             }
-                            Spacer(Modifier.width(4.dp))
-                            FilledTonalButton(
-                                onClick = {
-                                    viewModel.openKoharuBridgeSheet()
-                                    showKoharuSheet = true
-                                },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(34.dp),
-                            ) {
-                                Text("Koharu", maxLines = 1)
+                            if (koharuBridgeEnabled) {
+                                Spacer(Modifier.width(4.dp))
+                                FilledTonalButton(
+                                    onClick = {
+                                        viewModel.openKoharuBridgeSheet()
+                                        showKoharuSheet = true
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(34.dp),
+                                ) {
+                                    Text("Koharu", maxLines = 1)
+                                }
                             }
                             if (state.sourceKind == ReaderSourceKind.STREAM) {
                                 IconButton(

@@ -1,6 +1,7 @@
 package com.example.panelceviri.ui.library
 
 import com.example.panelceviri.data.analysis.TranslationQueueEntry
+import com.example.panelceviri.data.analysis.TranslationQueueMode
 import com.example.panelceviri.domain.model.ChapterStatus
 
 /** Bölüm satırındaki durum rozetinin görsel tonu. */
@@ -44,9 +45,10 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
                 detail = entry.error,
             )
         }
+        val combined = entry.mode == TranslationQueueMode.ANALYZE_AND_TRANSLATE
         if (entry.paused) {
             return ChapterBadge(
-                label = "Yerel · Duraklatıldı",
+                label = if (combined) "Algıla + Çevir · Duraklatıldı" else "Yerel · Duraklatıldı",
                 tone = ChapterBadgeTone.PAUSED,
                 percent = entry.percent.coerceIn(0, 100),
                 completedPages = entry.completedPages,
@@ -54,7 +56,11 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
             )
         }
         return ChapterBadge(
-            label = "Yerel · " + entry.stage.ifBlank { "Sırada" },
+            label = if (combined) {
+                entry.stage.ifBlank { "Algıla + Çevir · Sırada" }
+            } else {
+                "Yerel · " + entry.stage.ifBlank { "Sırada" }
+            },
             tone = if (entry.active) ChapterBadgeTone.ACTIVE else ChapterBadgeTone.IDLE,
             percent = if (entry.active || entry.percent > 0) entry.percent.coerceIn(0, 100) else null,
             completedPages = entry.completedPages,

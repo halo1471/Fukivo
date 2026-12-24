@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -191,6 +192,8 @@ fun DownloadsLibraryScreen(
                     bulkScanSummaryText.format(notice.queued, notice.skipped)
                 is LibraryNotice.BulkTranslateSummary ->
                     bulkTranslateSummaryText.format(notice.queued, notice.skipped)
+                is LibraryNotice.BulkAnalyzeTranslateSummary ->
+                    "${notice.queued} bölüm Algıla + Çevir kuyruğuna alındı."
                 is LibraryNotice.SmartStitchSummary ->
                     if (notice.pages > 0) {
                         "Akıllı dilimleme: ${notice.pages} güvenli sayfa oluşturuldu."
@@ -245,13 +248,15 @@ fun DownloadsLibraryScreen(
                         IconButton(onClick = viewModel::clearChapterSelection) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.library_close),
+                                contentDescription = "Seçimi temizle",
                             )
                         }
                     },
                     actions = {
-                        TextButton(onClick = viewModel::toggleSelectAllChapters) {
-                            Text(if (state.allChaptersSelected) "Kaldır" else "Tümünü seç")
+                        if (!state.allChaptersSelected) {
+                            TextButton(onClick = viewModel::toggleSelectAllChapters) {
+                                Text("Tümünü seç")
+                            }
                         }
                     },
                 )
@@ -370,6 +375,7 @@ fun DownloadsLibraryScreen(
                             selectedCount = state.selectedChapterIds.size,
                             allSelected = state.allChaptersSelected,
                             onToggleSelectAll = viewModel::toggleSelectAllChapters,
+                            onAnalyzeAndTranslate = viewModel::bulkAnalyzeAndTranslateChapters,
                             onScan = viewModel::bulkScanChapters,
                             onTranslate = viewModel::bulkTranslateChapters,
                             onMove = { chapterMoveTargets = state.selectedChapterIds.toSet() },
@@ -435,8 +441,10 @@ fun DownloadsLibraryScreen(
                                             .weight(1f)
                                             .padding(top = 8.dp, bottom = 2.dp),
                                     )
-                                    TextButton(onClick = viewModel::toggleSelectAllChapters) {
-                                        Text(if (state.allChaptersSelected) "Kaldır" else "Tümünü seç")
+                                    if (!state.allChaptersSelected) {
+                                        TextButton(onClick = viewModel::toggleSelectAllChapters) {
+                                            Text("Tümünü seç")
+                                        }
                                     }
                                 }
                             }
@@ -456,6 +464,7 @@ fun DownloadsLibraryScreen(
                                     onToggleSelection = { viewModel.toggleChapterSelection(chapter.id) },
                                     onScanChapter = { viewModel.scanChapter(chapter.id) },
                                     onTranslateChapter = { viewModel.translateChapter(chapter.id) },
+                                    onAnalyzeAndTranslateChapter = { viewModel.analyzeAndTranslateChapter(chapter.id) },
                                     onClearChapterTranslation = { viewModel.clearChapterTranslation(chapter.id) },
                                     onClearChapterDetection = { viewModel.clearChapterDetection(chapter.id) },
                                     onCancelChapterWork = { viewModel.cancelChapterWork(chapter.id) },
@@ -958,6 +967,7 @@ private fun ChapterRow(
     onToggleSelection: () -> Unit,
     onScanChapter: () -> Unit = {},
     onTranslateChapter: () -> Unit = {},
+    onAnalyzeAndTranslateChapter: () -> Unit = {},
     onClearChapterTranslation: () -> Unit = {},
     onClearChapterDetection: () -> Unit = {},
     onCancelChapterWork: () -> Unit = {},
@@ -1193,6 +1203,7 @@ private fun ChapterRow(
             onDismiss = { menuOpen = false },
             onScan = onScanChapter,
             onTranslate = onTranslateChapter,
+            onAnalyzeAndTranslate = onAnalyzeAndTranslateChapter,
             onKoharu = onOpenKoharuBridge,
             onSmartStitch = onSmartStitchChapter,
             onExport = onExport,
@@ -1263,10 +1274,28 @@ private fun ChapterStatusBadge(badge: ChapterBadge) {
 }
 
 @Composable
+private fun BulkActionChip(
+    label: String,
+    onClick: () -> Unit,
+    contentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSecondaryContainer,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = Modifier.height(34.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(contentColor = contentColor),
+    ) {
+        Text(label, maxLines = 1)
+    }
+}
+
+@Composable
 private fun ChapterBulkActionBar(
     selectedCount: Int,
     allSelected: Boolean,
     onToggleSelectAll: () -> Unit,
+    onAnalyzeAndTranslate: () -> Unit,
     onScan: () -> Unit,
     onTranslate: () -> Unit,
     onMove: () -> Unit,
@@ -1281,27 +1310,27 @@ private fun ChapterBulkActionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = "$selectedCount bölüm",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onToggleSelectAll) {
-                Text(if (allSelected) "Kaldır" else "Tümünü seç")
+            if (!allSelected) {
+                BulkActionChip(label = "Tümünü seç", onClick = onToggleSelectAll)
             }
-            TextButton(onClick = onScan) { Text("Toplu OCR Tara") }
-            TextButton(onClick = onTranslate) { Text("Toplu Çevir") }
-            TextButton(onClick = onMove) { Text(stringResource(R.string.library_move)) }
-            TextButton(onClick = onDelete) {
-                Text(
-                    text = stringResource(R.string.library_delete),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+            BulkActionChip(label = "Toplu Algıla + Çevir", onClick = onAnalyzeAndTranslate)
+            BulkActionChip(label = "Toplu OCR Tara", onClick = onScan)
+            BulkActionChip(label = "Toplu Çevir", onClick = onTranslate)
+            BulkActionChip(label = stringResource(R.string.library_move), onClick = onMove)
+            BulkActionChip(
+                label = stringResource(R.string.library_delete),
+                onClick = onDelete,
+                contentColor = MaterialTheme.colorScheme.error,
+            )
             Box {
                 IconButton(onClick = { extraMenuOpen = true }) {
                     Icon(

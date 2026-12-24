@@ -23,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Kuyruk işi türü. TRANSLATE, 10-c'den itibaren gerçek çeviri hattını çalıştırır. */
-enum class TranslationQueueMode { SCAN, TRANSLATE, CLEAR_TRANSLATION, CLEAR_DETECTION }
+enum class TranslationQueueMode { SCAN, TRANSLATE, ANALYZE_AND_TRANSLATE, CLEAR_TRANSLATION, CLEAR_DETECTION }
 
 /**
  * Ön plan servisi yalnızca uzun süren işlerde gerekir. Temizleme işleri kısa
@@ -31,7 +31,9 @@ enum class TranslationQueueMode { SCAN, TRANSLATE, CLEAR_TRANSLATION, CLEAR_DETE
  * yaşam döngüsüne bağlı çökme riskini temizleme yolundan tamamen çıkarır.
  */
 fun shouldStartForeground(mode: TranslationQueueMode): Boolean =
-    mode == TranslationQueueMode.SCAN || mode == TranslationQueueMode.TRANSLATE
+    mode == TranslationQueueMode.SCAN ||
+        mode == TranslationQueueMode.TRANSLATE ||
+        mode == TranslationQueueMode.ANALYZE_AND_TRANSLATE
 
 data class TranslationQueueEntry(
     val chapterId: Long,
@@ -219,6 +221,7 @@ class ChapterTranslationQueue @Inject constructor(
      */
     suspend fun cancel(chapterId: Long) {
         var jobToCancel: Job? = null
+        var completionToAwait: CompletableDeferred<Unit>? = null
         mutex.withLock {
             val pendingWork = pending.firstOrNull { it.entry.chapterId == chapterId }
             if (pendingWork != null) {
@@ -227,11 +230,15 @@ class ChapterTranslationQueue @Inject constructor(
                 pendingWork.completion.complete(Unit)
             } else if (activeChapterId == chapterId) {
                 jobToCancel = jobByChapter[chapterId]
+                completionToAwait = activeCompletion
             } else if (_entries.value.containsKey(chapterId)) {
                 _entries.value = _entries.value - chapterId
             }
         }
         jobToCancel?.cancel()
+        if (jobToCancel != null && completionToAwait != null) {
+            withContext(NonCancellable) { completionToAwait.await() }
+        }
     }
 
     /**
@@ -328,24 +335,15 @@ class ChapterTranslationQueue @Inject constructor(
                         pageIndices = work.entry.pageFilter,
                         onProgress = { progress -> onStageStatus(progress) },
                     )
-                    val partial = summary.failedPageIndices.isNotEmpty() || summary.error != null
-                    if (partial) {
-                        keepEntry = true
-                        mutex.withLock {
-                            val current = _entries.value[chapterId]
-                            if (current != null) {
-                                _entries.value = _entries.value + (chapterId to current.copy(
-                                    stage = summary.error ?: "${summary.failedPageIndices.size} sayfa çevrilemedi",
-                                    percent = 100,
-                                    completedPages = summary.translatedPages,
-                                    totalPages = summary.totalPages,
-                                    failedPageIndices = summary.failedPageIndices,
-                                    error = summary.error,
-                                    active = false,
-                                ))
-                            }
-                        }
-                    }
+                    if (keepPartialEntry(chapterId, summary)) keepEntry = true
+                }
+                TranslationQueueMode.ANALYZE_AND_TRANSLATE -> {
+                    val summary = translationRunner.analyzeAndTranslateChapter(
+                        chapterId = chapterId,
+                        pageIndices = work.entry.pageFilter,
+                        onProgress = { progress -> onStageStatus(progress) },
+                    )
+                    if (keepPartialEntry(chapterId, summary)) keepEntry = true
                 }
                 TranslationQueueMode.CLEAR_TRANSLATION -> {
                     onStageStatus(AnalysisProgress(chapterId, "Çeviri temizleniyor", 0))
@@ -406,6 +404,29 @@ class ChapterTranslationQueue @Inject constructor(
             // Suspend aşama bildirimi: güncelleme bitmeden analiz devam etmez.
             onStageStatus(progress)
         }
+    }
+
+    private suspend fun keepPartialEntry(
+        chapterId: Long,
+        summary: ChapterTranslationSummary,
+    ): Boolean {
+        val partial = summary.failedPageIndices.isNotEmpty() || summary.error != null
+        if (!partial) return false
+        mutex.withLock {
+            val current = _entries.value[chapterId]
+            if (current != null) {
+                _entries.value = _entries.value + (chapterId to current.copy(
+                    stage = summary.error ?: "${summary.failedPageIndices.size} sayfa çevrilemedi",
+                    percent = 100,
+                    completedPages = summary.translatedPages,
+                    totalPages = summary.totalPages,
+                    failedPageIndices = summary.failedPageIndices,
+                    error = summary.error,
+                    active = false,
+                ))
+            }
+        }
+        return true
     }
 
     /** Suspend aşama güncellemesi; kuyruk durumu ve servis bildirimi buradan beslenir. */

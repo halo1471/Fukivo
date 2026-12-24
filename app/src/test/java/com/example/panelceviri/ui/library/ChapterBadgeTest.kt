@@ -101,4 +101,42 @@ class ChapterBadgeTest {
         assertEquals(ChapterBadgeTone.ERROR, badge!!.tone)
         assertEquals("Hata", badge.label)
     }
+
+    @Test
+    fun `algila cevir girisinde asama yuzde ve sayfa ilerlemesi gorunur`() {
+        val entry = TranslationQueueEntry(
+            chapterId = 1L,
+            mode = TranslationQueueMode.ANALYZE_AND_TRANSLATE,
+            stage = "Algıla + Çevir · Algılanıyor",
+            percent = 40,
+            completedPages = 2,
+            totalPages = 5,
+            active = true,
+        )
+        val badge = chapterBadge(ChapterStatus.RAW, entry)
+        assertTrue(badge != null)
+        assertEquals(ChapterBadgeTone.ACTIVE, badge!!.tone)
+        assertEquals("Algıla + Çevir · Algılanıyor", badge.label)
+        assertEquals(40, badge.percent)
+        assertEquals("2/5", badge.pageProgressText)
+    }
+
+    @Test
+    fun `algila cevir duraklatildi rozeti yerel yazmaz`() {
+        val entry = TranslationQueueEntry(
+            chapterId = 1L,
+            mode = TranslationQueueMode.ANALYZE_AND_TRANSLATE,
+            stage = "Duraklatıldı",
+            percent = 60,
+            completedPages = 3,
+            totalPages = 5,
+            active = false,
+            paused = true,
+        )
+        val badge = chapterBadge(ChapterStatus.RAW, entry)
+        assertTrue(badge != null)
+        assertEquals(ChapterBadgeTone.PAUSED, badge!!.tone)
+        assertEquals("Algıla + Çevir · Duraklatıldı", badge.label)
+        assertEquals("3/5", badge.pageProgressText)
+    }
 }
