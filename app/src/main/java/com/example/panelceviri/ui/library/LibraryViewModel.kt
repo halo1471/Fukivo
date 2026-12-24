@@ -59,11 +59,11 @@ class LibraryViewModel @Inject constructor(
 
     private val baseUiState = combine(
         repository.observeAllFolders(),
+        repository.observeChapterCovers(),
         currentFolderId,
         selectedFolderIds,
         chapters,
-        notice,
-    ) { allFolders, currentId, selectedIds, chapterList, currentNotice ->
+    ) { allFolders, covers, currentId, selectedIds, chapterList ->
         val currentFolder = allFolders.firstOrNull { it.id == currentId }
         val validSelection = selectedIds.filterTo(mutableSetOf()) { id ->
             allFolders.any { it.id == id }
@@ -77,17 +77,20 @@ class LibraryViewModel @Inject constructor(
             chapters = chapterList,
             allFolders = allFolders,
             selectedFolderIds = validSelection,
-            notice = currentNotice,
+            chapterCovers = covers.associate { it.chapterId to it.path },
+            folderCovers = covers.groupBy { it.folderId }
+                .mapNotNull { (folderId, items) -> items.firstOrNull()?.let { folderId to it.path } }
+                .toMap(),
             isLoaded = true,
         )
     }
 
     val uiState = combine(
-        combine(baseUiState, selectedChapterIds) { currentState, chapterIds ->
+        combine(baseUiState, selectedChapterIds, notice) { currentState, chapterIds, currentNotice ->
             val validIds = chapterIds.filterTo(mutableSetOf()) { id ->
                 currentState.chapters.any { it.id == id }
             }
-            currentState.copy(selectedChapterIds = validIds)
+            currentState.copy(selectedChapterIds = validIds, notice = currentNotice)
         },
         extensionManager.extensions,
         extensionManager.loading,

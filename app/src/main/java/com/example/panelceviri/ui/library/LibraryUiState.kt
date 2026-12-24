@@ -23,6 +23,8 @@ data class LibraryUiState(
     val selectedChapterIds: Set<Long> = emptySet(),
     val queueEntries: Map<Long, TranslationQueueEntry> = emptyMap(),
     val partialProgress: Map<Long, ChapterStageProgress> = emptyMap(),
+    val chapterCovers: Map<Long, String> = emptyMap(),
+    val folderCovers: Map<Long, String> = emptyMap(),
     val notice: LibraryNotice? = null,
     val isLoaded: Boolean = false,
     val installedPackageNames: Set<String> = emptySet(),

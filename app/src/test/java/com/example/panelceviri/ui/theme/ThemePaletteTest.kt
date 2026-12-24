@@ -4,6 +4,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.example.panelceviri.domain.theme.AppPalette
+import com.example.panelceviri.domain.theme.ThemePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -91,6 +92,67 @@ class ThemePaletteTest {
                 "$palette AMOLED secondaryContainer siyaha yakin olmali: $container",
                 container.red < 0.25f && container.green < 0.25f && container.blue < 0.25f,
             )
+        }
+    }
+
+    @Test
+    fun `yeni varsayilan palet Murekkep ve Kagit, imza paletleri basta`() {
+        assertEquals(AppPalette.INK_PAPER, ThemePreferences.DEFAULTS.palette)
+        assertEquals(AppPalette.INK_PAPER, AppPalette.entries.first())
+        assertEquals(AppPalette.OBSIDIAN_STUDIO, AppPalette.entries[1])
+        assertEquals("Mürekkep & Kâğıt", AppPalette.INK_PAPER.label)
+        assertEquals("Obsidian Stüdyo", AppPalette.OBSIDIAN_STUDIO.label)
+    }
+
+    @Test
+    fun `Murekkep ve Kagit paleti editorial yuzeyleri ve vermilyon vurguyu cozer`() {
+        val light = lightSchemeFor(AppPalette.INK_PAPER)
+        assertEquals(Color(0xFFFAF7F2), light.background)
+        assertEquals(Color(0xFFF4EFE6), light.surface)
+        assertEquals(Color(0xFFFFFDF9), light.surfaceContainerLow)
+        assertEquals(Color(0xFFE0D9CE), light.outlineVariant)
+        assertEquals(Color(0xFF141414), light.onSurface)
+        assertEquals(Color(0xFFC83226), light.primary)
+        assertEquals(Color(0xFF2B4570), light.secondary)
+        assertTrue(contrastRatio(light.primary, Color.White) >= 5.3)
+
+        val dark = darkSchemeFor(AppPalette.INK_PAPER)
+        assertEquals(Color(0xFF0E0F12), dark.background)
+        assertEquals(Color(0xFF16181D), dark.surfaceContainerLow)
+        assertEquals(Color(0xFF2A2D36), dark.outlineVariant)
+        assertEquals(Color(0xFFF2EFE9), dark.onSurface)
+        assertEquals(Color(0xFFEF5B4C), dark.primary)
+        assertTrue(contrastRatio(dark.primary, dark.onPrimary) >= 4.5)
+    }
+
+    @Test
+    fun `Obsidian Studyo paleti obsidian ve kehribar vurguyu cozer`() {
+        val dark = darkSchemeFor(AppPalette.OBSIDIAN_STUDIO)
+        assertEquals(Color(0xFF0B0C0F), dark.background)
+        assertEquals(Color(0xFF13151B), dark.surfaceContainerLow)
+        assertEquals(Color(0xFF252832), dark.outlineVariant)
+        assertEquals(Color(0xFFF0F2F5), dark.onSurface)
+        assertEquals(Color(0xFFE5A93B), dark.primary)
+        assertEquals(Color(0xFF1A1406), dark.onPrimary)
+        assertTrue(contrastRatio(dark.primary, dark.onPrimary) >= 8.0)
+
+        val light = lightSchemeFor(AppPalette.OBSIDIAN_STUDIO)
+        assertEquals(Color(0xFFF7F7F8), light.background)
+        assertEquals(Color(0xFFFFFFFF), light.surfaceContainerLow)
+        assertEquals(Color(0xFFE2E4EA), light.outlineVariant)
+        assertEquals(Color(0xFF9A6700), light.primary)
+        assertTrue(contrastRatio(light.primary, light.onPrimary) >= 4.6)
+    }
+
+    @Test
+    fun `yeni paletlerde tum aksan tonlari metinle en az 4_5 kontrast verir`() {
+        for (palette in listOf(AppPalette.INK_PAPER, AppPalette.OBSIDIAN_STUDIO)) {
+            for (scheme in listOf(lightSchemeFor(palette), darkSchemeFor(palette))) {
+                assertTrue("$palette primary", contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5)
+                assertTrue("$palette secondary", contrastRatio(scheme.secondary, scheme.onSecondary) >= 4.5)
+                assertTrue("$palette tertiary", contrastRatio(scheme.tertiary, scheme.onTertiary) >= 4.5)
+                assertTrue("$palette surface text", contrastRatio(scheme.onSurface, scheme.surfaceContainerLow) >= 4.5)
+            }
         }
     }
 

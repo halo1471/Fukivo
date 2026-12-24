@@ -19,13 +19,13 @@ import com.example.panelceviri.domain.theme.AppPalette
 import com.example.panelceviri.domain.theme.ThemePreferences
 import com.example.panelceviri.domain.theme.resolvesToDark
 
-/** PanelCeviri köşe ölçeği: yumuşak kartlar ve tonal yüzeyler. */
+/** PanelCeviri köşe ölçeği: keskin-modern manga paneli hissi. */
 val PanelCeviriShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(22.dp),
 )
 
 /** Paletin üç ana rengi (açık/koyu varyantlar Color.kt'de tanımlı). */
@@ -53,43 +53,175 @@ private fun darkTonesFor(palette: AppPalette): PaletteTones = when (palette) {
  * Açık şema: container rolleri palet tonundan türetilir (beyaza açılmış açık ton).
  * Aksi halde M3 baseline lavantası kalır ve seçili haplar paleti yansıtamaz.
  */
-internal fun lightSchemeFor(palette: AppPalette): ColorScheme {
-    val tones = lightTonesFor(palette)
-    return lightColorScheme(
-        primary = tones.primary,
-        secondary = tones.secondary,
-        tertiary = tones.tertiary,
-        primaryContainer = lerp(tones.primary, Color.White, 0.82f),
-        onPrimaryContainer = lerp(tones.primary, Color.Black, 0.30f),
-        secondaryContainer = lerp(tones.secondary, Color.White, 0.82f),
-        onSecondaryContainer = lerp(tones.secondary, Color.Black, 0.30f),
-        tertiaryContainer = lerp(tones.tertiary, Color.White, 0.82f),
-        onTertiaryContainer = lerp(tones.tertiary, Color.Black, 0.30f),
-        surfaceTint = tones.primary,
-        surfaceVariant = lerp(tones.secondary, Color.White, 0.88f),
-        onSurfaceVariant = lerp(tones.secondary, Color.Black, 0.55f),
-        outline = lerp(tones.secondary, Color.Black, 0.45f),
-    )
+private fun inkPaperLightScheme(): ColorScheme = lightColorScheme(
+    primary = InkPaperPrimary40,
+    onPrimary = Color.White,
+    secondary = InkPaperSecondary40,
+    onSecondary = Color.White,
+    tertiary = InkPaperTertiary40,
+    onTertiary = Color.White,
+    primaryContainer = lerp(InkPaperPrimary40, Color.White, 0.82f),
+    onPrimaryContainer = lerp(InkPaperPrimary40, Color.Black, 0.30f),
+    secondaryContainer = lerp(InkPaperSecondary40, Color.White, 0.82f),
+    onSecondaryContainer = lerp(InkPaperSecondary40, Color.Black, 0.30f),
+    tertiaryContainer = lerp(InkPaperTertiary40, Color.White, 0.82f),
+    onTertiaryContainer = lerp(InkPaperTertiary40, Color.Black, 0.30f),
+    background = InkPaperBackgroundLight,
+    onBackground = InkPaperInkLight,
+    surface = InkPaperSurfaceLight,
+    onSurface = InkPaperInkLight,
+    surfaceVariant = InkPaperSurfaceLight,
+    onSurfaceVariant = Color(0xFF554F47),
+    surfaceTint = InkPaperPrimary40,
+    surfaceBright = InkPaperCardLight,
+    surfaceDim = Color(0xFFE9E3D9),
+    surfaceContainerLowest = InkPaperCardLight,
+    surfaceContainerLow = InkPaperCardLight,
+    surfaceContainer = InkPaperSurfaceLight,
+    surfaceContainerHigh = Color(0xFFEFE9DF),
+    surfaceContainerHighest = Color(0xFFE8E1D6),
+    outline = Color(0xFF8A8276),
+    outlineVariant = InkPaperBorderLight,
+)
+
+private fun inkPaperDarkScheme(): ColorScheme = darkColorScheme(
+    primary = InkPaperPrimary80,
+    onPrimary = InkPaperOnPrimaryDark,
+    secondary = InkPaperSecondary80,
+    onSecondary = Color(0xFF0F1D36),
+    tertiary = InkPaperTertiary80,
+    onTertiary = Color(0xFF2B1A0A),
+    primaryContainer = lerp(InkPaperPrimary80, Color.Black, 0.72f),
+    onPrimaryContainer = lerp(InkPaperPrimary80, Color.White, 0.65f),
+    secondaryContainer = lerp(InkPaperSecondary80, Color.Black, 0.72f),
+    onSecondaryContainer = lerp(InkPaperSecondary80, Color.White, 0.65f),
+    tertiaryContainer = lerp(InkPaperTertiary80, Color.Black, 0.72f),
+    onTertiaryContainer = lerp(InkPaperTertiary80, Color.White, 0.65f),
+    background = InkPaperBackgroundDark,
+    onBackground = InkPaperInkDark,
+    surface = InkPaperBackgroundDark,
+    onSurface = InkPaperInkDark,
+    surfaceVariant = Color(0xFF1C1E24),
+    onSurfaceVariant = Color(0xFFB8B2A8),
+    surfaceTint = InkPaperPrimary80,
+    surfaceBright = Color(0xFF20232A),
+    surfaceDim = InkPaperBackgroundDark,
+    surfaceContainerLowest = Color(0xFF0A0B0D),
+    surfaceContainerLow = InkPaperCardDark,
+    surfaceContainer = Color(0xFF1A1C22),
+    surfaceContainerHigh = Color(0xFF20232A),
+    surfaceContainerHighest = Color(0xFF272B33),
+    outline = Color(0xFF7A7D87),
+    outlineVariant = InkPaperBorderDark,
+)
+
+private fun obsidianStudioLightScheme(): ColorScheme = lightColorScheme(
+    primary = ObsidianPrimary40,
+    onPrimary = Color.White,
+    secondary = ObsidianSecondary40,
+    onSecondary = Color.White,
+    tertiary = ObsidianTertiary40,
+    onTertiary = Color.White,
+    primaryContainer = lerp(ObsidianPrimary40, Color.White, 0.82f),
+    onPrimaryContainer = lerp(ObsidianPrimary40, Color.Black, 0.30f),
+    secondaryContainer = lerp(ObsidianSecondary40, Color.White, 0.82f),
+    onSecondaryContainer = lerp(ObsidianSecondary40, Color.Black, 0.30f),
+    tertiaryContainer = lerp(ObsidianTertiary40, Color.White, 0.82f),
+    onTertiaryContainer = lerp(ObsidianTertiary40, Color.Black, 0.30f),
+    background = ObsidianBackgroundLight,
+    onBackground = ObsidianInkLight,
+    surface = ObsidianBackgroundLight,
+    onSurface = ObsidianInkLight,
+    surfaceVariant = Color(0xFFEEF0F3),
+    onSurfaceVariant = Color(0xFF4B5260),
+    surfaceTint = ObsidianPrimary40,
+    surfaceBright = ObsidianCardLight,
+    surfaceDim = Color(0xFFE1E3E8),
+    surfaceContainerLowest = ObsidianCardLight,
+    surfaceContainerLow = ObsidianCardLight,
+    surfaceContainer = Color(0xFFF1F2F4),
+    surfaceContainerHigh = Color(0xFFE9EBEF),
+    surfaceContainerHighest = Color(0xFFE1E4EA),
+    outline = Color(0xFF7A808C),
+    outlineVariant = ObsidianBorderLight,
+)
+
+private fun obsidianStudioDarkScheme(): ColorScheme = darkColorScheme(
+    primary = ObsidianPrimary80,
+    onPrimary = ObsidianOnPrimary80,
+    secondary = ObsidianSecondary80,
+    onSecondary = Color(0xFF12161D),
+    tertiary = ObsidianTertiary80,
+    onTertiary = Color(0xFF0A1B26),
+    primaryContainer = lerp(ObsidianPrimary80, Color.Black, 0.72f),
+    onPrimaryContainer = lerp(ObsidianPrimary80, Color.White, 0.65f),
+    secondaryContainer = lerp(ObsidianSecondary80, Color.Black, 0.72f),
+    onSecondaryContainer = lerp(ObsidianSecondary80, Color.White, 0.65f),
+    tertiaryContainer = lerp(ObsidianTertiary80, Color.Black, 0.72f),
+    onTertiaryContainer = lerp(ObsidianTertiary80, Color.White, 0.65f),
+    background = ObsidianBackgroundDark,
+    onBackground = ObsidianInkDark,
+    surface = ObsidianBackgroundDark,
+    onSurface = ObsidianInkDark,
+    surfaceVariant = Color(0xFF1A1D24),
+    onSurfaceVariant = Color(0xFFB4BBC6),
+    surfaceTint = ObsidianPrimary80,
+    surfaceBright = Color(0xFF1C2028),
+    surfaceDim = ObsidianBackgroundDark,
+    surfaceContainerLowest = Color(0xFF0E1014),
+    surfaceContainerLow = ObsidianCardDark,
+    surfaceContainer = Color(0xFF171A21),
+    surfaceContainerHigh = Color(0xFF1C2028),
+    surfaceContainerHighest = Color(0xFF222630),
+    outline = Color(0xFF7E8694),
+    outlineVariant = ObsidianBorderDark,
+)
+
+internal fun lightSchemeFor(palette: AppPalette): ColorScheme = when (palette) {
+    AppPalette.INK_PAPER -> inkPaperLightScheme()
+    AppPalette.OBSIDIAN_STUDIO -> obsidianStudioLightScheme()
+    else -> {
+        val tones = lightTonesFor(palette)
+        lightColorScheme(
+            primary = tones.primary,
+            secondary = tones.secondary,
+            tertiary = tones.tertiary,
+            primaryContainer = lerp(tones.primary, Color.White, 0.82f),
+            onPrimaryContainer = lerp(tones.primary, Color.Black, 0.30f),
+            secondaryContainer = lerp(tones.secondary, Color.White, 0.82f),
+            onSecondaryContainer = lerp(tones.secondary, Color.Black, 0.30f),
+            tertiaryContainer = lerp(tones.tertiary, Color.White, 0.82f),
+            onTertiaryContainer = lerp(tones.tertiary, Color.Black, 0.30f),
+            surfaceTint = tones.primary,
+            surfaceVariant = lerp(tones.secondary, Color.White, 0.88f),
+            onSurfaceVariant = lerp(tones.secondary, Color.Black, 0.55f),
+            outline = lerp(tones.secondary, Color.Black, 0.45f),
+        )
+    }
 }
 
 /** Koyu şema: container rolleri palet tonundan türetilir (siyaha koyulaşmış ton). */
-internal fun darkSchemeFor(palette: AppPalette): ColorScheme {
-    val tones = darkTonesFor(palette)
-    return darkColorScheme(
-        primary = tones.primary,
-        secondary = tones.secondary,
-        tertiary = tones.tertiary,
-        primaryContainer = lerp(tones.primary, Color.Black, 0.72f),
-        onPrimaryContainer = lerp(tones.primary, Color.White, 0.65f),
-        secondaryContainer = lerp(tones.secondary, Color.Black, 0.72f),
-        onSecondaryContainer = lerp(tones.secondary, Color.White, 0.65f),
-        tertiaryContainer = lerp(tones.tertiary, Color.Black, 0.72f),
-        onTertiaryContainer = lerp(tones.tertiary, Color.White, 0.65f),
-        surfaceTint = tones.primary,
-        surfaceVariant = lerp(tones.secondary, Color.Black, 0.78f),
-        onSurfaceVariant = lerp(tones.secondary, Color.White, 0.55f),
-        outline = lerp(tones.secondary, Color.White, 0.30f),
-    )
+internal fun darkSchemeFor(palette: AppPalette): ColorScheme = when (palette) {
+    AppPalette.INK_PAPER -> inkPaperDarkScheme()
+    AppPalette.OBSIDIAN_STUDIO -> obsidianStudioDarkScheme()
+    else -> {
+        val tones = darkTonesFor(palette)
+        darkColorScheme(
+            primary = tones.primary,
+            secondary = tones.secondary,
+            tertiary = tones.tertiary,
+            primaryContainer = lerp(tones.primary, Color.Black, 0.72f),
+            onPrimaryContainer = lerp(tones.primary, Color.White, 0.65f),
+            secondaryContainer = lerp(tones.secondary, Color.Black, 0.72f),
+            onSecondaryContainer = lerp(tones.secondary, Color.White, 0.65f),
+            tertiaryContainer = lerp(tones.tertiary, Color.Black, 0.72f),
+            onTertiaryContainer = lerp(tones.tertiary, Color.White, 0.65f),
+            surfaceTint = tones.primary,
+            surfaceVariant = lerp(tones.secondary, Color.Black, 0.78f),
+            onSurfaceVariant = lerp(tones.secondary, Color.White, 0.55f),
+            outline = lerp(tones.secondary, Color.White, 0.30f),
+        )
+    }
 }
 
 /**

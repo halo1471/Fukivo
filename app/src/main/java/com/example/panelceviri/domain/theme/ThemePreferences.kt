@@ -9,6 +9,8 @@ enum class ThemeMode(val label: String) {
 
 /** Renk paleti seçenekleri. DYNAMIC, Android 12 altında DEFAULT'a düşer. */
 enum class AppPalette(val label: String) {
+    INK_PAPER("Mürekkep & Kâğıt"),
+    OBSIDIAN_STUDIO("Obsidian Stüdyo"),
     DEFAULT("Lavanta"),
     DYNAMIC("Material You"),
     MIDNIGHT("Gece Yarısı"),
@@ -26,7 +28,7 @@ enum class AppPalette(val label: String) {
  */
 data class ThemePreferences(
     val mode: ThemeMode = ThemeMode.SYSTEM,
-    val palette: AppPalette = AppPalette.DEFAULT,
+    val palette: AppPalette = AppPalette.INK_PAPER,
     val amoledBlack: Boolean = false,
 ) {
     companion object {

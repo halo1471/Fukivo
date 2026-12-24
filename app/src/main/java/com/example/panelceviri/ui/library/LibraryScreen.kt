@@ -6,8 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -72,14 +75,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.panelceviri.R
 import com.example.panelceviri.data.analysis.KoharuProgress
 import com.example.panelceviri.data.analysis.TranslationQueueEntry
@@ -92,6 +101,7 @@ import com.example.panelceviri.domain.model.Folder
 import com.example.panelceviri.ui.components.ModernEmptyState
 import com.example.panelceviri.ui.components.ModernIconBadge
 import com.example.panelceviri.ui.components.ModernStatusPill
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -408,6 +418,7 @@ fun DownloadsLibraryScreen(
                         ) { folder ->
                             FolderRow(
                                 folder = folder,
+                                coverPath = state.folderCovers[folder.id],
                                 selected = folder.id in state.selectedFolderIds,
                                 selectionMode = state.isFolderSelectionMode,
                                 onClick = {
@@ -457,6 +468,7 @@ fun DownloadsLibraryScreen(
                             ) { chapter ->
                                 ChapterRow(
                                     chapter = chapter,
+                                    coverPath = state.chapterCovers[chapter.id],
                                     queueEntry = state.queueEntries[chapter.id],
                                     selected = chapter.id in state.selectedChapterIds,
                                     selectionMode = state.isChapterSelectionMode,
@@ -836,8 +848,87 @@ private fun BreadcrumbItem(
 }
 
 @Composable
+private fun CoverArtwork(
+    path: String?,
+    contentDescription: String?,
+    fallbackPainter: Painter,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(8.dp)
+    val model = remember(path) {
+        path?.takeIf { it.isNotBlank() && File(it).isFile }
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                shape = shape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (model != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(File(model))
+                    .size(160, 224)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                painter = fallbackPainter,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderCover(path: String?, folderName: String) {
+    Box(modifier = Modifier.size(width = 44.dp, height = 60.dp)) {
+        CoverArtwork(
+            path = path,
+            contentDescription = folderName,
+            fallbackPainter = painterResource(R.drawable.ic_folder),
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(2.dp)
+                .size(18.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(5.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(11.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun FolderRow(
     folder: Folder,
+    coverPath: String?,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -867,6 +958,7 @@ private fun FolderRow(
             ),
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Row(
             modifier = Modifier
@@ -874,11 +966,7 @@ private fun FolderRow(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ModernIconBadge(
-                painter = painterResource(R.drawable.ic_folder),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            FolderCover(path = coverPath, folderName = folder.name)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -965,6 +1053,7 @@ private fun FolderRow(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
+    coverPath: String?,
     queueEntry: TranslationQueueEntry?,
     selected: Boolean,
     selectionMode: Boolean,
@@ -1042,6 +1131,7 @@ private fun ChapterRow(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Row(
             modifier = Modifier
@@ -1063,14 +1153,19 @@ private fun ChapterRow(
                     onCheckedChange = { onToggleSelection() },
                 )
             } else {
-                // Kitap ikonu: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
+                // Kapak tıklaması: temiz okuma (cleanRead=true, baloncuk katmanı kapalı).
                 // Satır ortası: OCR/baloncuk katmanı açık (cleanRead=false).
-                IconButton(onClick = { onOpenChapter(true) }) {
-                    ModernIconBadge(
-                        painter = painterResource(R.drawable.ic_chapter),
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                Box(
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 68.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) { onOpenChapter(true) },
+                ) {
+                    CoverArtwork(
+                        path = coverPath,
                         contentDescription = "Temiz oku",
+                        fallbackPainter = painterResource(R.drawable.ic_chapter),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

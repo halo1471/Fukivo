@@ -61,9 +61,11 @@ import com.example.panelceviri.ui.components.ModernStatusPill
 import com.example.panelceviri.ui.theme.Amber40
 import com.example.panelceviri.ui.theme.DustyRose40
 import com.example.panelceviri.ui.theme.Emerald40
+import com.example.panelceviri.ui.theme.InkPaperPrimary40
 import com.example.panelceviri.ui.theme.Lavender40
 import com.example.panelceviri.ui.theme.Midnight40
 import com.example.panelceviri.ui.theme.Monochrome40
+import com.example.panelceviri.ui.theme.ObsidianPrimary80
 import com.example.panelceviri.ui.theme.Rose40
 import com.example.panelceviri.ui.theme.colorSchemeFor
 import kotlin.math.roundToInt
@@ -105,8 +107,9 @@ fun SystemSummaryCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -162,7 +165,7 @@ fun SettingsSectionLabel(
     }
 }
 
-/** Tonal kart grubu: 20.dp köşe, surfaceContainerLow zemin. */
+/** Editorial kart grubu: 12.dp köşe, surfaceContainerLow zemin, ince çerçeve. */
 @Composable
 fun SettingsCardGroup(
     modifier: Modifier = Modifier,
@@ -170,8 +173,9 @@ fun SettingsCardGroup(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(content = content)
     }
@@ -412,6 +416,8 @@ fun <T> SettingsSegmentedSelector(
 }
 
 private fun paletteSwatchColor(palette: AppPalette): Color = when (palette) {
+    AppPalette.INK_PAPER -> InkPaperPrimary40
+    AppPalette.OBSIDIAN_STUDIO -> ObsidianPrimary80
     AppPalette.DEFAULT -> Lavender40
     AppPalette.MIDNIGHT -> Midnight40
     AppPalette.EMERALD -> Emerald40
@@ -545,9 +551,9 @@ fun ThemeLivePreviewCard(
     MaterialTheme(colorScheme = previewScheme) {
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             color = previewScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, previewScheme.outlineVariant.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, previewScheme.outlineVariant.copy(alpha = 0.65f)),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -665,8 +671,9 @@ fun AiModelStatusCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {

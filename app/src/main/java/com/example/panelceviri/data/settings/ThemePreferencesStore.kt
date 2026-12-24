@@ -56,7 +56,7 @@ class ThemePreferencesStore(
 @Serializable
 internal data class ThemePreferencesDto(
     val mode: String = ThemeMode.SYSTEM.name,
-    val palette: String = AppPalette.DEFAULT.name,
+    val palette: String = AppPalette.INK_PAPER.name,
     val amoledBlack: Boolean = false,
 )
 
@@ -68,6 +68,6 @@ internal fun ThemePreferences.toDto(): ThemePreferencesDto = ThemePreferencesDto
 
 internal fun ThemePreferencesDto.toDomain(): ThemePreferences = ThemePreferences(
     mode = runCatching { ThemeMode.valueOf(mode) }.getOrDefault(ThemeMode.SYSTEM),
-    palette = runCatching { AppPalette.valueOf(palette) }.getOrDefault(AppPalette.DEFAULT),
+    palette = runCatching { AppPalette.valueOf(palette) }.getOrDefault(AppPalette.INK_PAPER),
     amoledBlack = amoledBlack,
 )

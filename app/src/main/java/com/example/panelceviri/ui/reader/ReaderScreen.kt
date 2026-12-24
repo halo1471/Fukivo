@@ -577,7 +577,7 @@ fun ReaderScreen(
             } else {
                 com.example.panelceviri.domain.theme.ThemeMode.LIGHT
             },
-            palette = com.example.panelceviri.domain.theme.AppPalette.DEFAULT,
+            palette = com.example.panelceviri.domain.theme.AppPalette.INK_PAPER,
         ),
     ) {
         Scaffold(

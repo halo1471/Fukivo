@@ -11,11 +11,13 @@ import com.example.panelceviri.domain.library.LibraryNaming
 import com.example.panelceviri.domain.library.LibraryTree
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
+import com.example.panelceviri.domain.repository.ChapterCover
 import com.example.panelceviri.domain.repository.LibraryRepository
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -40,6 +42,17 @@ class LibraryRepositoryImpl(
 
     override fun observeChapters(folderId: Long): Flow<List<Chapter>> =
         chapterDao.observeByFolder(folderId).map { chapters -> chapters.map { it.toDomain() } }
+
+    override fun observeChapterCovers(): Flow<List<ChapterCover>> =
+        pageDao?.observeFirstPageCovers()?.map { covers ->
+            covers.map { cover ->
+                ChapterCover(
+                    chapterId = cover.chapterId,
+                    folderId = cover.folderId,
+                    path = cover.originalPath,
+                )
+            }
+        } ?: flowOf(emptyList())
 
     override fun observeDownloadedChapters(mangaUrl: String): Flow<List<Chapter>> =
         chapterDao.observeByMangaUrl(mangaUrl).map { chapters -> chapters.map { it.toDomain() } }

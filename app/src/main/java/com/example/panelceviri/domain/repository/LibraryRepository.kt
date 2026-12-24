@@ -3,6 +3,14 @@ package com.example.panelceviri.domain.repository
 import com.example.panelceviri.domain.model.Chapter
 import com.example.panelceviri.domain.model.Folder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+
+/** Kütüphane kartlarında gösterilen bölüm kapağı (ilk sayfa yolu). */
+data class ChapterCover(
+    val chapterId: Long,
+    val folderId: Long,
+    val path: String,
+)
 
 /**
  * Kütüphane klasörleri ve bölümleri için veri erişim sözleşmesi.
@@ -14,6 +22,9 @@ interface LibraryRepository {
     fun observeAllFolders(): Flow<List<Folder>>
 
     fun observeChapters(folderId: Long): Flow<List<Chapter>>
+
+    /** Her bölümün ilk sayfa yolu; desteklemeyen uygulamalar boş döner. */
+    fun observeChapterCovers(): Flow<List<ChapterCover>> = flowOf(emptyList())
 
     /**
      * Belirli bir seri adresine ait indirilmis bolumleri izler. Eslesme
