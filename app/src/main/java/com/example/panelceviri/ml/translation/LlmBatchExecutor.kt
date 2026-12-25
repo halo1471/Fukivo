@@ -83,14 +83,12 @@ class LlmBatchExecutor(
     ): List<TranslationBubbleResult> = request.bubbles.map { bubble ->
         val single = request.copy(bubbles = listOf(bubble))
         val prompt = TranslationPromptBuilder.buildUserPrompt(single)
-        runCatching {
-            val raw = callWithRetry(systemPrompt, prompt, temperature, jsonMode = false, topP = topP, maxTokens = maxTokens)
-            LlmBatchProtocol.parse(raw, listOf(bubble.id))?.firstOrNull()
-        }.getOrNull() ?: TranslationBubbleResult(
-            id = bubble.id,
-            text = com.example.panelceviri.domain.translation.TranslationInputPreprocessor
-                .preprocess(bubble.text, request.glossary),
-        )
+        val raw = callWithRetry(systemPrompt, prompt, temperature, jsonMode = false, topP = topP, maxTokens = maxTokens)
+        LlmBatchProtocol.parse(raw, listOf(bubble.id))?.firstOrNull()
+            ?: throw TranslationException(
+                kind = TranslationErrorKind.PERMANENT,
+                message = "Çeviri yanıtı ayrıştırılamadı.",
+            )
     }
 
     private suspend fun callWithRetry(

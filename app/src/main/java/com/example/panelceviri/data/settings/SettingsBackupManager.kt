@@ -24,10 +24,12 @@ import com.example.panelceviri.extension.store.ExtensionUpdateInterval
 import com.example.panelceviri.extension.store.ExtensionUpdateScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.kanade.tachiyomi.network.NetworkLogStore
+import java.io.File
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -180,6 +182,58 @@ internal fun decodeSettingsBackup(json: String): SettingsBackup =
     settingsBackupJson.decodeFromString(json)
 
 /**
+ * İçe aktarılacak yedeği uygulamadan önce doğrular ve güvenli hale getirir:
+ * gizlilik bayrakları daima kapalıdır, cihaza ait olmayan özel font yolu
+ * temizlenir, enum ve aralık değerleri geçerli değerlere indirgenir.
+ */
+internal fun sanitizeImportedBackup(backup: SettingsBackup): SettingsBackup {
+    val translation = backup.translation
+    val fontPath = translation.customFontPath
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && File(it).isFile }
+    val overlayFont = runCatching { TranslationFont.valueOf(translation.overlayFont) }
+        .getOrDefault(TranslationFont.PATRICK_HAND)
+        .let { font -> if (fontPath == null && font == TranslationFont.CUSTOM) TranslationFont.PATRICK_HAND else font }
+    val order = backup.navigation.order
+        .mapNotNull { value -> runCatching { MainTab.valueOf(value) }.getOrNull() }
+        .distinct()
+    val visible = backup.navigation.visible
+        .mapNotNull { value -> runCatching { MainTab.valueOf(value) }.getOrNull() }
+        .toSet()
+    return backup.copy(
+        navigation = NavigationBackupDto(
+            order = order.map { it.name },
+            visible = visible.map { it.name },
+        ),
+        translation = translation.copy(
+            activeProfileId = translation.activeProfileId?.trim()?.takeIf { it.isNotEmpty() },
+            mode = TranslationMode.TEXT_ONLY.name,
+            imageSendingEnabled = false,
+            imageSendingConsent = false,
+            overlayFont = overlayFont.name,
+            customFontPath = fontPath,
+            customFontName = if (fontPath == null) {
+                null
+            } else {
+                translation.customFontName?.trim()?.takeIf { it.isNotEmpty() }
+            },
+        ),
+        libraryUpdates = backup.libraryUpdates.copy(
+            updateInterval = LibraryUpdateInterval.fromValue(backup.libraryUpdates.updateInterval).value,
+        ),
+        extensions = backup.extensions.copy(
+            networkLogEnabled = false,
+            favoriteSources = backup.extensions.favoriteSources.filter { it.isNotBlank() }.distinct(),
+            selectedLanguages = backup.extensions.selectedLanguages
+                .filterKeys { it.isNotBlank() }
+                .mapValues { (_, languages) -> languages.filter { it.isNotBlank() }.distinct() },
+            updateInterval = ExtensionUpdateInterval.fromValue(backup.extensions.updateInterval).value,
+        ),
+        profiles = backup.profiles.filter { it.id.isNotBlank() },
+    )
+}
+
+/**
  * Yedek profillerini depoya işler: aynı id'li mevcut profillerin API
  * anahtarları korunur, yeni profiller anahtarsız eklenir. Depoda olup
  * yedekte olmayan profillere dokunulmaz.
@@ -275,7 +329,28 @@ class SettingsBackupManager @Inject constructor(
     suspend fun exportJson(): String = encodeSettingsBackup(buildBackup())
 
     suspend fun importJson(json: String) {
-        val backup = decodeSettingsBackup(json)
+        val backup = sanitizeImportedBackup(decodeSettingsBackup(json))
+        val snapshot = buildBackup()
+        try {
+            applyBackup(backup, restoreProfiles = false)
+        } catch (error: Throwable) {
+            withContext(NonCancellable) {
+                runCatching { applyBackup(snapshot, restoreProfiles = true) }
+                    .onFailure { rollbackError -> error.addSuppressed(rollbackError) }
+            }
+            throw error
+        }
+    }
+
+    private suspend fun applyBackup(backup: SettingsBackup, restoreProfiles: Boolean) {
+        if (restoreProfiles) {
+            val keepIds = backup.profiles.map { it.id }.toSet()
+            translationProfileStore.profiles.first()
+                .map { it.id }
+                .filter { it !in keepIds }
+                .forEach { id -> translationProfileStore.delete(id) }
+        }
+        importProfilesInto(translationProfileStore, backup.profiles)
 
         themePreferencesStore.save(backup.theme.toDomain())
 
@@ -286,8 +361,6 @@ class SettingsBackupManager @Inject constructor(
         )
 
         readerSettingsStore.saveGlobal(backup.reader.toDomain())
-
-        importProfilesInto(translationProfileStore, backup.profiles)
 
         val profileIds = translationProfileStore.profiles.first().map { it.id }.toSet()
         val activeProfileId = backup.translation.activeProfileId

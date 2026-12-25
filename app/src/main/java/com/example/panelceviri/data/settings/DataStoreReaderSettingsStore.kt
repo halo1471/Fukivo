@@ -61,11 +61,9 @@ class DataStoreReaderSettingsStore(
             .map { preferences -> preferences.decodeOverrides()[key.storageKey] }
 
     override suspend fun saveGlobal(settings: ReaderSettings) {
-        runCatching {
-            dataStore.edit { preferences ->
-                preferences[GLOBAL_SETTINGS_KEY] =
-                    readerSettingsJson.encodeToString(settings.normalized().toDto())
-            }
+        dataStore.edit { preferences ->
+            preferences[GLOBAL_SETTINGS_KEY] =
+                readerSettingsJson.encodeToString(settings.normalized().toDto())
         }
     }
 

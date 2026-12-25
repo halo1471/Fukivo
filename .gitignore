@@ -30,3 +30,8 @@ conversation-backup.txt
 # Koharu PC bridge runtime files
 pc_bridge/tmp/
 __pycache__/
+
+# Local tool and diagnostic directories
+.opencode/
+.superpowers/
+.diagnostic_work/

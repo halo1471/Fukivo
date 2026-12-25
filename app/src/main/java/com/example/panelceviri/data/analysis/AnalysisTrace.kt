@@ -3,6 +3,7 @@ package com.example.panelceviri.data.analysis
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.panelceviri.BuildConfig
 import com.example.panelceviri.domain.analysis.BubbleBox
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
@@ -85,8 +86,11 @@ class AnalysisTrace @Inject constructor(
         testRoot = root
     }
 
-    suspend fun isEnabled(): Boolean =
-        runCatching { detectionSettings.debugTraceEnabledNow() }.getOrDefault(false)
+    suspend fun isEnabled(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val settingEnabled = runCatching { detectionSettings.debugTraceEnabledNow() }.getOrDefault(false)
+        return traceRecordingAllowed(BuildConfig.DEBUG, settingEnabled)
+    }
 
     /** Aktif oturum (yoksa null). Çeviri hattı aynı oturuma bağlanmak için kullanır. */
     fun currentSession(): TraceSession? = traceScope.current
@@ -105,6 +109,7 @@ class AnalysisTrace @Inject constructor(
         batchId: String,
         detailedPages: Set<Int>? = detailedPagesOverride,
     ): TraceSession {
+        if (!BuildConfig.DEBUG) return TraceSession.NOOP
         traceScope.current?.takeIf { it.enabled }?.let { return it }
         if (!isEnabled()) return TraceSession.NOOP
         return runCatching {
@@ -140,6 +145,7 @@ class AnalysisTrace @Inject constructor(
         rootDir: File = rootDir(),
         block: suspend (TraceSession) -> T,
     ): T {
+        if (!BuildConfig.DEBUG) return block(TraceSession.NOOP)
         val session = createSession(rootDir, batchId, detailedPages, forcedRunId = runId)
         val previous = traceScope.current
         traceScope.attach(session)
@@ -403,6 +409,10 @@ class TraceSession internal constructor(
         val NOOP = TraceSession(runId = "noop", batchId = "noop", detailedPages = emptySet(), runDir = null)
     }
 }
+
+/** Teşhis izi yalnızca debug derlemesinde ve kullanıcı ayarı açıkken kaydedilir. */
+internal fun traceRecordingAllowed(debugBuild: Boolean, settingEnabled: Boolean): Boolean =
+    debugBuild && settingEnabled
 
 /** İki metnin kısa SHA-256 öneki (gizli içerik olmadan anahtar alanlarını ayırt etmek için). */
 internal fun shortHash(value: String): String {

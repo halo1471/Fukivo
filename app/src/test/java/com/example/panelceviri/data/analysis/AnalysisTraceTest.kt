@@ -174,6 +174,13 @@ class AnalysisTraceTest {
     }
 
     @Test
+    fun `release derlemesinde ayar acik olsa da teshis izi kapali kalir`() {
+        assertFalse(traceRecordingAllowed(debugBuild = false, settingEnabled = true))
+        assertTrue(traceRecordingAllowed(debugBuild = true, settingEnabled = true))
+        assertFalse(traceRecordingAllowed(debugBuild = true, settingEnabled = false))
+    }
+
+    @Test
     fun `clearAllTraces her seyi siler`() = runBlocking {
         File(root, "run-x").mkdirs()
         File(root, "run-x.zip").writeText("z")

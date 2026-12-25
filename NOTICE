@@ -56,4 +56,39 @@ Injekt             Apache License 2.0   (Casey Marshall)
 QuickJS Android    MIT License          (zhanghai)
 AndroidX           Apache License 2.0   (Google)
 
+===============================================================================
+Yapay zeka modelleri ve turetilmis bilesenler
+===============================================================================
+PanelCeviri icinde paketlenen veya indirilen modeller ve uyarlandigi
+bilesenler:
+
+  * ogkalu comic-text-and-bubble-detector (detector-v4-s_int8)
+      - assets/bubble_detector.onnx
+      - Lisans: Apache License 2.0
+  * PaddleOCR PP-OCRv4 (metin tespiti) ve PP-OCRv3 (metin tanima)
+      - assets/ocr/ch_PP-OCRv4_det_infer.onnx
+      - assets/ocr/en_PP-OCRv3_rec_infer.onnx
+      - Lisans: Apache License 2.0
+  * Baberu OCR v1.2 (genshiai-daichi/baberu-ocr)
+      - Opsiyonel indirilen ONNX paketi
+      - Lisans: Apache License 2.0
+  * LaMa Manga ONNX (ogkalu/lama-manga-onnx-dynamic)
+      - Opsiyonel indirilen lama-manga-dynamic.onnx modeli
+      - Lisans: Apache License 2.0
+  * Koharu (koharu-rs/koharu) strip.rs akisi
+      - Serit dilimleme ve baloncuk/ceviri hattina uyarlanan fikirler
+      - Lisans: Apache License 2.0
+
+===============================================================================
+Paketlenen yazi tipleri (SIL Open Font License 1.1)
+===============================================================================
+  * Patrick Hand       - Copyright (c) 2010-2012 Patrick Wagesreiter
+  * Comic Relief       - Copyright 2013 The Comic Relief Project Authors
+  * Balsamiq Sans      - Copyright 2011 The Balsamiq Sans Project Authors
+  * Itim               - Copyright (c) 2015 Cadson Demak, (c) 2014 Pablo Impallari
+
+Her fontun lisans metni app/src/main/assets/font/ altindaki ilgili
+*_OFL.txt dosyasinda yer alir. SIL OFL 1.1 tam metin:
+https://openfontlicense.org
+
 Apache License 2.0'in tam metni: https://www.apache.org/licenses/LICENSE-2.0

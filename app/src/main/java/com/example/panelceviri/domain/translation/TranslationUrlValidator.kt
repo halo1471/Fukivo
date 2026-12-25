@@ -7,8 +7,8 @@ import java.net.URI
  *
  * Kural:
  * - `https://` her zaman serbest.
- * - `http://` yalnizca localhost, loopback, emulator (10.0.2.2) ve RFC1918 ozel LAN
- *   adresleri icin serbest.
+ * - `http://` yalnizca localhost, loopback, emulator (10.0.2.2), RFC1918 ozel LAN
+ *   ve Tailscale/CGNAT (100.64.0.0/10) adresleri icin serbest.
  * - Genel internete `http://` ile cikilamaz.
  * - URL icinde anahtar/parola tasiyan parametreler (`api_key`, `key`, `token`, ...) reddedilir.
  */
@@ -91,6 +91,8 @@ object TranslationUrlValidator {
             a == 172 && b in 16..31 -> true
             // RFC1918 192.168.0.0/16
             a == 192 && b == 168 -> true
+            // Tailscale / CGNAT 100.64.0.0/10
+            a == 100 && b in 64..127 -> true
             else -> false
         }
     }

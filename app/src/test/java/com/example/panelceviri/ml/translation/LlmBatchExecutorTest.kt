@@ -89,6 +89,33 @@ class LlmBatchExecutorTest {
     }
 
     @Test
+    fun `tekil cevirme hatasi sessizce kaynak metne donmez`() = runBlocking {
+        val client = FakeChatClient { prompt, jsonMode ->
+            if (jsonMode) {
+                "bu json degil"
+            } else {
+                val id = Regex("id: (\\d+)").find(prompt)?.groupValues?.get(1)?.toInt() ?: 1
+                if (id == 2) throw TranslationHttpException(400, "bad request")
+                """{"bubbles":[{"id":$id,"text":"tek-$id"}]}"""
+            }
+        }
+        val outcome = runCatching {
+            LlmBatchExecutor(client, baseBackoffMillis = 0).translate(request, "system", 0.2f)
+        }
+        assertTrue("hata disari sizmalı", outcome.isFailure)
+        assertTrue(outcome.exceptionOrNull() is TranslationHttpException)
+    }
+
+    @Test
+    fun `tekil yanit ayristirilamazsa hata firlatilir`() = runBlocking {
+        val client = FakeChatClient { _, _ -> "bu json degil" }
+        val outcome = runCatching {
+            LlmBatchExecutor(client, baseBackoffMillis = 0).translate(request, "system", 0.2f)
+        }
+        assertTrue("ayristirma hatasi firlatilmali", outcome.isFailure)
+    }
+
+    @Test
     fun `json citleri temizlenir`() = runBlocking {
         val client = FakeChatClient { _, _ ->
             "```json\n{\"bubbles\":[{\"id\":1,\"text\":\"A\"},{\"id\":2,\"text\":\"B\"}]}\n```"

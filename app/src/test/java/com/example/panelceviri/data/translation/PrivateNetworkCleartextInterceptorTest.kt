@@ -20,6 +20,7 @@ class PrivateNetworkCleartextInterceptorTest {
         assertTrue(interceptor.isAllowed("http://192.168.1.5:8080".toHttpUrl()))
         assertTrue(interceptor.isAllowed("http://10.0.2.2:11434".toHttpUrl()))
         assertTrue(interceptor.isAllowed("http://localhost:1234".toHttpUrl()))
+        assertTrue(interceptor.isAllowed("http://100.127.6.60:8787".toHttpUrl()))
     }
 
     @Test

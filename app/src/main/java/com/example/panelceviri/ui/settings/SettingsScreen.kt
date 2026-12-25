@@ -906,25 +906,27 @@ private fun TranslationAiSettings(
                 checked = useFallbackDetector,
                 onCheckedChange = onUseFallbackDetectorChange,
             )
-            SettingsGroupDivider()
-            SettingsSwitchTile(
-                title = "Teşhis izi kaydet",
-                subtitle = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
-                    "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
-                checked = debugTraceEnabled,
-                onCheckedChange = onDebugTraceChange,
-            )
-            SettingsGroupDivider()
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                TextButton(onClick = onClearTraceLogs) {
-                    Text("Teşhis kayıtlarını temizle")
-                }
-                latestTraceZip?.let { zipPath ->
-                    Text(
-                        text = "Son oturum arşivi: $zipPath",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (com.example.panelceviri.BuildConfig.DEBUG) {
+                SettingsGroupDivider()
+                SettingsSwitchTile(
+                    title = "Teşhis izi kaydet",
+                    subtitle = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
+                        "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
+                    checked = debugTraceEnabled,
+                    onCheckedChange = onDebugTraceChange,
+                )
+                SettingsGroupDivider()
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    TextButton(onClick = onClearTraceLogs) {
+                        Text("Teşhis kayıtlarını temizle")
+                    }
+                    latestTraceZip?.let { zipPath ->
+                        Text(
+                            text = "Son oturum arşivi: $zipPath",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import com.example.panelceviri.data.analysis.DetectionSettingsStore
 import com.example.panelceviri.ml.stitch.StitchResult
 import com.example.panelceviri.ml.stitch.WebtoonSmartStitcher
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,14 @@ internal fun deleteFileSafely(file: File): Boolean {
     return !file.exists()
 }
 
+private val smartStitchRunSequence = AtomicLong(0L)
+
+/** Çakışmasız SmartStitch çalışma kimliği; aynı milisaniyedeki ardışık turlar farklı ad alır. */
+internal fun nextSmartStitchRunId(): String {
+    val now = System.currentTimeMillis()
+    return smartStitchRunSequence.updateAndGet { previous -> maxOf(previous + 1, now) }.toString()
+}
+
 /**
  * Webtoon akıllı dilimlemeyi (SmartStitch) ayara bağlı çalıştıran veri katmanı
  * köprüsü. Ayar kapalıysa veya sayfalar dikey şerit karakterinde değilse
@@ -63,12 +72,14 @@ class WebtoonRestitcher @Inject constructor(
 
     /**
      * Hazırlanmış bölüm klasöründeki sıralı görselleri yerinde güvenli
-     * dilimlere böler. Dilimler `smart-0001.png` olarak kök klasöre taşınır,
-     * orijinal sayfalar silinir.
+     * dilimlere böler. Dilimler benzersiz `smart-<runId>-%04d.png` adlarıyla
+     * kök klasöre taşınır; eski sayfalar ancak tüm yeni dilimler yazıldıktan
+     * sonra silinir.
      */
     suspend fun restitchDirectory(
         directory: File,
         dimensions: List<Pair<Int, Int>>,
+        runId: String = nextSmartStitchRunId(),
     ): StitchResult? = withContext(Dispatchers.Default) {
         if (!isEnabled()) return@withContext null
         if (!WebtoonSmartStitcher.isWebtoonSeries(dimensions)) return@withContext null
@@ -80,21 +91,8 @@ class WebtoonRestitcher @Inject constructor(
         sliceDir.deleteRecursively()
         try {
             val result = WebtoonSmartStitcher.restitchFiles(pages, sliceDir)
-            pages.forEach { deleteFileSafely(it) }
-            result.outputFiles.forEachIndexed { index, slice ->
-                val target = File(directory, "smart-%04d.png".format(index + 1))
-                if (!moveFileSafely(slice, target)) {
-                    error(
-                        "dilim taşınamadı: ${target.name} srcExists=${slice.exists()} " +
-                            "srcLen=${slice.length()} targetExists=${target.exists()}",
-                    )
-                }
-            }
-            result.copy(
-                outputFiles = directory.listFiles().orEmpty()
-                    .filter { it.isFile }
-                    .sortedBy { it.name },
-            )
+            val published = publishSlices(directory, result.outputFiles, pages, runId)
+            result.copy(outputFiles = published)
         } finally {
             sliceDir.deleteRecursively()
         }
@@ -108,6 +106,7 @@ class WebtoonRestitcher @Inject constructor(
     suspend fun restitchStaged(
         tempDirectory: File,
         successes: List<StagedPage>,
+        runId: String = nextSmartStitchRunId(),
     ): List<StagedPage>? = withContext(Dispatchers.Default) {
         if (successes.size < 2) return@withContext null
         if (!isEnabled()) return@withContext null
@@ -119,10 +118,8 @@ class WebtoonRestitcher @Inject constructor(
         sliceDir.deleteRecursively()
         try {
             val result = WebtoonSmartStitcher.restitchFiles(ordered.map { it.file }, sliceDir)
-            ordered.forEach { deleteFileSafely(it.file) }
-            result.outputFiles.mapIndexed { index, slice ->
-                val target = File(tempDirectory, "smart-%04d.png".format(index + 1))
-                if (!moveFileSafely(slice, target)) error("dilim taşınamadı: ${target.name}")
+            val targets = publishSlices(tempDirectory, result.outputFiles, ordered.map { it.file }, runId)
+            targets.mapIndexed { index, target ->
                 val bytes = target.readBytes()
                 val (width, height) = ImageDimensions.read(target)
                 StagedPage(
@@ -136,6 +133,51 @@ class WebtoonRestitcher @Inject constructor(
             }
         } finally {
             sliceDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Yeni dilimleri benzersiz hedeflere taşır; tüm taşıma ve doğrulama
+     * bitmeden eski dosyalara dokunmaz. Hata halinde bu turda yazılan yeni
+     * hedefleri temizler, orijinalleri olduğu gibi bırakır.
+     */
+    private fun publishSlices(
+        directory: File,
+        slices: List<File>,
+        oldFiles: List<File>,
+        runId: String,
+    ): List<File> {
+        val targets = slices.mapIndexed { index, _ ->
+            File(directory, "smart-$runId-%04d.png".format(index + 1))
+        }
+        val created = mutableListOf<File>()
+        var currentIndex = 0
+        try {
+            slices.forEachIndexed { index, slice ->
+                currentIndex = index
+                val target = targets[index]
+                if (!moveFileSafely(slice, target)) {
+                    error(
+                        "dilim taşınamadı: ${target.name} srcExists=${slice.exists()} " +
+                            "srcLen=${slice.length()} targetExists=${target.exists()}",
+                    )
+                }
+                created += target
+            }
+            currentIndex = targets.size
+            val targetPaths = targets.map { it.absolutePath }.toSet()
+            oldFiles
+                .filter { it.absolutePath !in targetPaths }
+                .forEach { deleteFileSafely(it) }
+            return targets
+        } catch (error: Throwable) {
+            created.forEach { deleteFileSafely(it) }
+            if (currentIndex < targets.size) {
+                val partial = targets[currentIndex]
+                // Engel klasör gibi önceden var olan hedeflere dokunma; yalnız yarım dosyayı temizle.
+                if (!partial.isDirectory) deleteFileSafely(partial)
+            }
+            throw error
         }
     }
 

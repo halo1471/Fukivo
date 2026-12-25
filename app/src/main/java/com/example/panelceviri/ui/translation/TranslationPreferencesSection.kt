@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -39,7 +37,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -133,7 +130,6 @@ fun TranslationPreferencesSection(
     showSeriesNote: Boolean = false,
     visionSupported: Boolean? = null,
 ) {
-    var showConsent by remember { mutableStateOf(false) }
     val imageModesEnabled = settings.imageSendingEnabled && settings.imageSendingConsent
 
     SectionTitle("Çeviri tercihleri")
@@ -192,31 +188,6 @@ fun TranslationPreferencesSection(
         checked = settings.autoRetryFailedPagesAtEnd,
         onCheckedChange = { onUpdate(settings.copy(autoRetryFailedPagesAtEnd = it)) },
     )
-
-    LabeledSwitch(
-        label = "Görsel gönderimi (deneysel)",
-        subtitle = "Yalnızca kırpılmış baloncuk gönderilir; tam sayfa asla. Varsayılan kapalı.",
-        checked = settings.imageSendingEnabled && settings.imageSendingConsent,
-        onCheckedChange = { enabled ->
-            if (enabled) {
-                if (settings.imageSendingConsent) {
-                    onUpdate(settings.copy(imageSendingEnabled = true))
-                } else {
-                    showConsent = true
-                }
-            } else {
-                onUpdate(settings.copy(imageSendingEnabled = false))
-            }
-        },
-    )
-
-    if (visionSupported == false && settings.imageSendingEnabled) {
-        Text(
-            text = "Seçili motor görsel desteklemiyor; görsel gönderilmez. Metin modu kullanılır.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
 
     Text("Çeviri yazı tipi", style = MaterialTheme.typography.bodySmall)
     val activeFont = settings.overlayFont
@@ -292,34 +263,6 @@ fun TranslationPreferencesSection(
         )
     }
 
-    if (showConsent) {
-        AlertDialog(
-            onDismissRequest = { showConsent = false },
-            title = { Text("Görsel gönderimi izni") },
-            text = {
-                Text(
-                    "Görsel modu açıldığında yalnızca kırpılmış baloncuk görseli " +
-                        "(en uzun kenar en fazla 768 px, JPEG %80) seçili motora gönderilir. " +
-                        "Tam sayfa veya tam ekran görseli hiçbir koşulda gönderilmez. " +
-                        "Bu özellik varsayılan olarak kapalıdır ve yalnızca sizin onayınızla çalışır.",
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showConsent = false
-                    onUpdate(
-                        settings.copy(
-                            imageSendingEnabled = true,
-                            imageSendingConsent = true,
-                        ),
-                    )
-                }) { Text("Onaylıyorum") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConsent = false }) { Text("Vazgeç") }
-            },
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

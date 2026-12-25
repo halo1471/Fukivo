@@ -27,6 +27,7 @@ import java.io.File
 import java.lang.reflect.Proxy
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -185,7 +186,8 @@ class DownloadCoordinatorTest {
         total: Int = 0,
         failures: List<PageFailure> = emptyList(),
         order: Long = 1024L,
-    ): Long = db.downloadQueueDao().insert(
+        database: PanelCeviriDatabase = db,
+    ): Long = database.downloadQueueDao().insert(
         DownloadQueueEntity(
             kind = DownloadQueueKind.EXTENSION.name,
             status = status.name,
@@ -323,34 +325,48 @@ class DownloadCoordinatorTest {
 
     @Test
     fun `acilis kurtarmasi gecerli PARTIALi korur gecersizi PENDINGe alir`() = runBlocking {
-        val validId = insertEntity(
-            DownloadQueueStatus.PARTIAL,
-            chapterName = "Gecerli",
-            downloaded = 1,
-            total = 2,
-            failures = listOf(PageFailure(index = 2, reason = "hata")),
-            order = 1024L,
-        )
-        File(staging.tempDirectoryFor(validId), "raw-0001.png").writeBytes(PNG_BYTES)
-        val invalidId = insertEntity(
-            DownloadQueueStatus.PARTIAL,
-            chapterName = "Gecersiz",
-            downloaded = 1,
-            total = 2,
-            failures = listOf(PageFailure(index = 2, reason = "hata")),
-            order = 2048L,
-        )
+        // Satirlar coordinator olusturulmadan once eklenir; arka plan gozlemcisi
+        // erken kurtarma calistirip ikinci satiri atlamasin.
+        val restartedDb = Room.inMemoryDatabaseBuilder(appContext, PanelCeviriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            restartedDb.folderDao().insert(
+                FolderEntity(id = 1L, parentId = null, name = "Seri", createdAt = 0L),
+            )
+            val validId = insertEntity(
+                DownloadQueueStatus.PARTIAL,
+                chapterName = "Gecerli",
+                downloaded = 1,
+                total = 2,
+                failures = listOf(PageFailure(index = 2, reason = "hata")),
+                order = 1024L,
+                database = restartedDb,
+            )
+            File(staging.tempDirectoryFor(validId), "raw-0001.png").writeBytes(PNG_BYTES)
+            val invalidId = insertEntity(
+                DownloadQueueStatus.PARTIAL,
+                chapterName = "Gecersiz",
+                downloaded = 1,
+                total = 2,
+                failures = listOf(PageFailure(index = 2, reason = "hata")),
+                order = 2048L,
+                database = restartedDb,
+            )
 
-        makeCoordinator().recoverOnStartup()
+            makeCoordinator(database = restartedDb).recoverOnStartup()
 
-        assertEquals(
-            DownloadQueueStatus.PARTIAL.name,
-            db.downloadQueueDao().getById(validId)?.status,
-        )
-        assertEquals(
-            DownloadQueueStatus.PENDING.name,
-            db.downloadQueueDao().getById(invalidId)?.status,
-        )
+            assertEquals(
+                DownloadQueueStatus.PARTIAL.name,
+                restartedDb.downloadQueueDao().getById(validId)?.status,
+            )
+            assertEquals(
+                DownloadQueueStatus.PENDING.name,
+                restartedDb.downloadQueueDao().getById(invalidId)?.status,
+            )
+        } finally {
+            restartedDb.close()
+        }
     }
 
     @Test
@@ -428,7 +444,8 @@ class DownloadCoordinatorTest {
         startForeground()
         settingsStore.setMaxConcurrentChapters(2)
         delay(400L)
-        val source = FakePageSource(pageCount = 1, delayMillis = 450L)
+        val gate = CompletableDeferred<Unit>()
+        val source = FakePageSource(pageCount = 1, gate = gate)
         val ids = (1..3).map { index ->
             coordinator.enqueue(
                 extensionRequest("Bölüm $index", "https://x.test/ch/$index"),
@@ -436,9 +453,14 @@ class DownloadCoordinatorTest {
             )
         }
         // İlk ikisi başlarken üçüncüsü bekler.
-        delay(200L)
+        waitUntil {
+            db.downloadQueueDao().getAllOnce()
+                .count { it.status == DownloadQueueStatus.DOWNLOADING.name } == 2
+        }
         val during = db.downloadQueueDao().getAllOnce().associate { it.id to it.status }
         assertEquals(2, during.values.count { it == DownloadQueueStatus.DOWNLOADING.name })
+        assertEquals(1, during.values.count { it == DownloadQueueStatus.PENDING.name })
+        gate.complete(Unit)
         waitUntil {
             db.downloadQueueDao().getAllOnce().all { it.status == DownloadQueueStatus.COMPLETED.name }
         }
@@ -545,6 +567,7 @@ class DownloadCoordinatorTest {
 private class FakePageSource(
     private val pageCount: Int,
     private val delayMillis: Long = 0L,
+    private val gate: CompletableDeferred<Unit>? = null,
 ) : PageSource {
 
     val failPositions = mutableSetOf<Int>()
@@ -561,7 +584,7 @@ private class FakePageSource(
         val nowActive = active.incrementAndGet()
         maxActive.updateAndGet { prev -> maxOf(prev, nowActive) }
         return try {
-            if (delayMillis > 0L) delay(delayMillis)
+            if (gate != null) gate.await() else if (delayMillis > 0L) delay(delayMillis)
             if (position in failPositions) {
                 FetchResult.Failure("hata $position")
             } else {

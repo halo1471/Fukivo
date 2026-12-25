@@ -31,6 +31,8 @@ class TranslationUrlValidatorTest {
             "http://localhost:8080",
             "http://127.0.0.1:1234",
             "http://10.0.2.2:11434",
+            "http://100.127.6.60:8787",
+            "http://100.64.0.1:8080",
         ).forEach { url ->
             assertEquals(
                 "beklenen izin: $url",
@@ -70,6 +72,10 @@ class TranslationUrlValidatorTest {
         assertTrue(TranslationUrlValidator.isPrivateHost("10.1.2.3"))
         assertTrue(TranslationUrlValidator.isPrivateHost("172.20.1.1"))
         assertTrue(TranslationUrlValidator.isPrivateHost("localhost"))
+        assertTrue(TranslationUrlValidator.isPrivateHost("100.64.0.1"))
+        assertTrue(TranslationUrlValidator.isPrivateHost("100.127.255.254"))
+        assertFalse(TranslationUrlValidator.isPrivateHost("100.63.255.255"))
+        assertFalse(TranslationUrlValidator.isPrivateHost("100.128.0.0"))
         assertFalse(TranslationUrlValidator.isPrivateHost("8.8.8.8"))
         assertFalse(TranslationUrlValidator.isPrivateHost("example.com"))
     }

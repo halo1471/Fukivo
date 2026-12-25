@@ -135,6 +135,53 @@ class SettingsBackupManagerTest {
     }
 
     @Test
+    fun `ice aktarim gizlilik bayraklarini kapatir ve olmayan fontu temizler`() {
+        val raw = SettingsBackup(
+            translation = TranslationSettingsBackupDto(
+                mode = "IMAGE_AND_TEXT",
+                imageSendingEnabled = true,
+                imageSendingConsent = true,
+                overlayFont = "CUSTOM",
+                customFontPath = File(temporaryFolder.root, "yok-boyle-font.ttf").absolutePath,
+                customFontName = "Kayip Font",
+            ),
+            extensions = ExtensionsBackupDto(networkLogEnabled = true),
+        )
+        val sanitized = sanitizeImportedBackup(raw)
+        assertFalse(sanitized.translation.imageSendingEnabled)
+        assertFalse(sanitized.translation.imageSendingConsent)
+        assertFalse(sanitized.extensions.networkLogEnabled)
+        assertEquals("TEXT_ONLY", sanitized.translation.mode)
+        assertEquals(null, sanitized.translation.customFontPath)
+        assertEquals(null, sanitized.translation.customFontName)
+        assertEquals("PATRICK_HAND", sanitized.translation.overlayFont)
+        assertTrue("girdi degismemeli", raw.translation.imageSendingEnabled)
+        assertTrue(raw.extensions.networkLogEnabled)
+    }
+
+    @Test
+    fun `ice aktarim mevcut font dosyasini korur ama gizlilik bayraklarini yine kapatir`() {
+        val font = temporaryFolder.newFile("kullanici-font.ttf").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val raw = SettingsBackup(
+            translation = TranslationSettingsBackupDto(
+                imageSendingEnabled = true,
+                imageSendingConsent = true,
+                overlayFont = "CUSTOM",
+                customFontPath = font.absolutePath,
+                customFontName = "Kullanici Font",
+            ),
+            extensions = ExtensionsBackupDto(networkLogEnabled = true),
+        )
+        val sanitized = sanitizeImportedBackup(raw)
+        assertEquals(font.absolutePath, sanitized.translation.customFontPath)
+        assertEquals("Kullanici Font", sanitized.translation.customFontName)
+        assertEquals("CUSTOM", sanitized.translation.overlayFont)
+        assertFalse(sanitized.translation.imageSendingEnabled)
+        assertFalse(sanitized.translation.imageSendingConsent)
+        assertFalse(sanitized.extensions.networkLogEnabled)
+    }
+
+    @Test
     fun `baloncuk disi yazi anahtari yedekte geriye uyumludur`() {
         // Eski yedek: alan yok -> varsayilan kapali.
         val old = """{"translation":{"translateSfx":true}}"""
