@@ -1,6 +1,7 @@
 package com.fukivo.app.extension.store
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -157,13 +158,12 @@ object ExtensionUpdateNotification {
             val appContext = context.applicationContext
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
-                    notificationManager.createNotificationChannel(
-                        NotificationChannel(CHANNEL_ID, "Eklenti güncellemeleri", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                            description = "Kurulu eklentiler için yeni sürüm kontrolü"
-                        },
-                    )
-                }
+                notificationManager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ID, "Eklenti güncellemeleri", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "Kurulu eklentiler için yeni sürüm kontrolü"
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+                )
             }
 
             val intent = Intent(appContext, MainActivity::class.java).apply {
@@ -183,6 +183,7 @@ object ExtensionUpdateNotification {
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .build()
 
             val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -1,0 +1,126 @@
+package com.fukivo.app.data.download
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.fukivo.app.MainActivity
+import com.fukivo.app.R
+import com.fukivo.app.domain.download.DownloadPhase
+import com.fukivo.app.domain.download.DownloadState
+
+/** İndirme ön plan bildirimi ve sonuç bildirimi üretir. */
+object DownloadNotificationFactory {
+    const val CHANNEL_ID = "chapter_downloads"
+    const val NOTIFICATION_ID = 4101
+    const val RESULT_NOTIFICATION_ID = 4104
+    private const val REQUEST_CANCEL = 4102
+    private const val REQUEST_OPEN_DOWNLOADS = 4103
+    private const val ACTION_CANCEL = "com.fukivo.app.action.CANCEL_DOWNLOAD"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // Aynı kanal kimliği korunur; kilit ekranı görünürlüğü her açılışta yeniden uygulanır.
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            context.getString(R.string.capture_download_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(R.string.capture_download_channel_description)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun build(context: Context, state: DownloadState): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN_DOWNLOADS,
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val running = state.phase == DownloadPhase.IDLE || state.isActive
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentIntent(contentIntent)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+        if (running) {
+            val done = state.completed + state.failed
+            val percent = state.progressPercent
+            val text = when {
+                state.total > 0 ->
+                    "${state.chapterName}: $done/${state.total} (%$percent)"
+                else -> "Hazırlanıyor…"
+            }
+            val cancelIntent = PendingIntent.getService(
+                context,
+                REQUEST_CANCEL,
+                Intent(context, ChapterDownloadService::class.java).setAction(ACTION_CANCEL),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder
+                .setContentTitle(context.getString(R.string.capture_download_notification_title))
+                .setContentText(text)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                .addAction(0, context.getString(R.string.capture_cancel), cancelIntent)
+            if (state.total > 0) {
+                builder.setProgress(state.total, done.coerceIn(0, state.total), false)
+            } else {
+                builder.setProgress(0, 0, true)
+            }
+            return builder.build()
+        }
+
+        val chapter = state.chapterName.ifBlank { "Bölüm" }
+        val title: String
+        val text: String
+        when (state.phase) {
+            DownloadPhase.DONE -> {
+                title = "İndirme tamamlandı"
+                text = if (state.total > 0) "$chapter · ${state.total} sayfa" else chapter
+            }
+
+            DownloadPhase.PARTIAL -> {
+                title = "İndirme tamamlandı"
+                text = "Hatalı sayfalar var: ${state.failed} · $chapter"
+            }
+
+            DownloadPhase.FAILED -> {
+                title = "Hata: ${state.message?.takeIf { it.isNotBlank() } ?: "İndirme başarısız"}"
+                text = chapter
+            }
+
+            DownloadPhase.CANCELLED -> {
+                title = "İşlem iptal edildi"
+                text = chapter
+            }
+
+            else -> {
+                title = "İndirme tamamlandı"
+                text = chapter
+            }
+        }
+        return builder
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setProgress(0, 0, false)
+            .clearActions()
+            .build()
+    }
+}

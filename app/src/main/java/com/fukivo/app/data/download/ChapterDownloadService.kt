@@ -1,19 +1,13 @@
 package com.fukivo.app.data.download
 
 import android.app.ForegroundServiceStartNotAllowedException
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.fukivo.app.MainActivity
-import com.fukivo.app.R
 import com.fukivo.app.domain.download.DownloadPhase
 import com.fukivo.app.domain.download.DownloadState
 import dagger.hilt.android.AndroidEntryPoint
@@ -26,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * İndirme sürerken süreci ön planda tutar. Bildirimde bölüm adı, ilerleme ve
- * iptal düğmesi gösterilir. İş bitince servis kendini durdurur.
+ * iptal düğmesi gösterilir. İş bitince temiz sonuç bildirimi bırakıp durur.
  */
 @AndroidEntryPoint
 class ChapterDownloadService : Service() {
@@ -36,32 +30,45 @@ class ChapterDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sawWork = false
+    private var finished = false
+    private var cancelRequested = false
+    private var lastChapterName = ""
     private val wakeLock = ServiceWakeLock(this, "Fukivo:ChapterDownload")
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(coordinator.legacyState.value))
+        DownloadNotificationFactory.ensureChannel(this)
+        val current = coordinator.legacyState.value
+        val initial = if (current.isActive) current else DownloadState()
+        startForeground(
+            DownloadNotificationFactory.NOTIFICATION_ID,
+            DownloadNotificationFactory.build(this, initial),
+        )
         wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
 
         scope.launch {
             try {
                 coordinator.legacyState.collect { state ->
+                    if (finished) return@collect
                     if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
                         sawWork = true
                         // Aktif iş sürerken wake lock timeout'unu tazele.
                         wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
                     }
-                    val notificationManager =
-                        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    // Android 13+ bildirim izni reddi çökme üretmez.
-                    runCatching {
-                        notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
+                    if (state.chapterName.isNotBlank()) lastChapterName = state.chapterName
+                    if (state.isActive) {
+                        val notificationManager =
+                            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        // Android 13+ bildirim izni reddi çökme üretmez.
+                        runCatching {
+                            notificationManager.notify(
+                                DownloadNotificationFactory.NOTIFICATION_ID,
+                                DownloadNotificationFactory.build(this@ChapterDownloadService, state),
+                            )
+                        }
                     }
                     if (sawWork && !coordinator.hasServiceWork()) {
-                        wakeLock.release()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        finish(state)
                     }
                 }
             } finally {
@@ -72,8 +79,12 @@ class ChapterDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
+            cancelRequested = true
+            val state = coordinator.legacyState.value
+            if (state.chapterName.isNotBlank()) lastChapterName = state.chapterName
             coordinator.cancelActiveLaunch()
         } else {
+            cancelRequested = false
             coordinator.scheduleNow()
         }
         return START_NOT_STICKY
@@ -82,76 +93,47 @@ class ChapterDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (!finished) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        }
         wakeLock.release()
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun buildNotification(state: DownloadState): Notification {
-        val cancelIntent = PendingIntent.getService(
-            this,
-            REQUEST_CANCEL,
-            Intent(this, ChapterDownloadService::class.java).setAction(ACTION_CANCEL),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            REQUEST_OPEN_DOWNLOADS,
-            Intent(this, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun finish(state: DownloadState) {
+        if (finished) return
+        finished = true
+        wakeLock.release()
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val terminal = when {
+            state.phase == DownloadPhase.DONE ||
+                state.phase == DownloadPhase.PARTIAL ||
+                state.phase == DownloadPhase.FAILED ||
+                state.phase == DownloadPhase.CANCELLED -> state
 
-        val text = when {
-            state.phase == DownloadPhase.PARTIAL ->
-                "Hatalı sayfalar var: ${state.failed}"
-            state.total > 0 ->
-                "${state.chapterName}: ${state.completed + state.failed}/${state.total}"
-            else -> "Hazırlanıyor…"
+            cancelRequested -> DownloadState(
+                chapterName = lastChapterName.ifBlank { state.chapterName },
+                phase = DownloadPhase.CANCELLED,
+            )
+
+            else -> null
         }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(getString(R.string.capture_download_notification_title))
-            .setContentText(text)
-            .setContentIntent(contentIntent)
-            .setOnlyAlertOnce(true)
-            .setOngoing(state.isActive)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .addAction(0, getString(R.string.capture_cancel), cancelIntent)
-
-        if (state.total > 0) {
-            builder.setProgress(state.total, state.completed + state.failed, false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (terminal != null) {
+            runCatching {
+                manager.notify(
+                    DownloadNotificationFactory.RESULT_NOTIFICATION_ID,
+                    DownloadNotificationFactory.build(this, terminal),
+                )
+            }
         } else {
-            builder.setProgress(0, 0, true)
+            runCatching { manager.cancel(DownloadNotificationFactory.NOTIFICATION_ID) }
         }
-        return builder.build()
-    }
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val notificationManager =
-            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.capture_download_channel_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = getString(R.string.capture_download_channel_description)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
+        stopSelf()
     }
 
     companion object {
-        private const val CHANNEL_ID = "chapter_downloads"
-        private const val NOTIFICATION_ID = 4101
-        private const val REQUEST_CANCEL = 4102
-        private const val REQUEST_OPEN_DOWNLOADS = 4103
         private const val ACTION_CANCEL = "com.fukivo.app.action.CANCEL_DOWNLOAD"
 
         fun start(context: Context) {

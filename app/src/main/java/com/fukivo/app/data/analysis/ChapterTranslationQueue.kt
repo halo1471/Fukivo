@@ -89,12 +89,41 @@ class ChapterTranslationQueue @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
 
-    private data class QueuedWork(
+    private sealed interface WorkOutcome {
+        val mode: TranslationQueueMode
+        val chapterTitle: String
+
+        data class Completed(
+            override val mode: TranslationQueueMode,
+            override val chapterTitle: String,
+        ) : WorkOutcome
+
+        data class Failed(
+            override val mode: TranslationQueueMode,
+            override val chapterTitle: String,
+            val message: String,
+        ) : WorkOutcome
+
+        data class Cancelled(
+            override val mode: TranslationQueueMode,
+            override val chapterTitle: String,
+        ) : WorkOutcome
+
+        data class Paused(
+            override val mode: TranslationQueueMode,
+            override val chapterTitle: String,
+        ) : WorkOutcome
+    }
+
+    private class QueuedWork(
         val entry: TranslationQueueEntry,
         val completion: CompletableDeferred<Unit> = CompletableDeferred(),
-    )
+    ) {
+        var outcome: WorkOutcome? = null
+    }
 
     private val pending = ArrayDeque<QueuedWork>()
+    private val cancelledIds = mutableSetOf<Long>()
     private val jobByChapter = mutableMapOf<Long, Job>()
     private var dispatcherJob: Job? = null
     private var activeChapterId: Long? = null
@@ -140,6 +169,7 @@ class ChapterTranslationQueue @Inject constructor(
             // Servis yalnızca uzun süren tarama/çeviri işlerinde ve uygulama ön
             // plandayken başlatılır; temizleme işleri süreç içinde tamamlanır.
             if (shouldStartForeground(mode)) {
+                TranslationForegroundService.prepareRunning()
                 TranslationForegroundService.startIfForeground(context)
             }
             ensureDispatcher()
@@ -229,6 +259,7 @@ class ChapterTranslationQueue @Inject constructor(
                 _entries.value = _entries.value - chapterId
                 pendingWork.completion.complete(Unit)
             } else if (activeChapterId == chapterId) {
+                cancelledIds += chapterId
                 jobToCancel = jobByChapter[chapterId]
                 completionToAwait = activeCompletion
             } else if (_entries.value.containsKey(chapterId)) {
@@ -238,6 +269,7 @@ class ChapterTranslationQueue @Inject constructor(
         jobToCancel?.cancel()
         if (jobToCancel != null && completionToAwait != null) {
             withContext(NonCancellable) { completionToAwait.await() }
+            mutex.withLock { cancelledIds.remove(chapterId) }
         }
     }
 
@@ -267,6 +299,11 @@ class ChapterTranslationQueue @Inject constructor(
     }
 
     private suspend fun dispatchLoop() {
+        var anyLongRunning = false
+        var failure: WorkOutcome.Failed? = null
+        var cancelled: WorkOutcome.Cancelled? = null
+        var completed: WorkOutcome.Completed? = null
+        var resultPublished = false
         try {
             while (true) {
                 val work = mutex.withLock {
@@ -296,6 +333,17 @@ class ChapterTranslationQueue @Inject constructor(
                     }
                     cancelAfterLaunch?.cancel()
                     job.join()
+                    val outcome = work.outcome
+                    if (shouldStartForeground(work.entry.mode)) {
+                        anyLongRunning = true
+                        when (outcome) {
+                            is WorkOutcome.Failed -> failure = outcome
+                            is WorkOutcome.Cancelled -> cancelled = outcome
+                            is WorkOutcome.Completed -> completed = outcome
+                            is WorkOutcome.Paused -> Unit
+                            null -> Unit
+                        }
+                    }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (throwable: Throwable) {
@@ -303,6 +351,14 @@ class ChapterTranslationQueue @Inject constructor(
                     Log.e(TAG, "Kuyruk işi yürütülemedi: ${work.entry.chapterId}", throwable)
                     runCatching {
                         mutex.withLock { _entries.value = _entries.value - work.entry.chapterId }
+                    }
+                    if (shouldStartForeground(work.entry.mode)) {
+                        anyLongRunning = true
+                        failure = WorkOutcome.Failed(
+                            work.entry.mode,
+                            work.entry.chapterTitle.ifBlank { "Bölüm" },
+                            throwable.message ?: "İşlem başarısız oldu.",
+                        )
                     }
                 } finally {
                     mutex.withLock {
@@ -318,14 +374,49 @@ class ChapterTranslationQueue @Inject constructor(
         } catch (throwable: Throwable) {
             Log.e(TAG, "Kuyruk döngüsü beklenmedik şekilde durdu", throwable)
         } finally {
-            // Kuyruk boşaldı: ön plan servisini durdur.
-            TranslationForegroundService.stop(context)
+            if (anyLongRunning) {
+                when {
+                    failure != null -> {
+                        TranslationForegroundService.publishResult(
+                            phase = TranslationNotificationPhase.FAILED,
+                            detail = failure!!.chapterTitle,
+                            errorMessage = failure!!.message,
+                        )
+                        resultPublished = true
+                    }
+                    cancelled != null -> {
+                        TranslationForegroundService.publishResult(
+                            phase = TranslationNotificationPhase.CANCELLED,
+                            detail = cancelled!!.chapterTitle,
+                        )
+                        resultPublished = true
+                    }
+                    completed != null -> {
+                        TranslationForegroundService.publishResult(
+                            phase = TranslationNotificationPhase.COMPLETED,
+                            completionTitle = completionTitleFor(completed!!.mode),
+                            detail = completed!!.chapterTitle,
+                        )
+                        resultPublished = true
+                    }
+                }
+            }
+            if (!resultPublished) {
+                // Kuyruk boşaldı ve gösterilecek sonuç yok (ör. duraklatma):
+                // ön plan servisini sessizce durdur.
+                TranslationForegroundService.stop(context)
+            }
         }
     }
 
+    private fun completionTitleFor(mode: TranslationQueueMode): String =
+        if (mode == TranslationQueueMode.SCAN) "Analiz tamamlandı" else "Çeviri tamamlandı"
+
     private suspend fun processWork(work: QueuedWork) {
         val chapterId = work.entry.chapterId
+        val title = work.entry.chapterTitle.ifBlank { "Bölüm" }
         var keepEntry = false
+        var failureMessage: String? = null
         try {
             when (work.entry.mode) {
                 TranslationQueueMode.SCAN -> runAnalysis(chapterId)
@@ -335,7 +426,11 @@ class ChapterTranslationQueue @Inject constructor(
                         pageIndices = work.entry.pageFilter,
                         onProgress = { progress -> onStageStatus(progress) },
                     )
-                    if (keepPartialEntry(chapterId, summary)) keepEntry = true
+                    if (keepPartialEntry(chapterId, summary)) {
+                        keepEntry = true
+                        failureMessage = summary.error
+                            ?: "${summary.failedPageIndices.size} sayfa çevrilemedi."
+                    }
                 }
                 TranslationQueueMode.ANALYZE_AND_TRANSLATE -> {
                     val summary = translationRunner.analyzeAndTranslateChapter(
@@ -343,7 +438,11 @@ class ChapterTranslationQueue @Inject constructor(
                         pageIndices = work.entry.pageFilter,
                         onProgress = { progress -> onStageStatus(progress) },
                     )
-                    if (keepPartialEntry(chapterId, summary)) keepEntry = true
+                    if (keepPartialEntry(chapterId, summary)) {
+                        keepEntry = true
+                        failureMessage = summary.error
+                            ?: "${summary.failedPageIndices.size} sayfa çevrilemedi."
+                    }
                 }
                 TranslationQueueMode.CLEAR_TRANSLATION -> {
                     onStageStatus(AnalysisProgress(chapterId, "Çeviri temizleniyor", 0))
@@ -356,46 +455,56 @@ class ChapterTranslationQueue @Inject constructor(
                     onStageStatus(AnalysisProgress(chapterId, "Algılama temizlendi", 100))
                 }
             }
-            if (!keepEntry) {
-                mutex.withLock {
-                    val current = _entries.value[chapterId]
-                    if (current?.paused != true) {
-                        _entries.value = _entries.value - chapterId
-                    }
+            mutex.withLock {
+                cancelledIds.remove(chapterId)
+                if (!keepEntry && _entries.value[chapterId]?.paused != true) {
+                    _entries.value = _entries.value - chapterId
                 }
+            }
+            work.outcome = if (failureMessage != null) {
+                WorkOutcome.Failed(work.entry.mode, title, failureMessage!!)
+            } else {
+                WorkOutcome.Completed(work.entry.mode, title)
             }
         } catch (cancellation: CancellationException) {
             withContext(NonCancellable) {
                 runCatching { engine.onCancelled(chapterId) }
                 mutex.withLock {
+                    cancelledIds.remove(chapterId)
                     val current = _entries.value[chapterId]
                     if (current == null) {
                         // İptal girişi zaten kaldırdı.
+                        work.outcome = WorkOutcome.Cancelled(work.entry.mode, title)
                     } else if (current.paused) {
                         _entries.value = _entries.value + (chapterId to current.copy(
                             stage = STAGE_PAUSED,
                             active = false,
                         ))
+                        work.outcome = WorkOutcome.Paused(work.entry.mode, title)
                     } else {
                         _entries.value = _entries.value - chapterId
+                        work.outcome = WorkOutcome.Cancelled(work.entry.mode, title)
                     }
                 }
             }
             throw cancellation
         } catch (throwable: Throwable) {
             Log.e(TAG, "Kuyruk işi hatası: $chapterId (${work.entry.mode})", throwable)
+            val message = throwable.message ?: "İşlem başarısız oldu."
             runCatching {
                 mutex.withLock {
+                    cancelledIds.remove(chapterId)
                     val current = _entries.value[chapterId]
                     if (current != null) {
                         _entries.value = _entries.value + (chapterId to current.copy(
                             stage = "Hata",
-                            error = throwable.message ?: "İşlem başarısız oldu.",
+                            error = message,
                             active = false,
                         ))
                     }
                 }
             }
+            work.outcome = WorkOutcome.Failed(work.entry.mode, title, message)
         }
     }
 
@@ -431,8 +540,10 @@ class ChapterTranslationQueue @Inject constructor(
 
     /** Suspend aşama güncellemesi; kuyruk durumu ve servis bildirimi buradan beslenir. */
     suspend fun onStageStatus(progress: AnalysisProgress) {
+        var chapterTitle = ""
         mutex.withLock {
             val current = _entries.value[progress.chapterId]
+            chapterTitle = current?.chapterTitle.orEmpty()
             if (current != null && !current.paused) {
                 _entries.value = _entries.value + (progress.chapterId to current.copy(
                     stage = progress.stage,
@@ -443,9 +554,7 @@ class ChapterTranslationQueue @Inject constructor(
                 ))
             }
         }
-        TranslationForegroundService.publishStatus(
-            text = "${progress.stage} %${progress.percent.coerceIn(0, 100)}",
-        )
+        TranslationForegroundService.publishProgress(progress, chapterTitle)
     }
 
     private companion object {

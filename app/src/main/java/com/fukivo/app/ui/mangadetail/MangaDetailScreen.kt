@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.fukivo.app.ui.mangadetail
 
 import android.app.Activity
@@ -12,6 +14,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -706,35 +710,97 @@ private fun ChapterToolbar(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             TextButton(onClick = onToggleSort) {
-                Text(if (sortDescending) "Bölüm: büyükten küçüğe" else "Bölüm: küçükten büyüğe")
+                Text(
+                    text = if (sortDescending) "Bölüm: büyükten küçüğe" else "Bölüm: küçükten büyüğe",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onSelectAll) { Text("Tümünü seç") }
-            TextButton(onClick = onSelectUndownloaded) { Text("İndirilmemişleri seç") }
-            TextButton(onClick = onClearSelection) { Text("Seçimi temizle") }
+            TextButton(onClick = onSelectAll) {
+                Text(
+                    text = "Tümünü seç",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onSelectUndownloaded) {
+                Text(
+                    text = "İndirilmemişleri seç",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onClearSelection) {
+                Text(
+                    text = "Seçimi temizle",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         if (isTracked) {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (selectedCount > 0) {
-                    TextButton(onClick = onMarkRead) { Text("Seçilenleri okundu say") }
-                    TextButton(onClick = onMarkUnread) { Text("Okunmadı say") }
-                    TextButton(onClick = onMarkAboveRead) { Text("Yukarıdakileri okundu say") }
+                    TextButton(onClick = onMarkRead) {
+                        Text(
+                            text = "Seçilenleri okundu say",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = onMarkUnread) {
+                        Text(
+                            text = "Okunmadı say",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = onMarkAboveRead) {
+                        Text(
+                            text = "Yukarıdakileri okundu say",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 } else {
-                    TextButton(onClick = { onMarkAllRead(true) }) { Text("Tümünü okundu say") }
-                    TextButton(onClick = { onMarkAllRead(false) }) { Text("Tümünü okunmadı say") }
+                    TextButton(onClick = { onMarkAllRead(true) }) {
+                        Text(
+                            text = "Tümünü okundu say",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { onMarkAllRead(false) }) {
+                        Text(
+                            text = "Tümünü okunmadı say",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -918,10 +984,25 @@ private fun DownloadCard(
                         text = "${download.failed} sayfa indirilemedi. Ne yapmak istersiniz?",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onRetryFailed) { Text("Hatalıları tekrar dene") }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Button(onClick = onRetryFailed) {
+                            Text(
+                                text = "Hatalıları tekrar dene",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         OutlinedButton(onClick = onSaveWithoutFailures) {
-                            Text("Hatalılar olmadan kaydet")
+                            Text(
+                                text = "Hatalılar olmadan kaydet",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                     TextButton(onClick = onCancel) { Text("İptal") }

@@ -1,6 +1,7 @@
 package com.fukivo.app.data.updates
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -118,15 +119,15 @@ class LibraryUpdateNotifierImpl @Inject constructor(
             val appContext = context.applicationContext
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-                    manager.createNotificationChannel(
-                        NotificationChannel(
-                            CHANNEL_ID,
-                            "Kütüphane güncellemeleri",
-                            NotificationManager.IMPORTANCE_DEFAULT,
-                        ),
-                    )
-                }
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        "Kütüphane güncellemeleri",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+                )
             }
             val intent = Intent(appContext, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_OPEN_LIBRARY_UPDATES, true)
@@ -145,6 +146,7 @@ class LibraryUpdateNotifierImpl @Inject constructor(
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .build()
             (appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .notify(NOTIFICATION_ID, notification)
