@@ -1,0 +1,154 @@
+<resources>
+    <string name="app_name">Fukivo</string>
+
+    <string name="nav_library">Kitaplık</string>
+    <string name="nav_history">Geçmiş</string>
+    <string name="nav_downloads">İndirme</string>
+    <string name="nav_more">Diğer</string>
+    <string name="nav_settings_navigation">Gezinme</string>
+    <string name="nav_sources">Kaynak</string>
+    <string name="nav_capture">Yakala</string>
+    <string name="nav_settings">Ayarlar</string>
+
+    <string name="nav_reader">Okuyucu</string>
+    <string name="reader_page_failed">Yüklenemedi, dokun tekrar dene</string>
+    <string name="reader_next_chapter">Sonraki bölüm</string>
+    <string name="reader_previous_chapter">Önceki bölüm</string>
+    <string name="reader_switch_to_light">Aydınlık moda geç</string>
+    <string name="reader_switch_to_dark">Karanlık moda geç</string>
+
+    <string name="library_title">Kütüphane</string>
+    <string name="library_empty">Henüz bir şey yok</string>
+    <string name="library_new_folder">Yeni klasör</string>
+    <string name="library_folder_name">Klasör adı</string>
+    <string name="library_folder_label">Klasör</string>
+    <string name="library_chapters_section">Bölümler</string>
+    <string name="library_pages">%1$d sayfa</string>
+    <string name="library_root">Ana</string>
+    <string name="library_selected_count">%1$d seçildi</string>
+
+    <string name="library_create">Oluştur</string>
+    <string name="library_rename">Yeniden adlandır</string>
+    <string name="library_move">Taşı</string>
+    <string name="library_delete">Sil</string>
+    <string name="library_cancel">Vazgeç</string>
+    <string name="library_close">Kapat</string>
+    <string name="library_save">Kaydet</string>
+
+    <string name="library_move_title">Klasörü taşı</string>
+    <string name="library_move_target">Hedef klasör</string>
+
+    <string name="library_delete_title">Silinsin mi?</string>
+    <string name="library_delete_message">%1$d öğe içindekilerle birlikte diskten silinecek. Bu işlem geri alınamaz.</string>
+
+    <string name="chapter_rename_title">Bölüm adı</string>
+    <string name="chapter_rename_message">Yeni bölüm adı</string>
+    <string name="chapter_delete_title">Bölümü sil</string>
+    <string name="chapter_delete_message">Bölümü ve sayfalarını diskten silinsin mi?</string>
+    <string name="chapter_move_title">Bölümü taşı</string>
+    <string name="chapter_move_target">Hedef klasör</string>
+
+    <string name="library_invalid_name">Klasör adı geçersiz.</string>
+    <string name="library_error_generic">İşlem tamamlanamadı.</string>
+    <string name="library_error_invalid_move">Klasör kendi altına taşınamaz.</string>
+    <string name="library_error_already_queued">Bölüm zaten kuyrukta.</string>
+    <string name="library_bulk_scan_summary">%1$d bölüm kuyruğa alındı, %2$d zaten taranmış atlandı.</string>
+    <string name="library_bulk_translate_summary">%1$d bölüm kuyruğa alındı, %2$d zaten çevrilmiş atlandı.</string>
+
+    <string name="capture_url_hint">https://…</string>
+    <string name="capture_url_label">Bölüm URL\'si</string>
+    <string name="capture_start_hint">Manhwa bölüm sayfasının adresini yapıştırın.</string>
+    <string name="capture_go">Git</string>
+    <string name="capture_paste">Yapıştır</string>
+    <string name="capture_back">Geri</string>
+    <string name="capture_forward">İleri</string>
+    <string name="capture_refresh">Yenile</string>
+    <string name="capture_menu">Diğer</string>
+    <string name="capture_mobile_mode">Mobil</string>
+    <string name="capture_desktop_mode">Masaüstü</string>
+    <string name="capture_selector_label">CSS seçici (isteğe bağlı)</string>
+    <string name="capture_selector_hint">.rpage-page img, .rpage-page svg image</string>
+    <string name="capture_find_pages">Sayfaları Bul</string>
+    <string name="capture_scanning">Sayfalar aranıyor… %1$d</string>
+    <string name="capture_cancel">İptal</string>
+
+    <string name="capture_results_title">Bulunan görseller</string>
+    <string name="capture_selected_count">%1$d görsel seçildi</string>
+    <string name="capture_select_all">Hepsini seç</string>
+    <string name="capture_clear_all">Seçimi kaldır</string>
+    <string name="capture_chapter_name">Bölüm adı</string>
+    <string name="capture_target_folder">Hedef klasör</string>
+    <string name="capture_choose">Seç</string>
+    <string name="capture_save">Kaydet</string>
+    <string name="capture_save_note">Seçilen sayfalar hedef klasöre indirilir; orijinal görseller değiştirilmez.</string>
+    <string name="capture_blob_badge">BLOB</string>
+    <string name="capture_data_badge">DATA</string>
+    <string name="capture_failed_badge">Yüklenemedi</string>
+    <string name="capture_image_number">Görsel %1$d</string>
+
+    <string name="capture_no_images">Hiç görsel bulunamadı, seçici girmeyi dene.</string>
+    <string name="capture_scan_failed">Sayfalar taranamadı. Seçici girmeyi dene.</string>
+    <string name="capture_paged_mode_warning">Bu site sayfalı modda, okuyucu ayarlarından uzun şerit moduna geçip tekrar dene.</string>
+    <string name="capture_save_invalid">Bölüm adı girin ve en az bir görsel seçin.</string>
+    <string name="capture_target_folder_required">Önce bir hedef klasör seçin.</string>
+    <string name="capture_storage_low">Boş depolama alanı yetersiz olabilir. Yer açıp tekrar deneyin.</string>
+    <string name="capture_blob_failed">BLOB görselleri okunamadı. Sayfayı yenileyip tekrar deneyin.</string>
+
+    <string name="capture_preparing_title">Hazırlanıyor</string>
+    <string name="capture_preparing_blob">BLOB görselleri WebView üzerinden okunuyor…</string>
+    <string name="capture_duplicate_title">Bölüm zaten kayıtlı</string>
+    <string name="capture_duplicate_message">Bu bölüm zaten kütüphanede, yine de kaydet?</string>
+    <string name="capture_duplicate_confirm">Yine de kaydet</string>
+
+    <string name="capture_download_title">Bölüm kaydediliyor</string>
+    <string name="capture_download_progress">%1$s: %2$d/%3$d</string>
+    <string name="capture_download_counts">Başarılı: %1$d · Hatalı: %2$d</string>
+    <string name="capture_download_speed">Hız: %1$s</string>
+    <string name="capture_partial_title">Bazı sayfalar indirilemedi</string>
+    <string name="capture_partial_message">%1$d sayfa indirilemedi. Ne yapmak istersiniz?</string>
+    <string name="capture_failure_line">• Sayfa %1$d: %2$s</string>
+    <string name="capture_failure_more">… ve %1$d hata daha</string>
+    <string name="capture_missing_pages">Eksik sayfa numaraları: %1$s</string>
+    <string name="capture_retry_failed">Hatalıları tekrar dene</string>
+    <string name="capture_save_without_failed">Hatalılar olmadan kaydet</string>
+    <string name="capture_done_title">Kaydedildi</string>
+    <string name="capture_done_message">%1$d sayfa kaydedildi.</string>
+    <string name="capture_open_library">Kütüphanede aç</string>
+    <string name="capture_close">Kapat</string>
+    <string name="capture_download_failed_title">İndirme başarısız</string>
+    <string name="capture_download_failed_message">Bölüm kaydedilemedi.</string>
+    <string name="capture_download_cancelled_title">İptal edildi</string>
+    <string name="capture_download_cancelled_message">İndirme iptal edildi, geçici dosyalar silindi.</string>
+
+    <string name="capture_download_notification_title">Bölüm kaydediliyor</string>
+    <string name="capture_download_channel_name">Bölüm indirmeleri</string>
+    <string name="capture_download_channel_description">Bölüm sayfaları indirilirken gösterilen bildirim.</string>
+
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_placeholder">Çeviri servisi ve görsel gönderimi ayarları burada yer alacak.</string>
+
+    <string name="settings_extensions">Uzantılar</string>
+    <string name="settings_extensions_summary">Kurulu uzantıları inceleyin, kaynakları test edin.</string>
+    <string name="settings_extension_store">Uzantı Mağazası</string>
+    <string name="settings_extension_store_summary">Kendi Mihon uyumlu depo adresinizden uzantı ekleyin.</string>
+    <string name="settings_network_log">Ağ günlüğü</string>
+    <string name="settings_network_log_summary">Son 15 isteğin özetini tutar; çerez ve gövde kaydedilmez.</string>
+
+    <string name="nav_extensions">Uzantılar</string>
+    <string name="nav_extension_store">Uzantı Mağazası</string>
+    <string name="nav_source_browse">Kaynak Tarama</string>
+    <string name="nav_manga_detail">Seri Detayı</string>
+
+    <string name="archive_export">Dışa aktar</string>
+    <string name="archive_export_title">Dışa aktar</string>
+    <string name="archive_export_message">Arşiv biçimini seçin.</string>
+    <string name="archive_export_cbz">CBZ — yalnız orijinal sayfalar</string>
+    <string name="archive_export_ptz">PTZ — sayfalar + çeviri verisi</string>
+    <string name="archive_import">İçe aktar</string>
+    <string name="archive_import_title">İçe aktar</string>
+    <string name="archive_import_message">İçe aktarılacak kaynağı seçin.</string>
+    <string name="archive_import_archive">Arşiv dosyası (.cbz / .ptz)</string>
+    <string name="archive_import_folder">Görsel klasörü</string>
+    <string name="archive_busy_title">Arşiv işleniyor</string>
+    <string name="archive_bulk_export">Toplu dışa aktar</string>
+</resources>

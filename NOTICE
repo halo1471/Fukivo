@@ -1,0 +1,93 @@
+Fukivo
+Copyright 2026 Fukivo contributors
+
+Bu urun, asagidaki acik kaynak projelerden turetilmis kod ve API tanimlari icerir.
+Tum turetilmis dosyalar orijinal lisanslari altinda dagitilir.
+
+===============================================================================
+Mihon
+===============================================================================
+Kaynak:  https://github.com/mihonapp/mihon
+Lisans:  Apache License, Version 2.0
+Telif:   Copyright 2018-2026 Mihon contributors
+Referans commit:
+         200ec95c0f7ef7316244fb7c1b61ea9a0ef99ed2 (2026-12-06, main)
+
+Bu commit'ten birebir kopyalanan / uyarlanan bilesenler:
+
+  * :source-api modulu
+      - eu.kanade.tachiyomi.source.Source, CatalogueSource, ConfigurableSource,
+        SourceFactory, UnmeteredSource
+      - eu.kanade.tachiyomi.source.model.* (SManga, SChapter, Page, Filter,
+        FilterList, MangasPage, UpdateStrategy, ...)
+      - eu.kanade.tachiyomi.source.online.* (HttpSource, ParsedHttpSource,
+        ResolvableSource)
+      - eu.kanade.tachiyomi.util.JsoupExtensions
+  * :core-common ag katmani
+      - eu.kanade.tachiyomi.network.* (NetworkHelper, AndroidCookieJar,
+        Requests, HttpException, OkHttpExtensions, JavaScriptEngine, ...)
+      - eu.kanade.tachiyomi.network.interceptor.*
+      - eu.kanade.tachiyomi.util.lang.Hash
+  * Uzanti yukleme ve imza dogrulama mantigi
+      - ExtensionLoader.getSignatures / SUPPORTED_LIB_VERSIONS semantigi
+
+Not: Bu proje Mihon'un bagimsiz bir fork'u degildir; yalnizca uzanti
+uyumlulugu icin gerekli API ve ag katmanini Mihon'dan uyarlar.
+
+===============================================================================
+Ucuncu taraf kutuphaneler
+===============================================================================
+OkHttp, Okio                          Apache License 2.0   (Square, Inc.)
+kotlinx.serialization                 Apache License 2.0   (JetBrains)
+kotlinx.coroutines                    Apache License 2.0   (JetBrains)
+Jsoup                                 MIT License          (Jonathan Hedley)
+RxJava 1.x                            Apache License 2.0   (ReactiveX)
+Injekt                                Apache License 2.0   (Casey Marshall)
+QuickJS Android                       MIT License          (zhanghai)
+AndroidX / Compose / Room / DataStore / WorkManager / Navigation
+                                      Apache License 2.0   (Google / Android Open Source Project)
+Hilt / Dagger                         Apache License 2.0   (Google)
+Coil                                  Apache License 2.0   (Coil Contributors)
+ONNX Runtime Android                  MIT License          (Microsoft)
+OpenCV Android                        Apache License 2.0   (OpenCV Team)
+Google ML Kit                         Google APIs Terms of Service (Google LLC)
+
+===============================================================================
+Yapay zeka modelleri ve turetilmis bilesenler
+===============================================================================
+Fukivo icinde paketlenen veya indirilen modeller ve uyarlandigi
+bilesenler:
+
+  * ogkalu comic-text-and-bubble-detector (detector-v4-s_int8)
+      - assets/bubble_detector.onnx
+      - assets/bubble_labels.txt (model etiket dosyasi)
+      - Lisans: Apache License 2.0
+  * PaddleOCR PP-OCRv4 (metin tespiti) ve PP-OCRv3 (metin tanima)
+      - assets/ocr/ch_PP-OCRv4_det_infer.onnx
+      - assets/ocr/en_PP-OCRv3_rec_infer.onnx
+      - assets/ocr/en_dict.txt (PaddleOCR sozluk dosyasi)
+      - Lisans: Apache License 2.0
+  * Baberu OCR v1.2 (genshiai-daichi/baberu-ocr)
+      - Opsiyonel indirilen ONNX paketi
+      - Lisans: Apache License 2.0
+  * LaMa Manga ONNX (ogkalu/lama-manga-onnx-dynamic)
+      - Opsiyonel indirilen lama-manga-dynamic.onnx modeli
+      - Lisans: Apache License 2.0
+  * Koharu (koharu-rs/koharu) strip.rs akisi
+      - Serit dilimleme ve baloncuk/ceviri hattina uyarlanan fikirler
+      - Lisans: Apache License 2.0
+
+===============================================================================
+Paketlenen yazi tipleri (SIL Open Font License 1.1)
+===============================================================================
+  * Patrick Hand       - Copyright (c) 2010-2012 Patrick Wagesreiter
+  * Comic Relief       - Copyright 2013 The Comic Relief Project Authors
+  * Balsamiq Sans      - Copyright 2011 The Balsamiq Sans Project Authors
+  * Itim               - Copyright (c) 2015 Cadson Demak, (c) 2014 Pablo Impallari
+
+Her fontun lisans metni app/src/main/assets/font/ altindaki ilgili
+*_OFL.txt dosyasinda yer alir. SIL OFL 1.1 tam metin:
+https://openfontlicense.org
+
+Apache License 2.0'in tam metni proje kokundeki LICENSE dosyasindadir:
+https://www.apache.org/licenses/LICENSE-2.0

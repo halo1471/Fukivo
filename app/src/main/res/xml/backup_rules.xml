@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Sifreli motor profilleri AndroidKeyStore anahtari olmadan geri yuklenemez. -->
+    <exclude domain="file" path="datastore/translation_profiles.preferences_pb" />
+    <!-- Koharu Bridge tokeni gibi cihaza ozel gizli degerler icerir. -->
+    <exclude domain="file" path="datastore/detection_settings.preferences_pb" />
+</full-backup-content>

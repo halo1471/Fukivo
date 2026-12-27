@@ -1,0 +1,55 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local configuration
+local.properties
+
+# Kotlin
+.kotlin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs / crash dumps
+*.log
+*.hprof
+
+# Local backups (may contain conversation content, keys or personal data)
+conversation-backup.txt
+
+# Koharu PC bridge runtime files
+pc_bridge/tmp/
+__pycache__/
+
+# Source portrait for generated launcher icons (not redistributed)
+fukivo_icon.png
+
+# Source splash video (optimized resource is tracked below)
+fukivo_splash.mp4
+!app/src/main/res/raw/fukivo_splash.mp4
+
+# Release signing secrets (never tracked)
+keystore/fukivo-release.jks
+keystore/release.properties
+
+# Copyrighted archives and build outputs (never track)
+*.cbz
+*.apk
+app/build/
+
+# Local tool and diagnostic directories
+.opencode/
+.superpowers/
+.diagnostic_work/
+
+AGENTS.md
