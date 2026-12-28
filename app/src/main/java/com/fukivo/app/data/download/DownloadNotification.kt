@@ -15,7 +15,9 @@ import com.fukivo.app.domain.download.DownloadState
 
 /** İndirme ön plan bildirimi ve sonuç bildirimi üretir. */
 object DownloadNotificationFactory {
-    const val CHANNEL_ID = "chapter_downloads"
+    // Android eski kanalın önem/ses/görünürlük ayarlarını önbellekte tutar.
+    const val CHANNEL_ID = "chapter_downloads_v2"
+    const val LEGACY_CHANNEL_ID = "chapter_downloads"
     const val NOTIFICATION_ID = 4101
     const val RESULT_NOTIFICATION_ID = 4104
     private const val REQUEST_CANCEL = 4102
@@ -25,7 +27,6 @@ object DownloadNotificationFactory {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // Aynı kanal kimliği korunur; kilit ekranı görünürlüğü her açılışta yeniden uygulanır.
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.capture_download_channel_name),
@@ -33,9 +34,14 @@ object DownloadNotificationFactory {
         ).apply {
             description = context.getString(R.string.capture_download_channel_description)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        }
     }
 
     fun build(context: Context, state: DownloadState): Notification {
@@ -50,17 +56,23 @@ object DownloadNotificationFactory {
         )
         val running = state.phase == DownloadPhase.IDLE || state.isActive
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(
+                if (running) {
+                    R.drawable.ic_stat_fukivo
+                } else {
+                    android.R.drawable.stat_sys_download_done
+                },
+            )
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
         if (running) {
-            val done = state.completed + state.failed
+            val done = (state.completed + state.failed).coerceIn(0, state.total.coerceAtLeast(0))
             val percent = state.progressPercent
+            val chapter = state.chapterName.ifBlank { "Bölüm" }
             val text = when {
-                state.total > 0 ->
-                    "${state.chapterName}: $done/${state.total} (%$percent)"
+                state.total > 0 -> "$chapter · %$percent ($done/${state.total})"
                 else -> "Hazırlanıyor…"
             }
             val cancelIntent = PendingIntent.getService(

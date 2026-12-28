@@ -108,6 +108,10 @@ class TranslationForegroundService : Service() {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             foregroundActive = false
         }
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID)
+        }
         wakeLock.release()
         scope.cancel()
         super.onDestroy()
@@ -122,6 +126,8 @@ class TranslationForegroundService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             foregroundActive = false
         }
+        // Sonuç bildirimi ayrı kimlikte; aktif bildirim her durumda açıkça kaldırılır.
+        runCatching { manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID) }
         if (result != null) {
             runCatching {
                 manager.notify(
@@ -129,8 +135,6 @@ class TranslationForegroundService : Service() {
                     TranslationNotificationFactory.build(this, result),
                 )
             }
-        } else {
-            runCatching { manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID) }
         }
         stopSelf()
     }

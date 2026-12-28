@@ -29,7 +29,6 @@ class ChapterDownloadService : Service() {
     lateinit var coordinator: DownloadCoordinator
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var sawWork = false
     private var finished = false
     private var cancelRequested = false
     private var lastChapterName = ""
@@ -51,7 +50,6 @@ class ChapterDownloadService : Service() {
                 coordinator.legacyState.collect { state ->
                     if (finished) return@collect
                     if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
-                        sawWork = true
                         // Aktif iş sürerken wake lock timeout'unu tazele.
                         wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
                     }
@@ -67,7 +65,7 @@ class ChapterDownloadService : Service() {
                             )
                         }
                     }
-                    if (sawWork && !coordinator.hasServiceWork()) {
+                    if (!coordinator.hasServiceWork()) {
                         finish(state)
                     }
                 }
@@ -95,6 +93,10 @@ class ChapterDownloadService : Service() {
     override fun onDestroy() {
         if (!finished) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            runCatching {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.cancel(DownloadNotificationFactory.NOTIFICATION_ID)
+            }
         }
         wakeLock.release()
         scope.cancel()
@@ -120,6 +122,8 @@ class ChapterDownloadService : Service() {
             else -> null
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
+        // Sonuç bildirimi ayrı kimlikte; aktif bildirim her durumda açıkça kaldırılır.
+        runCatching { manager.cancel(DownloadNotificationFactory.NOTIFICATION_ID) }
         if (terminal != null) {
             runCatching {
                 manager.notify(
@@ -127,8 +131,6 @@ class ChapterDownloadService : Service() {
                     DownloadNotificationFactory.build(this, terminal),
                 )
             }
-        } else {
-            runCatching { manager.cancel(DownloadNotificationFactory.NOTIFICATION_ID) }
         }
         stopSelf()
     }

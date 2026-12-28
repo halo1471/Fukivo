@@ -19,6 +19,13 @@ class SourceBrowseReducerTest {
     )
 
     @Test
+    fun `sekme basliklari kisadir`() {
+        assertEquals("Popüler", SourceTab.POPULAR.title)
+        assertEquals("Güncel", SourceTab.LATEST.title)
+        assertEquals("Arama", SourceTab.SEARCH.title)
+    }
+
+    @Test
     fun `supportsLatest false ise latest sekmesi yok`() {
         assertEquals(
             listOf(SourceTab.POPULAR, SourceTab.SEARCH),

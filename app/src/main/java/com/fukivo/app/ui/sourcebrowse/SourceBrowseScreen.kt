@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
 import okhttp3.Headers
 
 /**
- * Kaynak tarama ekrani: Populer / Son Guncellenenler / Arama sekmeleri,
+ * Kaynak tarama ekrani: Populer / Guncel / Arama sekmeleri,
  * sonsuz kaydirma, hata/retry ve dinamik filtre arayuzu.
  *
  * Seri karti Faz D'ye kadar yalnizca bilgi mesaji gosterir; cokme yoktur.
@@ -277,7 +277,14 @@ private fun SourceBrowseContent(
                 Tab(
                     selected = state.selectedTab == tab,
                     onClick = { onSelectTab(tab) },
-                    text = { Text(tab.title) },
+                    text = {
+                        Text(
+                            text = tab.title,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
         }

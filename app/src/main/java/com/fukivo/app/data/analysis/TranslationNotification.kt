@@ -27,7 +27,9 @@ data class TranslationNotificationState(
 
 /** Analiz/çeviri ön plan bildirimi ve sonuç bildirimi üretir. */
 object TranslationNotificationFactory {
-    const val CHANNEL_ID = "translation_queue"
+    // Android eski kanalın önem/ses/görünürlük ayarlarını önbellekte tutar.
+    const val CHANNEL_ID = "translation_queue_v2"
+    const val LEGACY_CHANNEL_ID = "translation_queue"
     const val NOTIFICATION_ID = 4201
     const val RESULT_NOTIFICATION_ID = 4202
     private const val REQUEST_CANCEL = 4301
@@ -36,16 +38,20 @@ object TranslationNotificationFactory {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // Aynı kanal kimliği korunur; kilit ekranı görünürlüğü her açılışta yeniden uygulanır.
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.capture_download_notification_title),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        }
     }
 
     fun build(context: Context, state: TranslationNotificationState): Notification {
@@ -59,7 +65,7 @@ object TranslationNotificationFactory {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.ic_stat_fukivo)
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -70,14 +76,14 @@ object TranslationNotificationFactory {
                 val total = state.total.coerceAtLeast(0)
                 val current = state.current.coerceIn(0, total)
                 val progressText = if (total > 0) {
-                    "$current/$total (%$percent)"
+                    "%$percent ($current/$total)"
                 } else {
                     "(%$percent)"
                 }
                 val text = buildList {
-                    if (state.chapterTitle.isNotBlank()) add(state.chapterTitle.trim())
                     add(state.stage.ifBlank { "Kuyruk işleniyor" })
                     add(progressText)
+                    if (state.chapterTitle.isNotBlank()) add(state.chapterTitle.trim())
                 }.joinToString(" · ")
                 val cancelIntent = PendingIntent.getService(
                     context,

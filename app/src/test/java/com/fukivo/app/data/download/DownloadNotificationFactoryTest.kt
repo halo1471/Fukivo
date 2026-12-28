@@ -8,7 +8,9 @@ import com.fukivo.app.domain.download.DownloadPhase
 import com.fukivo.app.domain.download.DownloadState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,7 +51,10 @@ class DownloadNotificationFactoryTest {
         )
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
-        assertTrue(text(notification).contains("2/4"))
+        assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
+        assertTrue(notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertStaticIcon(notification)
+        assertEquals("Bölüm 1 · %50 (2/4)", text(notification))
         assertEquals(1, notification.actions?.size ?: 0)
         assertEquals("İptal", notification.actions?.firstOrNull()?.title?.toString())
     }
@@ -74,6 +79,7 @@ class DownloadNotificationFactoryTest {
         assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
         assertTrue(notification.actions.isNullOrEmpty())
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
+        assertStaticIcon(notification)
         assertEquals("İndirme tamamlandı", title(notification))
         assertTrue(text(notification).contains("Bölüm 1"))
     }
@@ -90,16 +96,69 @@ class DownloadNotificationFactoryTest {
 
         assertTrue(notification.actions.isNullOrEmpty())
         assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertStaticIcon(notification)
         assertEquals("Hata: Ağ koptu", title(notification))
         assertTrue(text(notification).contains("Bölüm 1"))
     }
 
     @Test
-    fun `indirme kanali kilit ekrani gorunurlugu public`() {
-        DownloadNotificationFactory.ensureChannel(context)
+    fun `iptal edilen indirme sonucu da statik ikon kullanir`() {
+        val notification = build(
+            DownloadState(
+                chapterName = "Bölüm 1",
+                phase = DownloadPhase.CANCELLED,
+            ),
+        )
+
+        assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertStaticIcon(notification)
+        assertEquals("İşlem iptal edildi", title(notification))
+    }
+
+    @Test
+    fun `indirme kanali kilit ekrani gorunurlugu public ve yeni kimlik kullanir`() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            android.app.NotificationChannel(
+                "chapter_downloads",
+                "Eski kanal",
+                NotificationManager.IMPORTANCE_MIN,
+            ),
+        )
+
+        DownloadNotificationFactory.ensureChannel(context)
+
+        assertEquals("chapter_downloads_v2", DownloadNotificationFactory.CHANNEL_ID)
         val channel = manager.getNotificationChannel(DownloadNotificationFactory.CHANNEL_ID)
         assertNotNull(channel)
         assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+        assertNull(manager.getNotificationChannel("chapter_downloads"))
+    }
+
+    @Test
+    fun `tamamlanan indirme bildirimi dusuk onemli kanal kullanir`() {
+        DownloadNotificationFactory.ensureChannel(context)
+        val notification = build(
+            DownloadState(
+                chapterName = "Bölüm 1",
+                total = 4,
+                completed = 4,
+                phase = DownloadPhase.DONE,
+            ),
+        )
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(notification.channelId)
+        assertNotNull(channel)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
+    }
+
+    private fun assertStaticIcon(notification: Notification) {
+        val name = context.resources.getResourceEntryName(notification.smallIcon.resId)
+        assertNotEquals("stat_sys_download", name)
+        assertTrue(name == "ic_stat_fukivo" || name == "stat_sys_download_done")
     }
 }

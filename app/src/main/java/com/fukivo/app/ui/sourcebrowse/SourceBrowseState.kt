@@ -6,7 +6,7 @@ import eu.kanade.tachiyomi.network.HttpException
 /** Kaynak tarama ekranindaki sekmeler. */
 enum class SourceTab(val title: String) {
     POPULAR("Popüler"),
-    LATEST("Son Güncellenenler"),
+    LATEST("Güncel"),
     SEARCH("Arama"),
 }
 

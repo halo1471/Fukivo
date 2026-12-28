@@ -6,7 +6,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,9 +52,10 @@ class TranslationNotificationFactoryTest {
         assertTrue(notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertEquals(0, notification.flags and Notification.FLAG_AUTO_CANCEL)
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
+        assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
+        assertStaticIcon(notification)
         assertEquals("Baloncuk analizi / çeviri", title(notification))
-        assertTrue(text(notification).contains("2/5"))
-        assertTrue(text(notification).contains("%40"))
+        assertEquals("Çevriliyor · %40 (2/5) · Bölüm 1", text(notification))
         assertNotNull(notification.actions)
         assertEquals(1, notification.actions.size)
         assertEquals("İptal", notification.actions.first().title.toString())
@@ -127,15 +130,53 @@ class TranslationNotificationFactoryTest {
         assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
         assertTrue(notification.actions.isNullOrEmpty())
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
+        assertStaticIcon(notification)
+    }
+
+    private fun assertStaticIcon(notification: Notification) {
+        val name = context.resources.getResourceEntryName(notification.smallIcon.resId)
+        assertNotEquals("stat_sys_download", name)
+        assertNotEquals("stat_sys_upload", name)
+        assertTrue(name == "ic_stat_fukivo" || name == "stat_sys_download_done")
     }
 
     @Test
-    fun `kanal kilit ekrani gorunurlugu public ve kimlik korunur`() {
-        TranslationNotificationFactory.ensureChannel(context)
+    fun `kanal kilit ekrani gorunurlugu public ve yeni kimlik kullanir`() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            android.app.NotificationChannel(
+                "translation_queue",
+                "Eski kanal",
+                NotificationManager.IMPORTANCE_MIN,
+            ),
+        )
+
+        TranslationNotificationFactory.ensureChannel(context)
+
+        assertEquals("translation_queue_v2", TranslationNotificationFactory.CHANNEL_ID)
         val channel = manager.getNotificationChannel(TranslationNotificationFactory.CHANNEL_ID)
         assertNotNull(channel)
         assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertNull(channel.sound)
+        assertFalse(channel.shouldVibrate())
+        assertNull(manager.getNotificationChannel("translation_queue"))
+    }
+
+    @Test
+    fun `tamamlanan bildirim dusuk onemli kanal kullanir`() {
+        TranslationNotificationFactory.ensureChannel(context)
+        val notification = build(
+            TranslationNotificationState(
+                phase = TranslationNotificationPhase.COMPLETED,
+                completionTitle = "Analiz tamamlandı",
+                detail = "Bölüm 1",
+            ),
+        )
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(notification.channelId)
+        assertNotNull(channel)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
     }
 }
