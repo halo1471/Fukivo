@@ -4,6 +4,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.fukivo.app.domain.theme.AppPalette
+import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -93,6 +94,14 @@ class ThemePaletteTest {
                 container.red < 0.25f && container.green < 0.25f && container.blue < 0.25f,
             )
         }
+    }
+
+    @Test
+    fun `ejderha arka plan ayarlari varsayilanlari`() {
+        assertEquals(true, ThemePreferences.DEFAULTS.dragonBackgroundEnabled)
+        assertEquals(DragonAccentMode.THEME, ThemePreferences.DEFAULTS.dragonAccentMode)
+        assertEquals("Tema Rengi", DragonAccentMode.THEME.label)
+        assertEquals("Orijinal Mavi", DragonAccentMode.ORIGINAL_BLUE.label)
     }
 
     @Test

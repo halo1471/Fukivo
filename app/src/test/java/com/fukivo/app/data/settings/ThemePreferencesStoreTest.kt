@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.fukivo.app.domain.theme.AppPalette
+import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
 import com.fukivo.app.domain.theme.ThemePreferences
 import java.io.File
@@ -53,6 +54,36 @@ class ThemePreferencesStoreTest {
     @Test
     fun `bos kayit varsayilanlari doner`() = runBlocking {
         assertEquals(ThemePreferences.DEFAULTS, store.preferences.first())
+        val defaults = store.preferences.first()
+        assertEquals(true, defaults.dragonBackgroundEnabled)
+        assertEquals(DragonAccentMode.THEME, defaults.dragonAccentMode)
+    }
+
+    @Test
+    fun `ejderha arka plan ve vurgu rengi roundtrip calisir`() = runBlocking {
+        for (enabled in listOf(false, true)) {
+            for (mode in DragonAccentMode.entries) {
+                val value = ThemePreferences(
+                    mode = ThemeMode.DARK,
+                    palette = AppPalette.INK_PAPER,
+                    dragonBackgroundEnabled = enabled,
+                    dragonAccentMode = mode,
+                )
+                store.save(value)
+                assertEquals(value, store.preferences.first())
+            }
+        }
+    }
+
+    @Test
+    fun `ejderha alanlari olmayan eski json varsayilanlarla okunur`() = runBlocking {
+        dataStore.edit { preferences ->
+            preferences[stringPreferencesKey("theme_preferences_json")] =
+                """{"mode":"LIGHT","palette":"ROSE","amoledBlack":true}"""
+        }
+        val loaded = store.preferences.first()
+        assertEquals(true, loaded.dragonBackgroundEnabled)
+        assertEquals(DragonAccentMode.THEME, loaded.dragonAccentMode)
     }
 
     @Test

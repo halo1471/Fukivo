@@ -38,6 +38,9 @@ fukivo_icon.png
 fukivo_splash.mp4
 !app/src/main/res/raw/fukivo_splash.mp4
 
+# Source dragon background (optimized WebP layers are tracked below)
+dragon_bg.png
+
 # Release signing secrets (never tracked)
 keystore/fukivo-release.jks
 keystore/release.properties

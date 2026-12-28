@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -59,6 +60,7 @@ import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DEFAULT_CUSTOM_THEME_COLOR
 import com.fukivo.app.domain.theme.ThemePreferences
 import com.fukivo.app.domain.theme.resolvesToDark
+import com.fukivo.app.ui.components.DragonThemeBackground
 import com.fukivo.app.ui.components.ModernStatusPill
 import com.fukivo.app.ui.theme.Amber40
 import com.fukivo.app.ui.theme.DustyRose40
@@ -110,7 +112,7 @@ fun SystemSummaryCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(
@@ -176,7 +178,7 @@ fun SettingsCardGroup(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
         Column(content = content)
@@ -643,7 +645,7 @@ fun ThemeLivePreviewCard(
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            color = previewScheme.surfaceContainerLow,
+            color = previewScheme.surfaceContainerLow.copy(alpha = 0.90f),
             border = BorderStroke(1.dp, previewScheme.outlineVariant.copy(alpha = 0.65f)),
         ) {
             Column(
@@ -663,6 +665,51 @@ fun ThemeLivePreviewCard(
                         containerColor = previewScheme.secondaryContainer,
                         contentColor = previewScheme.onSecondaryContainer,
                     )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(
+                            width = 1.dp,
+                            color = previewScheme.outlineVariant.copy(alpha = 0.50f),
+                            shape = RoundedCornerShape(12.dp),
+                        ),
+                ) {
+                    DragonThemeBackground(
+                        preferences = preferences,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = previewScheme.surfaceContainerLow.copy(alpha = 0.90f),
+                        border = BorderStroke(
+                            1.dp,
+                            previewScheme.outlineVariant.copy(alpha = 0.50f),
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(previewScheme.primary),
+                            )
+                            Text(
+                                text = "Ejderha vurgusu",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = previewScheme.onSurface,
+                            )
+                        }
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(

@@ -29,7 +29,7 @@ internal fun DownloadsBadgeIcon(count: Int, onClick: () -> Unit) {
     val downloadPainter = painterResource(R.drawable.ic_download)
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
     ) {
         IconButton(
             onClick = onClick,

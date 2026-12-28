@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DEFAULT_CUSTOM_THEME_COLOR
+import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
 import com.fukivo.app.domain.theme.ThemePreferences
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +78,10 @@ internal data class ThemePreferencesDto(
     val amoledBlack: Boolean = false,
     @SerialName("custom_theme_color")
     val customThemeColor: Int = DEFAULT_CUSTOM_THEME_COLOR,
+    @SerialName("dragon_background_enabled")
+    val dragonBackgroundEnabled: Boolean = true,
+    @SerialName("dragon_accent_mode")
+    val dragonAccentMode: String = DragonAccentMode.THEME.name,
 )
 
 internal fun ThemePreferences.toDto(): ThemePreferencesDto = ThemePreferencesDto(
@@ -84,6 +89,8 @@ internal fun ThemePreferences.toDto(): ThemePreferencesDto = ThemePreferencesDto
     palette = palette.name,
     amoledBlack = amoledBlack,
     customThemeColor = customThemeColor,
+    dragonBackgroundEnabled = dragonBackgroundEnabled,
+    dragonAccentMode = dragonAccentMode.name,
 )
 
 internal fun ThemePreferencesDto.toDomain(): ThemePreferences = ThemePreferences(
@@ -91,4 +98,7 @@ internal fun ThemePreferencesDto.toDomain(): ThemePreferences = ThemePreferences
     palette = runCatching { AppPalette.valueOf(palette) }.getOrDefault(AppPalette.INK_PAPER),
     amoledBlack = amoledBlack,
     customThemeColor = customThemeColor,
+    dragonBackgroundEnabled = dragonBackgroundEnabled,
+    dragonAccentMode = runCatching { DragonAccentMode.valueOf(dragonAccentMode) }
+        .getOrDefault(DragonAccentMode.THEME),
 )

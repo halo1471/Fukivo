@@ -78,6 +78,7 @@ import com.fukivo.app.data.files.StreamPageCache
 import com.fukivo.app.data.render.AiModelState
 import com.fukivo.app.data.updates.LibraryUpdateInterval
 import com.fukivo.app.domain.theme.AppPalette
+import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
 import com.fukivo.app.extension.store.ExtensionUpdateInterval
 import com.fukivo.app.ui.downloads.DownloadSettingsControls
@@ -383,6 +384,8 @@ fun SettingsScreen(
                             onPaletteChange = viewModel::setThemePalette,
                             onCustomThemeColorChange = viewModel::setCustomThemeColor,
                             onAmoledBlackChange = viewModel::setAmoledBlack,
+                            onDragonBackgroundChange = viewModel::setDragonBackgroundEnabled,
+                            onDragonAccentModeChange = viewModel::setDragonAccentMode,
                             onOpenNavigationSettings = onOpenNavigationSettings,
                             readerSummary = "${readerSettings.readingMode.label()} • " +
                                 "${readerSettings.backgroundMode.label()} arka plan",
@@ -941,6 +944,8 @@ private fun AppearanceReaderSettings(
     onPaletteChange: (AppPalette) -> Unit,
     onCustomThemeColorChange: (Int) -> Unit,
     onAmoledBlackChange: (Boolean) -> Unit,
+    onDragonBackgroundChange: (Boolean) -> Unit,
+    onDragonAccentModeChange: (DragonAccentMode) -> Unit,
     onOpenNavigationSettings: () -> Unit,
     readerSummary: String,
     onOpenReaderSettings: () -> Unit,
@@ -1020,6 +1025,42 @@ private fun AppearanceReaderSettings(
             checked = themePreferences.amoledBlack,
             onCheckedChange = onAmoledBlackChange,
         )
+    }
+
+    SettingsSectionLabel("Ejderha Arka Planı")
+    SettingsCardGroup {
+        SettingsSwitchTile(
+            icon = Icons.Rounded.Star,
+            title = "Ejderha arka planı",
+            subtitle = "Kitaplık ve ana sekmelerde temaya uyumlu ejderha katmanını gösterir.",
+            checked = themePreferences.dragonBackgroundEnabled,
+            onCheckedChange = onDragonBackgroundChange,
+        )
+        SettingsGroupDivider()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Ejderha vurgu rengi",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            SettingsSegmentedSelector(
+                options = DragonAccentMode.entries,
+                selected = themePreferences.dragonAccentMode,
+                label = { it.label },
+                onSelect = onDragonAccentModeChange,
+            )
+            Text(
+                text = "Tema Rengi seçili paletin ana rengini izler. Orijinal Mavi, " +
+                    "ejderhanın kendi çelik mavisini kullanır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
     SettingsSectionLabel("Gezinme & Okuyucu")

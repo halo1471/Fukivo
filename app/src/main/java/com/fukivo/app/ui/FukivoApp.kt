@@ -49,7 +49,9 @@ import com.fukivo.app.domain.navigation.BottomBarSlot
 import com.fukivo.app.domain.navigation.MainTab
 import com.fukivo.app.domain.navigation.bottomBarBadgeFor
 import com.fukivo.app.domain.navigation.resolveBottomBarLayout
+import com.fukivo.app.domain.theme.ThemePreferences
 import com.fukivo.app.ui.capture.CaptureScreen
+import com.fukivo.app.ui.components.DragonThemeBackground
 import com.fukivo.app.ui.downloads.DownloadsScreen
 import com.fukivo.app.ui.downloads.DownloadsViewModel
 import com.fukivo.app.ui.extensions.ExtensionStoreScreen
@@ -78,6 +80,7 @@ import com.fukivo.app.ui.translation.TranslationWebViewHost
 fun FukivoApp(
     requestedRoute: String? = null,
     onRequestedRouteConsumed: () -> Unit = {},
+    themePreferences: ThemePreferences = ThemePreferences.DEFAULTS,
 ) {
     val navController = rememberNavController()
     val extensionUpdateViewModel = hiltViewModel<ExtensionUpdateViewModel>()
@@ -102,6 +105,14 @@ fun FukivoApp(
     val isBubbleEditor = currentRoute == FukivoDestination.BUBBLE_EDITOR.route
     val isSourceBrowse = currentRoute == FukivoDestination.SOURCE_BROWSE.route
     val isMangaDetail = currentRoute == FukivoDestination.MANGA_DETAIL.route
+    val showDragonBackground = themePreferences.dragonBackgroundEnabled &&
+        currentMainTab in setOf(
+            MainTab.LIBRARY,
+            MainTab.HISTORY,
+            MainTab.SOURCES,
+            MainTab.DOWNLOADS,
+            MainTab.SETTINGS,
+        )
 
     fun navigateToTab(tab: MainTab) {
         val destination = FukivoDestination.entries.first { it.mainTab == tab }
@@ -217,6 +228,9 @@ fun FukivoApp(
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
+        if (showDragonBackground) {
+            DragonThemeBackground(preferences = themePreferences)
+        }
         NavHost(
             navController = navController,
             startDestination = FukivoDestination.LIBRARY.route,

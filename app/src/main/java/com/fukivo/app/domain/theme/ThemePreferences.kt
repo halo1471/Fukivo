@@ -35,10 +35,18 @@ data class ThemePreferences(
     val palette: AppPalette = AppPalette.INK_PAPER,
     val amoledBlack: Boolean = false,
     val customThemeColor: Int = DEFAULT_CUSTOM_THEME_COLOR,
+    val dragonBackgroundEnabled: Boolean = true,
+    val dragonAccentMode: DragonAccentMode = DragonAccentMode.THEME,
 ) {
     companion object {
         val DEFAULTS: ThemePreferences = ThemePreferences()
     }
+}
+
+/** Ejderha katmanı vurgu rengi: tema paletini izler veya sabit orijinal mavidir. */
+enum class DragonAccentMode(val label: String) {
+    THEME("Tema Rengi"),
+    ORIGINAL_BLUE("Orijinal Mavi"),
 }
 
 /** Tercihten karanlık tema çözümü; [systemInDarkTheme] SYSTEM modunda kullanılır. */

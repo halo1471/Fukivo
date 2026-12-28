@@ -9,6 +9,7 @@ import com.fukivo.app.data.settings.LibrarySettingsStore
 import com.fukivo.app.data.settings.SettingsBackupManager
 import com.fukivo.app.data.settings.ThemePreferencesStore
 import com.fukivo.app.domain.theme.AppPalette
+import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
 import com.fukivo.app.domain.theme.ThemePreferences
 import com.fukivo.app.data.updates.LibraryUpdateInterval
@@ -153,6 +154,26 @@ class SettingsViewModel @Inject constructor(
     fun setAmoledBlack(enabled: Boolean) {
         viewModelScope.launch {
             runCatching { themePreferencesStore.save(themePreferences.value.copy(amoledBlack = enabled)) }
+        }
+    }
+
+    fun setDragonBackgroundEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                themePreferencesStore.save(
+                    themePreferences.value.copy(dragonBackgroundEnabled = enabled),
+                )
+            }
+        }
+    }
+
+    fun setDragonAccentMode(mode: DragonAccentMode) {
+        viewModelScope.launch {
+            runCatching {
+                themePreferencesStore.save(
+                    themePreferences.value.copy(dragonAccentMode = mode),
+                )
+            }
         }
     }
 

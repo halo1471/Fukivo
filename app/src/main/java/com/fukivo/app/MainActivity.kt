@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                         FukivoApp(
                             requestedRoute = requestedRoute,
                             onRequestedRouteConsumed = { requestedRoute = null },
+                            themePreferences = themePreferences,
                         )
                     }
                     FukivoSplashOverlay()
