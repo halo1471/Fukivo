@@ -343,6 +343,69 @@ class OpenCvInpainterTest {
     }
 
     @Test
+    fun `murekkep orneklemesi yalniz kutu ici harf glifini secer`() {
+        val width = 20
+        val height = 20
+        val n = width * height
+        val glyph = BooleanArray(n)
+        val wall = BooleanArray(n)
+        val mask = BooleanArray(n)
+        // Glif: kutu içi (5,5); duvar: kutu içi (6,5); maskeye sızan renkli arka plan: (7,5)
+        glyph[5 * width + 5] = true
+        glyph[5 * width + 6] = true
+        wall[5 * width + 6] = true
+        mask[5 * width + 7] = true
+        // Kutu dışı glif: (18,18)
+        glyph[18 * width + 18] = true
+        val core = InpaintCoreResult(
+            mask = mask,
+            dominantBg = 0xFFFFFFFF.toInt(),
+            method = CleanMethod.SOLID,
+            targetRect = BubbleBox(2, 2, 16, 16),
+            carvedCorner = false,
+            shape = BubbleShapeKind.RECTANGLE,
+            bubbleRect = BubbleBox(2, 2, 16, 16),
+            wallMask = wall,
+            letterGlyph = glyph,
+        )
+
+        val selected = glyphInkMask(core, width, height)
+
+        assertTrue(selected[5 * width + 5])
+        assertTrue("duvar glif sayılmaz", !selected[5 * width + 6])
+        assertTrue("sızan arka plan glif değil", !selected[5 * width + 7])
+        assertTrue("kutu dışı glif sayılmaz", !selected[18 * width + 18])
+    }
+
+    @Test
+    fun `BUBBLE solid maskesi kutu payi ve duvar disina tasmaz`() {
+        val width = 80
+        val height = 60
+        val bubbleBox = BubbleBox(20, 15, 60, 45)
+        val mask = BooleanArray(width * height) { true }
+        val wall = BooleanArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            x in 20 until 22 && y in 15 until 45
+        }
+
+        val clamped = clampBubbleMask(
+            mask = mask,
+            width = width,
+            height = height,
+            bubbleRect = bubbleBox,
+            wall = wall,
+            marginPx = 4,
+        )
+
+        assertTrue("kutu içi duvar olmayan piksel maskeli", clamped[30 * width + 30])
+        assertTrue("pay içi maske sınırı içinde", clamped[20 * width + 16])
+        assertTrue("kutu+4 dışı maskelenmez", !clamped[30 * width + 15])
+        assertTrue("alt kutu+4 dışı maskelenmez", !clamped[49 * width + 30])
+        assertTrue("duvar pikseli maskelenmez", !clamped[30 * width + 20])
+    }
+
+    @Test
     fun `kucuk kutu orani under 40 percent tam kutu maskesini tetikler`() {
         assertTrue(
             shouldMaskFullFreeTextBox(

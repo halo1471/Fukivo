@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.fukivo.app.data.local.ChapterDao
 import com.fukivo.app.domain.analysis.AnalysisProgress
+import com.fukivo.app.domain.model.ChapterStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -185,6 +186,7 @@ class ChapterTranslationQueue @Inject constructor(
     suspend fun pause(chapterId: Long): Boolean {
         var jobToCancel: Job? = null
         var completionToAwait: CompletableDeferred<Unit>? = null
+        var repairOrphan = false
         val paused = mutex.withLock {
             val pendingWork = pending.firstOrNull { it.entry.chapterId == chapterId }
             if (pendingWork != null) {
@@ -200,7 +202,12 @@ class ChapterTranslationQueue @Inject constructor(
             } else {
                 val current = _entries.value[chapterId]
                 when {
-                    current == null || current.error != null -> false
+                    current == null -> {
+                        // Bellekte canlı iş yok; eski süreçten kalan DB durumu varsa temizle.
+                        repairOrphan = true
+                        true
+                    }
+                    current.error != null -> false
                     activeChapterId == chapterId -> {
                         jobToCancel = jobByChapter[chapterId]
                         completionToAwait = activeCompletion
@@ -226,6 +233,8 @@ class ChapterTranslationQueue @Inject constructor(
         if (paused && completionToAwait != null) {
             // İş gerçekten durana ve dispatcher aktif bölümü bırakana kadar bekle.
             completionToAwait.await()
+        } else if (repairOrphan) {
+            withContext(NonCancellable) { runCatching { engine.onCancelled(chapterId) } }
         }
         return paused
     }
@@ -252,24 +261,55 @@ class ChapterTranslationQueue @Inject constructor(
     suspend fun cancel(chapterId: Long) {
         var jobToCancel: Job? = null
         var completionToAwait: CompletableDeferred<Unit>? = null
+        var repairOrphan = false
         mutex.withLock {
             val pendingWork = pending.firstOrNull { it.entry.chapterId == chapterId }
             if (pendingWork != null) {
                 pending.remove(pendingWork)
                 _entries.value = _entries.value - chapterId
                 pendingWork.completion.complete(Unit)
+                repairOrphan = true
             } else if (activeChapterId == chapterId) {
                 cancelledIds += chapterId
                 jobToCancel = jobByChapter[chapterId]
                 completionToAwait = activeCompletion
-            } else if (_entries.value.containsKey(chapterId)) {
+            } else {
                 _entries.value = _entries.value - chapterId
+                // Canlı job yok: eski süreçten kalan "running" DB kaydı olabilir.
+                repairOrphan = true
             }
         }
         jobToCancel?.cancel()
         if (jobToCancel != null && completionToAwait != null) {
             withContext(NonCancellable) { completionToAwait.await() }
             mutex.withLock { cancelledIds.remove(chapterId) }
+        } else if (repairOrphan) {
+            withContext(NonCancellable) { runCatching { engine.onCancelled(chapterId) } }
+        }
+    }
+
+    /**
+     * Açılış toparlaması: Room'da ANALIZING/TRANSLATING kalmış ama bellekte canlı
+     * job/giriş olmayan bölümlerin durumunu temizler. Böylece yeniden başlatma
+     * sonrası ölü "%0 · 0/0" ilerleme kartı takılı kalmaz.
+     */
+    suspend fun recoverOrphanedRuns() {
+        val dao = chapterDao ?: return
+        val stale = runCatching {
+            dao.getByStatuses(listOf(ChapterStatus.ANALYZING, ChapterStatus.TRANSLATING))
+        }.getOrNull().orEmpty()
+        if (stale.isEmpty()) return
+        val live = mutex.withLock {
+            buildSet {
+                addAll(jobByChapter.keys)
+                activeChapterId?.let { add(it) }
+                addAll(pending.map { it.entry.chapterId })
+                addAll(_entries.value.values.filter { it.active }.map { it.chapterId })
+            }
+        }
+        for (chapter in stale) {
+            if (chapter.id in live) continue
+            withContext(NonCancellable) { runCatching { engine.onCancelled(chapter.id) } }
         }
     }
 

@@ -31,6 +31,39 @@ data class ChapterBadge(
 }
 
 /**
+ * Yerel/Koharu iş kartı satırı. Toplam sayfa 0 ise canlı işte "Hazırlanıyor…"
+ * gösterilir; canlı giriş yoksa bölümün gerçek sayfa sayısı kullanılır. Böylece
+ * ölü "%0 · 0/0" metni oluşmaz.
+ */
+internal fun localWorkStatusText(
+    engineLabel: String,
+    paused: Boolean,
+    percent: Int,
+    completedPages: Int,
+    totalPages: Int,
+    hasLiveEntry: Boolean,
+    chapterPageCount: Int,
+): String {
+    val total = when {
+        totalPages > 0 -> totalPages
+        !hasLiveEntry && chapterPageCount > 0 -> chapterPageCount
+        else -> 0
+    }
+    if (paused) {
+        return if (total > 0) {
+            "$engineLabel · Duraklatıldı · $completedPages/$total"
+        } else {
+            "$engineLabel · Duraklatıldı"
+        }
+    }
+    return if (total > 0) {
+        "$engineLabel · %${percent.coerceIn(0, 100)} · $completedPages/$total"
+    } else {
+        "$engineLabel · Hazırlanıyor…"
+    }
+}
+
+/**
  * Bölüm durumundan rozet üretir. Kuyruk girişi varsa aşama/yüzde canlı gösterilir.
  * `pending`/`captured` gibi ara durumlarda rozet çizilmez (null).
  */

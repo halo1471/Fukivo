@@ -20,6 +20,9 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ChapterEntity?
 
+    @Query("SELECT * FROM chapters WHERE status IN (:statuses)")
+    suspend fun getByStatuses(statuses: List<String>): List<ChapterEntity>
+
     @Query("SELECT * FROM chapters WHERE sourceUrl = :sourceUrl LIMIT 1")
     suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity?
 

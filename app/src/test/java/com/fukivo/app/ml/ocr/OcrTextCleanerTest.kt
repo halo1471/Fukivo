@@ -132,6 +132,20 @@ class OcrTextCleanerTest {
     }
 
     @Test
+    fun `filigran alan adi satiri baloncuk metninden elenir`() {
+        assertEquals(
+            "SHE IS THE CEO...!",
+            OcrTextCleaner.clean("Athreascans.com\nSHE IS THE CEO...!"),
+        )
+        assertEquals("", OcrTextCleaner.clean("Athreascans.com"))
+        assertEquals("", OcrTextCleaner.clean("www.example.net"))
+        assertEquals(
+            "Hey, go to my site!",
+            OcrTextCleaner.clean("Hey, go to my site!"),
+        )
+    }
+
+    @Test
     fun `bos ve null metin bos dondurur`() {
         assertEquals("", OcrTextCleaner.clean(null))
         assertEquals("", OcrTextCleaner.clean("   "))

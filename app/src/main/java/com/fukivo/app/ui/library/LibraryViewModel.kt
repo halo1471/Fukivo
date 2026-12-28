@@ -113,6 +113,8 @@ class LibraryViewModel @Inject constructor(
         // Kalıcı sayfa işaretçilerinden "Devam et (X/Y)" ipucu; uygulama
         // yeniden açıldığında da kısmi ilerleme görünür kalır.
         viewModelScope.launch {
+            // Açılış toparlaması: önceki süreçten kalan ölü "çalışıyor" kayıtlarını temizle.
+            runCatching { translationQueue.recoverOrphanedRuns() }
             combine(chapters, translationQueue.entries) { chapterList, entries ->
                 chapterList to entries.keys
             }.collect { (chapterList, queuedIds) ->

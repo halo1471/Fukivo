@@ -1371,6 +1371,7 @@ class ChapterAnalysisRepository @Inject constructor(
                 // İletişim baskısı içeren lob da konuşma lobu değildir.
                 .filter { !it.isIgnored }
                 .filter { !OcrTextCleaner.containsContactPrint(it.ocrRawText ?: it.ocrText) }
+                .filter { !DetectionPolicy.isWatermarkOnlyText(it.ocrRawText ?: it.ocrText) }
             val groupId = lobeGroupId(BubbleId.stableId(pagePath, parent.box))
             if (finished.size < 2) {
                 // Eski taramadan kalan grup kalıntısı parçaları tutsak etmesin.
@@ -1486,7 +1487,8 @@ class ChapterAnalysisRepository @Inject constructor(
             val rawText = item.text.trim()
             val cleaned = OcrTextCleaner.clean(rawText)
             if (cleaned.isBlank() || DetectionPolicy.isPunctuationOnly(cleaned) ||
-                DetectionPolicy.isGarbageOcrText(cleaned)
+                DetectionPolicy.isGarbageOcrText(cleaned) ||
+                DetectionPolicy.isWatermarkOnlyText(cleaned)
             ) {
                 return@mapNotNull null
             }
@@ -2125,6 +2127,10 @@ class ChapterAnalysisRepository @Inject constructor(
             }
             if (DetectionPolicy.isGarbageOcrText(cleaned)) {
                 traceEvent("candidate_rejected", mapOf("reason" to "garbage_ocr_text", "cleaned" to cleaned))
+                return null
+            }
+            if (DetectionPolicy.isWatermarkOnlyText(cleaned)) {
+                traceEvent("candidate_rejected", mapOf("reason" to "watermark_only", "cleaned" to cleaned))
                 return null
             }
             if (cleaned.isBlank()) {

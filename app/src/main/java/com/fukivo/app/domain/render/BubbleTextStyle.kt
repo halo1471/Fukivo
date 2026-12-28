@@ -97,8 +97,10 @@ object BubbleTextStyle {
 
     /**
      * Maskedeki (harf) piksellerden baskın doygun renkli mürekkebi örnekler.
-     * Siyah/gri/beyaz normal yazıda veya renk oranı düşükse null döner; böylece
-     * mevcut DARK_TEXT/WHITE davranışı değişmez.
+     * Siyah/gri/beyaz normal yazıda, renk oranı düşükse, doygun pikseller tek bir
+     * dar tonda kümelenmiyorsa veya saf siyah harfler baskınsa null döner; böylece
+     * mevcut DARK_TEXT/WHITE davranışı değişmez ve sızan renkli arka plan siyah
+     * harfleri boyamaz.
      */
     fun sampleChromaticInkColor(
         pixels: IntArray,
@@ -107,10 +109,12 @@ object BubbleTextStyle {
     ): Int? {
         val count = min(pixels.size, mask.size)
         var letterPixels = 0
+        var darkNeutralPixels = 0
         var chromaticPixels = 0
-        var sumR = 0L
-        var sumG = 0L
-        var sumB = 0L
+        val binCount = IntArray(HUE_BINS)
+        val binR = LongArray(HUE_BINS)
+        val binG = LongArray(HUE_BINS)
+        val binB = LongArray(HUE_BINS)
         for (i in 0 until count) {
             if (!mask[i]) continue
             val pixel = pixels[i]
@@ -124,18 +128,51 @@ object BubbleTextStyle {
             val lo = min(r, min(g, b))
             val chroma = hi - lo
             val saturation = if (hi > 0) chroma / hi.toFloat() else 0f
+            if (chroma < BLACK_GLYPH_MAX_CHROMA && luminance(pixel) < BLACK_GLYPH_MAX_LUMINANCE) {
+                darkNeutralPixels++
+            }
             if (chroma >= INK_MIN_CHROMA && saturation >= INK_MIN_SATURATION) {
                 chromaticPixels++
-                sumR += r
-                sumG += g
-                sumB += b
+                val bin = hueBin(r, g, b)
+                binCount[bin]++
+                binR[bin] += r
+                binG[bin] += g
+                binB[bin] += b
             }
         }
         if (letterPixels == 0 || chromaticPixels < INK_MIN_CHROMATIC_PIXELS) return null
         if (chromaticPixels.toFloat() / letterPixels < INK_MIN_CHROMATIC_RATIO) return null
-        var r = (sumR / chromaticPixels).toInt()
-        var g = (sumG / chromaticPixels).toInt()
-        var b = (sumB / chromaticPixels).toInt()
+        // Koyu nötr glifler baskınsa (beyaz baloncuk + siyah yazı) sızan renkli
+        // arka plan çizgileri mürekkep rengi sayılmaz.
+        if (darkNeutralPixels > 0 &&
+            (darkNeutralPixels >= chromaticPixels ||
+                darkNeutralPixels * 4 >= letterPixels)
+        ) {
+            return null
+        }
+        var dominantBin = 0
+        for (bin in 1 until HUE_BINS) {
+            if (binCount[bin] > binCount[dominantBin]) dominantBin = bin
+        }
+        var clusterCount = 0
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        for (offset in -1..1) {
+            val bin = (dominantBin + offset + HUE_BINS) % HUE_BINS
+            clusterCount += binCount[bin]
+            sumR += binR[bin]
+            sumG += binG[bin]
+            sumB += binB[bin]
+        }
+        val minCluster = max(
+            INK_MIN_CHROMATIC_PIXELS,
+            kotlin.math.ceil(chromaticPixels * INK_MIN_HUE_CLUSTER_RATIO).toInt(),
+        )
+        if (clusterCount < minCluster) return null
+        var r = (sumR / clusterCount).toInt()
+        var g = (sumG / clusterCount).toInt()
+        var b = (sumB / clusterCount).toInt()
         val sampled = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         // Çok karanlık mürekkep zemin üstünde kaybolmasın: hafif parlaklık güvenliği.
         val lum = luminance(sampled)
@@ -146,6 +183,20 @@ object BubbleTextStyle {
             b = (b * factor).toInt().coerceIn(0, 255)
         }
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun hueBin(r: Int, g: Int, b: Int): Int {
+        val hi = max(r, max(g, b))
+        val lo = min(r, min(g, b))
+        val delta = hi - lo
+        if (delta == 0) return 0
+        val rawHue = when (hi) {
+            r -> ((g - b).toFloat() / delta) * 60f
+            g -> 120f + ((b - r).toFloat() / delta) * 60f
+            else -> 240f + ((r - g).toFloat() / delta) * 60f
+        }
+        val hue = ((rawHue % 360f) + 360f) % 360f
+        return (hue / (360f / HUE_BINS)).toInt().coerceIn(0, HUE_BINS - 1)
     }
 
     /**
@@ -220,4 +271,8 @@ object BubbleTextStyle {
     private const val INK_MIN_CHROMATIC_PIXELS = 24
     private const val INK_MIN_CHROMATIC_RATIO = 0.35f
     private const val INK_MIN_READABLE_LUMINANCE = 42f
+    private const val HUE_BINS = 24
+    private const val INK_MIN_HUE_CLUSTER_RATIO = 0.70f
+    private const val BLACK_GLYPH_MAX_LUMINANCE = 45f
+    private const val BLACK_GLYPH_MAX_CHROMA = 45
 }

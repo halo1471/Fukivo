@@ -12,6 +12,7 @@ import com.fukivo.app.domain.analysis.BubbleType
 import com.fukivo.app.domain.analysis.DetectedBubble
 import com.fukivo.app.domain.analysis.DetectionSource
 import com.fukivo.app.domain.render.BubbleShapeKind
+import com.fukivo.app.domain.render.BubbleTextStyle
 import com.fukivo.app.domain.render.CleanMethod
 
 /** Temizleme sonucu: alpha kanallı yama + maske + sayfa koordinatlarında dikdörtgenler. */
@@ -245,6 +246,60 @@ internal object CropBitmaps {
     }
 }
 
+/**
+ * BUBBLE maskesini baloncuk kutusu + [marginPx] ve duvar dışına taşmayacak
+ * şekilde sınırlar: açık/taşan baloncukta düz beyaz dolgu saça/çizime akmaz.
+ */
+internal fun clampBubbleMask(
+    mask: BooleanArray,
+    width: Int,
+    height: Int,
+    bubbleRect: BubbleBox,
+    wall: BooleanArray?,
+    marginPx: Int = 4,
+): BooleanArray {
+    if (width <= 0 || height <= 0 || mask.size != width * height) return mask
+    val safeWall = wall?.takeIf { it.size == mask.size }
+    val left = (bubbleRect.left - marginPx).coerceIn(0, width)
+    val top = (bubbleRect.top - marginPx).coerceIn(0, height)
+    val right = (bubbleRect.right + marginPx).coerceIn(left, width)
+    val bottom = (bubbleRect.bottom + marginPx).coerceIn(top, height)
+    val out = BooleanArray(mask.size)
+    for (y in top until bottom) {
+        val row = y * width
+        for (x in left until right) {
+            val i = row + x
+            if (mask[i] && safeWall?.get(i) != true) out[i] = true
+        }
+    }
+    return out
+}
+
+/**
+ * Mürekkep rengi örneklemesi için yalnız harf glif gövdelerini (`letterGlyph`),
+ * baloncuk kutusu içi ve duvar olmayan pikselleri seçer. Dilatasyonla maskeye
+ * sızan renkli arka plan çizgileri örneklemeye girmez.
+ */
+internal fun glyphInkMask(core: InpaintCoreResult, width: Int, height: Int): BooleanArray {
+    val n = width * height
+    val glyph = core.letterGlyph?.takeIf { it.size == n } ?: return BooleanArray(n)
+    val wall = core.wallMask?.takeIf { it.size == n }
+    val rect = core.bubbleRect
+    val left = rect.left.coerceIn(0, width)
+    val top = rect.top.coerceIn(0, height)
+    val right = rect.right.coerceIn(left, width)
+    val bottom = rect.bottom.coerceIn(top, height)
+    val out = BooleanArray(n)
+    for (y in top until bottom) {
+        val row = y * width
+        for (x in left until right) {
+            val i = row + x
+            if (glyph[i] && wall?.get(i) != true) out[i] = true
+        }
+    }
+    return out
+}
+
 /** Kırpım piksellerinden çekirdek çalıştırır ve [InpaintResult] üretir (OpenCV'siz ortak yol). */
 internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: CleanMethod, cropRect: BubbleBox): Pair<InpaintCoreResult, InpaintResult> {
     val w = crop.width
@@ -253,9 +308,19 @@ internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: 
     crop.getPixels(pixels, 0, w, 0, 0, w, h)
     val core = InpaintPixelCore.compute(pixels, w, h, CropBitmaps.paramsFor(bubble, forcedMethod, cropRect))
     CropBitmaps.logMaskDiagnostics(bubble, core, CleanMethod.SOLID)
+    val finalMask = if (bubble.effectiveType == BubbleType.BUBBLE) {
+        clampBubbleMask(core.mask, w, h, core.bubbleRect, core.wallMask)
+    } else {
+        core.mask
+    }
+    val sampledInkColor = BubbleTextStyle.sampleChromaticInkColor(
+        pixels,
+        glyphInkMask(core, w, h),
+        core.dominantBg,
+    )
     val filled = pixels.copyOf()
-    fillSolid(filled, core.mask, core.dominantBg)
-    val (patch, maskBitmap) = CropBitmaps.buildResult(filled, core.mask, w, h)
+    fillSolid(filled, finalMask, core.dominantBg)
+    val (patch, maskBitmap) = CropBitmaps.buildResult(filled, finalMask, w, h)
     val result = InpaintResult(
         patchBitmap = patch,
         maskBitmap = maskBitmap,
@@ -266,6 +331,7 @@ internal fun runInpaintCore(crop: Bitmap, bubble: DetectedBubble, forcedMethod: 
         carvedCorner = core.carvedCorner,
         dominantBg = core.dominantBg,
         core = core,
+        sampledInkColor = sampledInkColor,
     )
     return core to result
 }

@@ -189,6 +189,7 @@ class AnalyzeAndTranslateChapterTest {
         override fun observeByFolder(folderId: Long): Flow<List<ChapterEntity>> = flowOf(emptyList())
         override suspend fun getByFolder(folderId: Long): List<ChapterEntity> = emptyList()
         override suspend fun getById(id: Long): ChapterEntity? = null
+        override suspend fun getByStatuses(statuses: List<String>): List<ChapterEntity> = emptyList()
         override suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity? = null
         override suspend fun getByChapterUrl(chapterUrl: String): ChapterEntity? = null
         override fun observeChapterUrlsByManga(mangaUrl: String): Flow<List<String>> = flowOf(emptyList())

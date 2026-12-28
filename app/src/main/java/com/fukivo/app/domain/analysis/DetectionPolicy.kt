@@ -147,6 +147,30 @@ object DetectionPolicy {
         return if (total == 0) 0f else letters.toFloat() / total.toFloat()
     }
 
+    /** Yalnızca kısa alan adı/URL filigranı (örn. "Athreascans.com", "www.example.net"). */
+    private val WATERMARK_ONLY = Regex(
+        "^(?:https?://)?(?:www\\.)?" +
+            "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" +
+            "(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*" +
+            "\\.(?:com|net|org|io|xyz|to|gg|me|co|cc|tv|info|site|online)" +
+            "(?:/[^\\s]*)?$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Metin yalnızca kısa bir alan adı/URL filigranı mı? Normal diyalog
+     * cümleleri (içinde başka kelimeler/boşluk olan) eşleşmez.
+     */
+    fun isWatermarkOnlyText(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val normalized = text.trim()
+            .trimEnd('.', ',', ';', ':', '!', '?')
+            .replace(Regex("\\s*\\.\\s*"), ".")
+        if (normalized.isEmpty() || normalized.length > 64) return false
+        if (normalized.any { it.isWhitespace() }) return false
+        return WATERMARK_ONLY.matches(normalized)
+    }
+
     /** Yalnızca noktalama/sembol/boşluk içeren tepki metni mi? (örn. "...", "...?", "!!", "~") */
     fun isPunctuationOnly(text: String?): Boolean {
         if (text.isNullOrBlank()) return false

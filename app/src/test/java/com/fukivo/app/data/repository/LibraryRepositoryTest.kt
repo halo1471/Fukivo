@@ -236,6 +236,9 @@ class LibraryRepositoryTest {
 
         override suspend fun getById(id: Long): ChapterEntity? = chapters[id]
 
+        override suspend fun getByStatuses(statuses: List<String>): List<ChapterEntity> =
+            chapters.values.filter { it.status in statuses }
+
         override suspend fun getBySourceUrl(sourceUrl: String): ChapterEntity? =
             chapters.values.firstOrNull { it.sourceUrl == sourceUrl }
 

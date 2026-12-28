@@ -1,6 +1,8 @@
 package com.fukivo.app.domain.render
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,6 +136,45 @@ class BubbleTextStyleTest {
         val pixels = IntArray(64) { noise[it % noise.size] }
         val mask = BooleanArray(64) { true }
         assertEquals(null, BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg))
+    }
+
+    @Test
+    fun `beyaz baloncuk siyah harf ve sizan kirmizi arka plan cizgileri siyahi kirletmez`() {
+        val bg = argb(250, 250, 250)
+        val black = argb(15, 15, 15)
+        val red = argb(220, 60, 70)
+        // Maskeye sızan kırmızı arka plan çizgileri azınlıkta; siyah harf gövdeleri baskın.
+        val pixels = IntArray(100) { i -> if (i < 62) black else red }
+        val mask = BooleanArray(100) { true }
+        val sampled = BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg)
+        assertNull(sampled)
+        val (text, stroke) = BubbleTextStyle.analyze(bg, sampledInkColor = sampled)
+        assertEquals(BubbleTextStyle.DARK_TEXT, text)
+        assertNull(stroke)
+    }
+
+    @Test
+    fun `siyah altigen zeminde gercek kirmizi harfler kirmizi ve beyaz kontur korur`() {
+        val bg = argb(8, 8, 10)
+        val red = argb(230, 70, 75)
+        // Maskede yalnız kırmızı harf gövdeleri; siyah zemin maskeye girmez.
+        val pixels = IntArray(100) { i -> if (i < 36) red else bg }
+        val mask = BooleanArray(100) { i -> i < 36 }
+        val sampled = BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg)
+        assertNotNull(sampled)
+        val (text, stroke) = BubbleTextStyle.analyze(bg, sampledInkColor = sampled)
+        assertEquals(sampled, text)
+        assertEquals(BubbleTextStyle.WHITE, stroke)
+    }
+
+    @Test
+    fun `dagitik iki farkli doygun ton tek baskin murekkep sayilmaz`() {
+        val bg = argb(250, 250, 250)
+        val red = argb(220, 60, 70)
+        val blue = argb(50, 60, 220)
+        val pixels = IntArray(100) { i -> if (i < 50) red else blue }
+        val mask = BooleanArray(100) { true }
+        assertNull(BubbleTextStyle.sampleChromaticInkColor(pixels, mask, bg))
     }
 
     @Test

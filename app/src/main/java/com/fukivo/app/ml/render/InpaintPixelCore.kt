@@ -61,6 +61,8 @@ data class InpaintCoreResult(
     val bubbleRect: BubbleBox = BubbleBox(0, 0, 0, 0),
     /** Teşhis: duvar sayılan bileşen maskesi (yalnız gözlem; sahip çağıran). */
     val wallMask: BooleanArray? = null,
+    /** Yalnız harf glif gövdeleri (duvar ve zemin hariç); mürekkep rengi örneklemesi için. */
+    val letterGlyph: BooleanArray? = null,
     /** Teşhis: resolveMethod sayaçları (SOLID/TELEA kararı). */
     val nearCount: Int = 0,
     val midCount: Int = 0,
@@ -475,6 +477,7 @@ object InpaintPixelCore {
             isBubbleType = params.isBubbleType,
             bubbleRect = rect,
             wallMask = wallMask,
+            letterGlyph = letterGlyph,
             nearCount = methodCounters.near,
             midCount = methodCounters.mid,
             flatness = methodCounters.flatness,

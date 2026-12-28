@@ -100,11 +100,20 @@ class OpenCvInpainter @Inject constructor(
                         pixels, w, h,
                         CropBitmaps.paramsFor(bubble, forcedMethod, workRect),
                     )
+                    // Mürekkep rengi yalnız harf glif gövdesinden (kutu içi, duvar dışı)
+                    // örneklenir; maskeye sızan renkli arka plan çizgileri siyah harfi
+                    // yanlış renge boyamaz.
                     val sampledInkColor = BubbleTextStyle.sampleChromaticInkColor(
                         pixels,
-                        core.mask,
+                        glyphInkMask(core, w, h),
                         core.dominantBg,
                     )
+                    val bubbleType = bubble.effectiveType == BubbleType.BUBBLE
+                    val baseMask = if (bubbleType) {
+                        clampBubbleMask(core.mask, w, h, core.bubbleRect, core.wallMask)
+                    } else {
+                        core.mask
+                    }
                     val filled: IntArray
                     var resolvedMethod = core.method
                     var usedMask = core.mask
@@ -152,7 +161,13 @@ class OpenCvInpainter @Inject constructor(
                             width = w,
                             height = h,
                             isFreeTextOrSfx = isFreeTextOrSfx,
-                        )
+                        )?.let { mask ->
+                            if (bubbleType) {
+                                clampBubbleMask(mask, w, h, core.bubbleRect, core.wallMask)
+                            } else {
+                                mask
+                            }
+                        }
                     } else {
                         null
                     }
@@ -178,7 +193,7 @@ class OpenCvInpainter @Inject constructor(
                         filled = lamaPixels
                         resolvedMethod = CleanMethod.LAMA
                     } else if ((core.method == CleanMethod.TELEA || aiEligible) && ensureOpenCv()) {
-                        val teleaMask = aiMask ?: core.mask
+                        val teleaMask = aiMask ?: baseMask
                         val telea = inpaintTelea(workCrop, teleaMask, w, h)
                         if (telea != null) {
                             filled = telea
@@ -188,7 +203,7 @@ class OpenCvInpainter @Inject constructor(
                             resolvedMethod = CleanMethod.SOLID
                         }
                     } else {
-                        val solidMask = aiMask ?: core.mask
+                        val solidMask = aiMask ?: baseMask
                         filled = pixels.copyOf().also { fillSolid(it, solidMask, core.dominantBg) }
                         usedMask = solidMask
                         resolvedMethod = CleanMethod.SOLID

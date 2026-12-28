@@ -1,5 +1,7 @@
 package com.fukivo.app.ml.ocr
 
+import com.fukivo.app.domain.analysis.DetectionPolicy
+
 /**
  * OCR metin temizleyici. Ham metin her zaman `ocrRawText` alanında korunur;
  * bu sınıflandırılan/temizlenmiş metni üretir.
@@ -46,10 +48,14 @@ object OcrTextCleaner {
         // Ardışık 2-4 satırlık dilim kesişim blokları tekilleştirilir ([A,B,A,B,C] -> [A,B,C]).
         // Ardından kırpılmış önek tekrarları (Bongeuns / Bongeunsa-) tek satıra iner.
         val blockDeduped = collapsePrefixDuplicateLines(collapseRepeatedLineBlocks(deduped))
+        // Yalnız alan adı/URL filigranı olan satırlar her zaman elenir.
+        val afterWatermark = blockDeduped.filter { line ->
+            line.isBlank() || !DetectionPolicy.isWatermarkOnlyText(line)
+        }
         // Baskı iletişim satırları (telefon yer tutucu / e-posta) baloncuk
         // metniyle aynı kırpımda okunduysa elenir; metin kalmazsa dokunulmaz.
-        val contentLines = blockDeduped.filter { it.isNotBlank() }
-        val withoutContact = blockDeduped.filter { line ->
+        val contentLines = afterWatermark.filter { it.isNotBlank() }
+        val withoutContact = afterWatermark.filter { line ->
             line.isBlank() || !CONTACT_LINE.containsMatchIn(line)
         }
         val filtered = if (contentLines.size > 1 &&
@@ -57,7 +63,7 @@ object OcrTextCleaner {
         ) {
             withoutContact
         } else {
-            blockDeduped
+            afterWatermark
         }
         // Satırlara yayılan uzun token koşusu (bozuk kırpımda "çay, çay..."
         // döngüsü) satır bazlı temizlikten kaçar; birleşik metinde de ele.

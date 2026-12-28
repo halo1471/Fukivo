@@ -241,6 +241,18 @@ class DetectionPolicyTest {
     }
 
     @Test
+    fun `yalniz alan adi olan filigran metni yakalanir normal cumle korunur`() {
+        assertTrue(DetectionPolicy.isWatermarkOnlyText("Athreascans.com"))
+        assertTrue(DetectionPolicy.isWatermarkOnlyText("www.example.net"))
+        assertTrue(DetectionPolicy.isWatermarkOnlyText("https://scans.io/chapter-1"))
+        assertTrue(DetectionPolicy.isWatermarkOnlyText("Athreascans. com"))
+        assertFalse(DetectionPolicy.isWatermarkOnlyText("Hey, go to my site!"))
+        assertFalse(DetectionPolicy.isWatermarkOnlyText("Visit example.com today"))
+        assertFalse(DetectionPolicy.isWatermarkOnlyText("HELLO THERE"))
+        assertFalse(DetectionPolicy.isWatermarkOnlyText(null))
+    }
+
+    @Test
     fun `ipucu gruplama yakin satirlari birlestirir uzak lobu ayirir`() {
         val groups = DetectionPolicy.groupHintBoxes(
             listOf(

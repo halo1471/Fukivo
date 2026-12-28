@@ -1117,6 +1117,21 @@ private fun ChapterRow(
         queueEntry?.totalPages ?: 0
     }
     val workEngineLabel = if (koharuActive) "Koharu" else "Yerel"
+    val workHasLiveEntry = koharuActive || queueEntry != null
+    val workStatusText = localWorkStatusText(
+        engineLabel = workEngineLabel,
+        paused = workPaused,
+        percent = workPercent,
+        completedPages = workCompleted,
+        totalPages = workTotal,
+        hasLiveEntry = workHasLiveEntry,
+        chapterPageCount = chapter.pageCount,
+    )
+    val workResolvedTotal = when {
+        workTotal > 0 -> workTotal
+        !workHasLiveEntry && chapter.pageCount > 0 -> chapter.pageCount
+        else -> 0
+    }
     val workCancelling = koharuActive && koharuProgress?.isCancelling == true
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
@@ -1201,9 +1216,7 @@ private fun ChapterRow(
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
                         Text(
-                            text = "$workEngineLabel · " +
-                                (if (workPaused) "Duraklatıldı" else "%$workPercent") +
-                                " · $workCompleted/$workTotal",
+                            text = workStatusText,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (workPaused) {
                                 MaterialTheme.colorScheme.onTertiaryContainer
@@ -1213,12 +1226,20 @@ private fun ChapterRow(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { workPercent / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    )
+                    if (!workPaused && workResolvedTotal <= 0) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { workPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (workPaused) {
                             FilledTonalButton(

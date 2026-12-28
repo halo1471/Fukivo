@@ -11,6 +11,54 @@ import org.junit.Test
 class ChapterBadgeTest {
 
     @Test
+    fun `toplam sayfa bilinmeyen canli is hazirlaniyor gosterir`() {
+        assertEquals(
+            "Yerel · Hazırlanıyor…",
+            localWorkStatusText(
+                engineLabel = "Yerel",
+                paused = false,
+                percent = 0,
+                completedPages = 0,
+                totalPages = 0,
+                hasLiveEntry = true,
+                chapterPageCount = 41,
+            ),
+        )
+    }
+
+    @Test
+    fun `toplam sayfa yoksa gercek bolum sayfa sayisi kullanilir`() {
+        assertEquals(
+            "Yerel · %0 · 0/41",
+            localWorkStatusText(
+                engineLabel = "Yerel",
+                paused = false,
+                percent = 0,
+                completedPages = 0,
+                totalPages = 0,
+                hasLiveEntry = false,
+                chapterPageCount = 41,
+            ),
+        )
+    }
+
+    @Test
+    fun `bilinen ilerleme aynen gosterilir`() {
+        assertEquals(
+            "Yerel · %40 · 6/41",
+            localWorkStatusText(
+                engineLabel = "Yerel",
+                paused = false,
+                percent = 40,
+                completedPages = 6,
+                totalPages = 41,
+                hasLiveEntry = true,
+                chapterPageCount = 41,
+            ),
+        )
+    }
+
+    @Test
     fun `ham sayfa durumunda idle rozet olur`() {
         val badge = chapterBadge(ChapterStatus.RAW, null)
         assertTrue(badge != null)
