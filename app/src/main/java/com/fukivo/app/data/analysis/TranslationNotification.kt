@@ -28,8 +28,8 @@ data class TranslationNotificationState(
 /** Analiz/çeviri ön plan bildirimi ve sonuç bildirimi üretir. */
 object TranslationNotificationFactory {
     // Android eski kanalın önem/ses/görünürlük ayarlarını önbellekte tutar.
-    const val CHANNEL_ID = "translation_queue_v2"
-    const val LEGACY_CHANNEL_ID = "translation_queue"
+    const val CHANNEL_ID = "translation_queue_v3"
+    val LEGACY_CHANNEL_IDS = listOf("translation_queue_v2", "translation_queue")
     const val NOTIFICATION_ID = 4201
     const val RESULT_NOTIFICATION_ID = 4202
     private const val REQUEST_CANCEL = 4301
@@ -49,8 +49,10 @@ object TranslationNotificationFactory {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
-        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        LEGACY_CHANNEL_IDS.forEach { legacyId ->
+            if (manager.getNotificationChannel(legacyId) != null) {
+                manager.deleteNotificationChannel(legacyId)
+            }
         }
     }
 
@@ -64,8 +66,15 @@ object TranslationNotificationFactory {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val active = state.phase == TranslationNotificationPhase.RUNNING
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_fukivo)
+            .setSmallIcon(
+                if (active) {
+                    android.R.drawable.stat_sys_download
+                } else {
+                    R.drawable.ic_stat_fukivo
+                },
+            )
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -98,11 +107,7 @@ object TranslationNotificationFactory {
                     .setOngoing(true)
                     .setAutoCancel(false)
                     .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-                if (total > 0) {
-                    builder.setProgress(total, current, false)
-                } else {
-                    builder.setProgress(0, 0, true)
-                }
+                builder.setProgress(total, current, false)
                 builder.addAction(0, context.getString(R.string.capture_cancel), cancelIntent)
             }
 

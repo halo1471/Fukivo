@@ -16,8 +16,8 @@ import com.fukivo.app.domain.download.DownloadState
 /** İndirme ön plan bildirimi ve sonuç bildirimi üretir. */
 object DownloadNotificationFactory {
     // Android eski kanalın önem/ses/görünürlük ayarlarını önbellekte tutar.
-    const val CHANNEL_ID = "chapter_downloads_v2"
-    const val LEGACY_CHANNEL_ID = "chapter_downloads"
+    const val CHANNEL_ID = "chapter_downloads_v3"
+    val LEGACY_CHANNEL_IDS = listOf("chapter_downloads_v2", "chapter_downloads")
     const val NOTIFICATION_ID = 4101
     const val RESULT_NOTIFICATION_ID = 4104
     private const val REQUEST_CANCEL = 4102
@@ -39,8 +39,10 @@ object DownloadNotificationFactory {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
-        if (manager.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        LEGACY_CHANNEL_IDS.forEach { legacyId ->
+            if (manager.getNotificationChannel(legacyId) != null) {
+                manager.deleteNotificationChannel(legacyId)
+            }
         }
     }
 
@@ -58,7 +60,7 @@ object DownloadNotificationFactory {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(
                 if (running) {
-                    R.drawable.ic_stat_fukivo
+                    android.R.drawable.stat_sys_download
                 } else {
                     android.R.drawable.stat_sys_download_done
                 },
@@ -88,11 +90,11 @@ object DownloadNotificationFactory {
                 .setAutoCancel(false)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .addAction(0, context.getString(R.string.capture_cancel), cancelIntent)
-            if (state.total > 0) {
-                builder.setProgress(state.total, done.coerceIn(0, state.total), false)
-            } else {
-                builder.setProgress(0, 0, true)
-            }
+            builder.setProgress(
+                state.total.coerceAtLeast(0),
+                done.coerceIn(0, state.total.coerceAtLeast(0)),
+                false,
+            )
             return builder.build()
         }
 

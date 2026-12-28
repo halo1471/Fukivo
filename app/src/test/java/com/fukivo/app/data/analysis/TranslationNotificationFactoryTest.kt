@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,7 +52,7 @@ class TranslationNotificationFactoryTest {
         assertEquals(0, notification.flags and Notification.FLAG_AUTO_CANCEL)
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
         assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
-        assertStaticIcon(notification)
+        assertActiveIcon(notification)
         assertEquals("Baloncuk analizi / çeviri", title(notification))
         assertEquals("Çevriliyor · %40 (2/5) · Bölüm 1", text(notification))
         assertNotNull(notification.actions)
@@ -62,7 +61,7 @@ class TranslationNotificationFactoryTest {
     }
 
     @Test
-    fun `toplam bilinmiyorsa ilerleme belirsiz kalir`() {
+    fun `toplam bilinmiyorsa da determinate ilerleme ve iptal aksiyonu gosterir`() {
         val notification = build(
             TranslationNotificationState(
                 phase = TranslationNotificationPhase.RUNNING,
@@ -73,9 +72,11 @@ class TranslationNotificationFactoryTest {
             ),
         )
 
-        assertTrue(
+        assertFalse(
             notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false),
         )
+        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertActiveIcon(notification)
         assertEquals(1, notification.actions.size)
     }
 
@@ -130,19 +131,29 @@ class TranslationNotificationFactoryTest {
         assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
         assertTrue(notification.actions.isNullOrEmpty())
         assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
-        assertStaticIcon(notification)
+        assertTerminalIcon(notification)
     }
 
-    private fun assertStaticIcon(notification: Notification) {
+    private fun assertActiveIcon(notification: Notification) {
         val name = context.resources.getResourceEntryName(notification.smallIcon.resId)
-        assertNotEquals("stat_sys_download", name)
-        assertNotEquals("stat_sys_upload", name)
-        assertTrue(name == "ic_stat_fukivo" || name == "stat_sys_download_done")
+        assertEquals("stat_sys_download", name)
+    }
+
+    private fun assertTerminalIcon(notification: Notification) {
+        val name = context.resources.getResourceEntryName(notification.smallIcon.resId)
+        assertEquals("ic_stat_fukivo", name)
     }
 
     @Test
     fun `kanal kilit ekrani gorunurlugu public ve yeni kimlik kullanir`() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            android.app.NotificationChannel(
+                "translation_queue_v2",
+                "Eski v2 kanal",
+                NotificationManager.IMPORTANCE_MIN,
+            ),
+        )
         manager.createNotificationChannel(
             android.app.NotificationChannel(
                 "translation_queue",
@@ -153,13 +164,14 @@ class TranslationNotificationFactoryTest {
 
         TranslationNotificationFactory.ensureChannel(context)
 
-        assertEquals("translation_queue_v2", TranslationNotificationFactory.CHANNEL_ID)
+        assertEquals("translation_queue_v3", TranslationNotificationFactory.CHANNEL_ID)
         val channel = manager.getNotificationChannel(TranslationNotificationFactory.CHANNEL_ID)
         assertNotNull(channel)
         assertEquals(Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
         assertNull(channel.sound)
         assertFalse(channel.shouldVibrate())
+        assertNull(manager.getNotificationChannel("translation_queue_v2"))
         assertNull(manager.getNotificationChannel("translation_queue"))
     }
 

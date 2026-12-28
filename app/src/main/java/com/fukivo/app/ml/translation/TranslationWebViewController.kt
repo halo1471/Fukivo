@@ -29,6 +29,38 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 
+/**
+ * WebView timer'larının arka planda durdurulup durdurulamayacağını izler.
+ * Aktif çeviri varken `pauseTimers()` çağrılmaz; iş bitince uygulama arka
+ * plandaysa timer'lar durdurulur.
+ */
+internal class TranslationWebViewTimerGate {
+    private var inForeground = true
+    private var activeTranslations = 0
+
+    /** Arka plana geçişte timer'lar durdurulmalı mı? */
+    fun onBackgrounded(): Boolean {
+        inForeground = false
+        return activeTranslations == 0
+    }
+
+    fun onForegrounded() {
+        inForeground = true
+    }
+
+    fun beginTranslation() {
+        activeTranslations++
+    }
+
+    /** Çeviri bitişinde timer'lar durdurulmalı mı? */
+    fun endTranslation(): Boolean {
+        if (activeTranslations > 0) activeTranslations--
+        return activeTranslations == 0 && !inForeground
+    }
+
+    fun canReleaseIdle(): Boolean = activeTranslations == 0
+}
+
 /** Gizli WebView'in durumu; doğrulama gerektiğinde UI görünür katman açar. */
 data class TranslationWebViewState(
     val verificationRequired: Boolean = false,
@@ -62,6 +94,7 @@ class TranslationWebViewController @Inject constructor() {
     private val session = TranslationWebViewSession()
     private val flow = TranslationWebViewFlow(session)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val timerGate = TranslationWebViewTimerGate()
     private var idleJob: Job? = null
 
     @Volatile
@@ -88,14 +121,19 @@ class TranslationWebViewController @Inject constructor() {
 
     /**
      * Uygulama tamamen arka plana geçtiğinde (ON_STOP) çağrılır.
-     * `pauseTimers()` süreç genelini etkilediği için yalnızca bu durumda kullanılır.
+     * `pauseTimers()` süreç genelini etkilediği için yalnızca aktif çeviri
+     * yokken kullanılır; arka planda süren çeviri timer'ları açık tutar.
      */
     fun onAppBackgrounded() {
-        runCatching { webView?.pauseTimers() }
+        val shouldPause = timerGate.onBackgrounded()
+        runCatching {
+            if (shouldPause) webView?.pauseTimers() else webView?.resumeTimers()
+        }
     }
 
     /** Uygulama ön plana döndüğünde (ON_START) çağrılır. */
     fun onAppForegrounded() {
+        timerGate.onForegrounded()
         runCatching { webView?.resumeTimers() }
     }
 
@@ -167,45 +205,55 @@ class TranslationWebViewController @Inject constructor() {
         sourceLanguage: String,
         targetLanguage: String,
     ): String = withContext(Dispatchers.Main) {
-        mutex.withLock {
-            val view = webView ?: throw TranslationException(
-                TranslationErrorKind.BLOCKED,
-                "Çeviri WebView'i hazır değil. Uygulamayı yeniden başlatın.",
-            )
-            configure(view)
-            // Boşta onPause edilmiş örnek yeniden kullanıldığında sürdür.
-            runCatching { view.onResume() }
-            lastDiagnostics = null
-            try {
-                _state.value = TranslationWebViewState()
-                lastPageError = null
-                lastHttpError = null
-
-                TranslationWebViewRunner.run(
-                    attempt = {
-                        attempt(view, site, text, sourceLanguage, targetLanguage)
-                    },
-                    requestVerification = { detail ->
-                        _state.value = TranslationWebViewState(
-                            verificationRequired = true,
-                            message = detail,
-                        )
-                        val decision = CompletableDeferred<Boolean>()
-                        pendingVerification = decision
-                        val approved = withTimeoutOrNull(VERIFICATION_TIMEOUT_MS) {
-                            decision.await()
-                        } ?: false
-                        pendingVerification = null
-                        _state.value = TranslationWebViewState()
-                        approved
-                    },
+        timerGate.beginTranslation()
+        try {
+            mutex.withLock {
+                val view = webView ?: throw TranslationException(
+                    TranslationErrorKind.BLOCKED,
+                    "Çeviri WebView'i hazır değil. Uygulamayı yeniden başlatın.",
                 )
-            } catch (error: TranslationException) {
-                lastDiagnostics = runCatching { collectDiagnostics(view, site) }.getOrNull()
-                throw error
-            } finally {
-                pendingVerification = null
-                _state.value = TranslationWebViewState()
+                configure(view)
+                // Boşta onPause edilmiş örnek ve arka planda durdurulmuş timer'ları sürdür.
+                runCatching {
+                    view.resumeTimers()
+                    view.onResume()
+                }
+                lastDiagnostics = null
+                try {
+                    _state.value = TranslationWebViewState()
+                    lastPageError = null
+                    lastHttpError = null
+
+                    TranslationWebViewRunner.run(
+                        attempt = {
+                            attempt(view, site, text, sourceLanguage, targetLanguage)
+                        },
+                        requestVerification = { detail ->
+                            _state.value = TranslationWebViewState(
+                                verificationRequired = true,
+                                message = detail,
+                            )
+                            val decision = CompletableDeferred<Boolean>()
+                            pendingVerification = decision
+                            val approved = withTimeoutOrNull(VERIFICATION_TIMEOUT_MS) {
+                                decision.await()
+                            } ?: false
+                            pendingVerification = null
+                            _state.value = TranslationWebViewState()
+                            approved
+                        },
+                    )
+                } catch (error: TranslationException) {
+                    lastDiagnostics = runCatching { collectDiagnostics(view, site) }.getOrNull()
+                    throw error
+                } finally {
+                    pendingVerification = null
+                    _state.value = TranslationWebViewState()
+                }
+            }
+        } finally {
+            if (timerGate.endTranslation()) {
+                runCatching { webView?.pauseTimers() }
             }
         }
     }
@@ -270,7 +318,7 @@ class TranslationWebViewController @Inject constructor() {
         idleJob = scope.launch {
             while (isActive) {
                 delay(IDLE_CHECK_MS)
-                if (session.shouldRelease()) {
+                if (timerGate.canReleaseIdle() && session.shouldRelease()) {
                     // Boşta bırakma: yalnızca örnek bazlı onPause; pauseTimers
                     // süreç genelini (Yakala/Cloudflare dahil) dondurduğu için kullanılmaz.
                     runCatching { webView?.onPause() }

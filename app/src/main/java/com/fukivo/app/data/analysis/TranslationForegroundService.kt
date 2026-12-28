@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.fukivo.app.data.download.ForegroundTracker
+import com.fukivo.app.data.download.ServiceTerminalCleanup
 import com.fukivo.app.data.download.ServiceWakeLock
 import com.fukivo.app.domain.analysis.AnalysisProgress
 import dagger.hilt.android.AndroidEntryPoint
@@ -40,8 +41,22 @@ class TranslationForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var foregroundActive = false
-    private var finished = false
     private val wakeLock = ServiceWakeLock(this, "Fukivo:TranslationQueue")
+    private val finisher by lazy {
+        ServiceTerminalCleanup(
+            notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager,
+            activeNotificationId = TranslationNotificationFactory.NOTIFICATION_ID,
+            resultNotificationId = TranslationNotificationFactory.RESULT_NOTIFICATION_ID,
+            stopForeground = {
+                if (foregroundActive) {
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    foregroundActive = false
+                }
+            },
+            releaseLocks = { wakeLock.release() },
+            stopSelf = { stopSelf() },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -64,12 +79,10 @@ class TranslationForegroundService : Service() {
         scope.launch {
             try {
                 state.collect { current ->
-                    if (finished) return@collect
+                    if (finisher.isFinished) return@collect
                     if (current.phase == TranslationNotificationPhase.RUNNING) {
-                        if (current.stage.isNotBlank()) {
-                            // Aktif iş sürerken wake lock timeout'unu tazele.
-                            wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
-                        }
+                        // Aktif iş sürerken wake/wifi kilitlerini yenile.
+                        wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
                         val manager =
                             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                         runCatching {
@@ -104,13 +117,15 @@ class TranslationForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        if (foregroundActive) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-            foregroundActive = false
-        }
-        runCatching {
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID)
+        if (!finisher.isFinished) {
+            if (foregroundActive) {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                foregroundActive = false
+            }
+            runCatching {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID)
+            }
         }
         wakeLock.release()
         scope.cancel()
@@ -118,25 +133,10 @@ class TranslationForegroundService : Service() {
     }
 
     private fun finishWithResult(result: TranslationNotificationState?) {
-        if (finished) return
-        finished = true
-        wakeLock.release()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (foregroundActive) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            foregroundActive = false
-        }
+        if (finisher.isFinished) return
+        val resultNotification = result?.let { TranslationNotificationFactory.build(this, it) }
         // Sonuç bildirimi ayrı kimlikte; aktif bildirim her durumda açıkça kaldırılır.
-        runCatching { manager.cancel(TranslationNotificationFactory.NOTIFICATION_ID) }
-        if (result != null) {
-            runCatching {
-                manager.notify(
-                    TranslationNotificationFactory.RESULT_NOTIFICATION_ID,
-                    TranslationNotificationFactory.build(this, result),
-                )
-            }
-        }
-        stopSelf()
+        finisher.finish(resultNotification)
     }
 
     private fun startForegroundCompat(notification: Notification) {

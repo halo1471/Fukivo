@@ -1,12 +1,15 @@
 package com.fukivo.app.data.download
 
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.fukivo.app.domain.download.DownloadPhase
 import com.fukivo.app.domain.download.DownloadState
@@ -29,28 +32,35 @@ class ChapterDownloadService : Service() {
     lateinit var coordinator: DownloadCoordinator
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var finished = false
     private var cancelRequested = false
     private var lastChapterName = ""
     private val wakeLock = ServiceWakeLock(this, "Fukivo:ChapterDownload")
+    private val finisher by lazy {
+        ServiceTerminalCleanup(
+            notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager,
+            activeNotificationId = DownloadNotificationFactory.NOTIFICATION_ID,
+            resultNotificationId = DownloadNotificationFactory.RESULT_NOTIFICATION_ID,
+            stopForeground = { runCatching { stopForeground(STOP_FOREGROUND_REMOVE) } },
+            releaseLocks = { wakeLock.release() },
+            stopSelf = { stopSelf() },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
         DownloadNotificationFactory.ensureChannel(this)
         val current = coordinator.legacyState.value
         val initial = if (current.isActive) current else DownloadState()
-        startForeground(
-            DownloadNotificationFactory.NOTIFICATION_ID,
-            DownloadNotificationFactory.build(this, initial),
-        )
+        startForegroundCompat(DownloadNotificationFactory.build(this, initial))
         wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
 
         scope.launch {
             try {
                 coordinator.legacyState.collect { state ->
-                    if (finished) return@collect
-                    if (state.isActive || state.phase == DownloadPhase.PARTIAL) {
-                        // Aktif iş sürerken wake lock timeout'unu tazele.
+                    if (finisher.isFinished) return@collect
+                    val hasWork = coordinator.hasServiceWork()
+                    if (state.isActive || state.phase == DownloadPhase.PARTIAL || hasWork) {
+                        // Aktif iş sürerken wake/wifi kilitlerini yenile.
                         wakeLock.acquire(ServiceWakeLock.TIMEOUT_MS)
                     }
                     if (state.chapterName.isNotBlank()) lastChapterName = state.chapterName
@@ -65,7 +75,7 @@ class ChapterDownloadService : Service() {
                             )
                         }
                     }
-                    if (!coordinator.hasServiceWork()) {
+                    if (!hasWork) {
                         finish(state)
                     }
                 }
@@ -91,7 +101,7 @@ class ChapterDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        if (!finished) {
+        if (!finisher.isFinished) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             runCatching {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -104,10 +114,7 @@ class ChapterDownloadService : Service() {
     }
 
     private fun finish(state: DownloadState) {
-        if (finished) return
-        finished = true
-        wakeLock.release()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (finisher.isFinished) return
         val terminal = when {
             state.phase == DownloadPhase.DONE ||
                 state.phase == DownloadPhase.PARTIAL ||
@@ -121,18 +128,22 @@ class ChapterDownloadService : Service() {
 
             else -> null
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        val resultNotification = terminal?.let { DownloadNotificationFactory.build(this, it) }
         // Sonuç bildirimi ayrı kimlikte; aktif bildirim her durumda açıkça kaldırılır.
-        runCatching { manager.cancel(DownloadNotificationFactory.NOTIFICATION_ID) }
-        if (terminal != null) {
-            runCatching {
-                manager.notify(
-                    DownloadNotificationFactory.RESULT_NOTIFICATION_ID,
-                    DownloadNotificationFactory.build(this, terminal),
-                )
-            }
-        }
-        stopSelf()
+        finisher.finish(resultNotification)
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        ServiceCompat.startForeground(
+            this,
+            DownloadNotificationFactory.NOTIFICATION_ID,
+            notification,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            },
+        )
     }
 
     companion object {

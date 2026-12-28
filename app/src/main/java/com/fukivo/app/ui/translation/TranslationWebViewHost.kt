@@ -62,8 +62,8 @@ fun TranslationWebViewHost(
     val controller = viewModel.controller
     val verifying = state.verificationRequired
 
-    // pauseTimers() süreç genelini etkilediğinden yalnızca tam arka planda (ON_STOP)
-    // çağrılır; ön plana dönüşte (ON_START) sürdürülür.
+    // pauseTimers() süreç genelini etkiler; controller aktif çeviri yokken
+    // arka planda (ON_STOP) durdurur, ön planda (ON_START) sürdürür.
     val lifecycleOwner = LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
