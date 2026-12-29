@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.fukivo.app.R
 import com.fukivo.app.extension.HostEnvironment
 import com.fukivo.app.extension.cloudflare.CloudflareActivity
 import eu.kanade.tachiyomi.source.model.Filter
@@ -111,11 +113,12 @@ fun SourceBrowseScreen(
         if (result.resultCode == Activity.RESULT_OK) viewModel.retry()
     }
 
+    val cloudflareUnavailableMessage = stringResource(R.string.sourcebrowse_browser_verification_cannot_be_opened_for_this_s)
     val launchManualVerification: () -> Unit = {
         val url = viewModel.manualVerificationUrl()
         if (url == null) {
             scope.launch {
-                snackbarHostState.showSnackbar("Bu kaynakta tarayıcı doğrulaması açılamıyor.")
+                snackbarHostState.showSnackbar(cloudflareUnavailableMessage)
             }
         } else {
             manualVerifyLauncher.launch(
@@ -131,19 +134,19 @@ fun SourceBrowseScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(state.sourceName.ifBlank { "Kaynak" }) },
+                title = { Text(state.sourceName.ifBlank { stringResource(R.string.sourcebrowse_source) }) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Geri",
+                            contentDescription = stringResource(R.string.sourcebrowse_back),
                         )
                     }
                 },
                 actions = {
                     if (state.status == SourceBrowseStatus.READY) {
                         TextButton(onClick = { filterRequest = viewModel.currentFilters() }) {
-                            Text("Filtreler")
+                            Text(stringResource(R.string.sourcebrowse_filters))
                         }
                     }
                 },
@@ -159,7 +162,7 @@ fun SourceBrowseScreen(
             )
 
             SourceBrowseStatus.NOT_FOUND -> MessageContent(
-                message = "Kaynak bulunamadı.",
+                message = stringResource(R.string.sourcebrowse_source_not_found),
                 onBack = onBack,
                 onRetry = viewModel::refresh,
                 modifier = Modifier
@@ -168,7 +171,7 @@ fun SourceBrowseScreen(
             )
 
             SourceBrowseStatus.NOT_CATALOGUE -> MessageContent(
-                message = "Bu kaynak taramayı desteklemiyor.",
+                message = stringResource(R.string.sourcebrowse_this_source_does_not_support_browsing),
                 onBack = onBack,
                 onRetry = null,
                 modifier = Modifier
@@ -215,7 +218,7 @@ private fun LoadingContent(modifier: Modifier = Modifier) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
-            Text("Kaynak yükleniyor…", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.sourcebrowse_loading_source), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -235,9 +238,9 @@ private fun MessageContent(
             Text(message, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("Geri") }
+                OutlinedButton(onClick = onBack) { Text(stringResource(R.string.sourcebrowse_back)) }
                 if (onRetry != null) {
-                    Button(onClick = onRetry) { Text("Yenile") }
+                    Button(onClick = onRetry) { Text(stringResource(R.string.sourcebrowse_refresh)) }
                 }
             }
         }
@@ -279,7 +282,7 @@ private fun SourceBrowseContent(
                     onClick = { onSelectTab(tab) },
                     text = {
                         Text(
-                            text = tab.title,
+                            text = stringResource(tab.labelRes),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -363,13 +366,13 @@ private fun SearchRow(
             value = draft,
             onValueChange = onDraftChange,
             modifier = Modifier.weight(1f),
-            label = { Text("Ara") },
+            label = { Text(stringResource(R.string.sourcebrowse_search)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
         )
         Spacer(Modifier.width(8.dp))
-        Button(onClick = onSearch) { Text("Ara") }
+        Button(onClick = onSearch) { Text(stringResource(R.string.sourcebrowse_search)) }
     }
 }
 
@@ -482,15 +485,15 @@ private fun ErrorCard(
             )
             if (error.isCloudflare) {
                 Text(
-                    text = "Site doğrulama istiyor. Tarayıcıda doğrulayıp tekrar deneyin.",
+                    text = stringResource(R.string.sourcebrowse_the_site_requires_verification_verify_in_the_bro),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRetry) { Text("Tekrar dene") }
+                Button(onClick = onRetry) { Text(stringResource(R.string.sourcebrowse_retry)) }
                 if (error.isCloudflare) {
-                    OutlinedButton(onClick = onVerify) { Text("Tarayıcıda doğrula") }
+                    OutlinedButton(onClick = onVerify) { Text(stringResource(R.string.sourcebrowse_verify_in_browser)) }
                 }
             }
         }
@@ -524,7 +527,7 @@ private fun LoadingFooter() {
 @Composable
 private fun EmptyItem() {
     Text(
-        text = "Kaynakta sonuç bulunamadı.",
+        text = stringResource(R.string.sourcebrowse_no_results_found_in_this_source),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(24.dp),
@@ -550,18 +553,18 @@ private fun FilterSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Filtreler",
+                    text = stringResource(R.string.sourcebrowse_filters),
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onReset) { Text("Sıfırla") }
-                TextButton(onClick = { onApply(uiItems) }) { Text("Uygula") }
+                TextButton(onClick = onReset) { Text(stringResource(R.string.sourcebrowse_reset)) }
+                TextButton(onClick = { onApply(uiItems) }) { Text(stringResource(R.string.sourcebrowse_apply)) }
             }
             HorizontalDivider()
 
             if (rows.isEmpty()) {
                 Text(
-                    text = "Bu kaynakta filtre yok.",
+                    text = stringResource(R.string.sourcebrowse_this_source_has_no_filters),
                     modifier = Modifier.padding(16.dp),
                 )
             } else {
@@ -630,17 +633,17 @@ private fun FilterRowContent(
                 FilterChip(
                     selected = item.state == Filter.TriState.STATE_IGNORE,
                     onClick = { onChange(item.copy(state = Filter.TriState.STATE_IGNORE)) },
-                    label = { Text("Yoksay") },
+                    label = { Text(stringResource(R.string.sourcebrowse_ignore)) },
                 )
                 FilterChip(
                     selected = item.state == Filter.TriState.STATE_INCLUDE,
                     onClick = { onChange(item.copy(state = Filter.TriState.STATE_INCLUDE)) },
-                    label = { Text("Dahil") },
+                    label = { Text(stringResource(R.string.sourcebrowse_include)) },
                 )
                 FilterChip(
                     selected = item.state == Filter.TriState.STATE_EXCLUDE,
                     onClick = { onChange(item.copy(state = Filter.TriState.STATE_EXCLUDE)) },
-                    label = { Text("Hariç") },
+                    label = { Text(stringResource(R.string.sourcebrowse_exclude)) },
                 )
             }
         }
@@ -669,12 +672,12 @@ private fun FilterRowContent(
                 FilterChip(
                     selected = item.ascending,
                     onClick = { onChange(item.copy(ascending = true)) },
-                    label = { Text("Artan") },
+                    label = { Text(stringResource(R.string.sourcebrowse_ascending)) },
                 )
                 FilterChip(
                     selected = !item.ascending,
                     onClick = { onChange(item.copy(ascending = false)) },
-                    label = { Text("Azalan") },
+                    label = { Text(stringResource(R.string.sourcebrowse_descending)) },
                 )
             }
         }
@@ -705,7 +708,7 @@ private fun DropdownField(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = selectedIndex?.let { values.getOrNull(it) } ?: "Seçilmedi",
+                    text = selectedIndex?.let { values.getOrNull(it) } ?: stringResource(R.string.sourcebrowse_not_selected),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -716,7 +719,7 @@ private fun DropdownField(
             ) {
                 values.forEachIndexed { index, value ->
                     DropdownMenuItem(
-                        text = { Text(value.ifBlank { "(boş)" }) },
+                        text = { Text(value.ifBlank { stringResource(R.string.sourcebrowse_empty) }) },
                         onClick = {
                             expanded = false
                             onSelect(index)

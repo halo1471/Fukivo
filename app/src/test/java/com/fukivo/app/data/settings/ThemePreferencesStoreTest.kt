@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.fukivo.app.domain.settings.AppLanguage
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
@@ -97,6 +98,18 @@ class ThemePreferencesStoreTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `uygulama dili roundtrip ve varsayilan sistem`() = runBlocking {
+        assertEquals(AppLanguage.SYSTEM, store.appLanguage.first())
+        for (language in AppLanguage.OPTIONS) {
+            store.saveAppLanguage(language)
+            assertEquals(language, store.appLanguage.first())
+        }
+        assertEquals(AppLanguage.EN, AppLanguage.fromStorage("en"))
+        assertEquals(AppLanguage.TR, AppLanguage.fromStorage("tr"))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromStorage("unknown"))
     }
 
     @Test

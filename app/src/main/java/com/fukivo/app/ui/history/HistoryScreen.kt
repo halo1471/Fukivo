@@ -42,11 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fukivo.app.R
 import com.fukivo.app.domain.history.HistoryGrouping
 import com.fukivo.app.domain.model.LibraryUpdate
 import com.fukivo.app.domain.model.ReadingHistory
@@ -72,6 +74,7 @@ fun HistoryScreen(
     }
     var confirmClear by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val extensionNotInstalledMessage = stringResource(R.string.history_source_extension_is_not_installed)
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -86,7 +89,7 @@ fun HistoryScreen(
         topBar = {
             Column {
                 ModernTabBar(
-                    tabs = listOf("Geçmiş", "Güncellemeler"),
+                    tabs = listOf(stringResource(R.string.history_history), stringResource(R.string.history_updates)),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
                 )
@@ -98,7 +101,7 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Okuma geçmişi",
+                            text = stringResource(R.string.history_reading_history),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -106,7 +109,7 @@ fun HistoryScreen(
                             enabled = state.history.isNotEmpty(),
                             onClick = { confirmClear = true },
                         ) {
-                            Text("Temizle", color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.history_clear), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 } else {
@@ -117,7 +120,7 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Yeni bölümler",
+                            text = stringResource(R.string.history_new_chapters),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -143,7 +146,7 @@ fun HistoryScreen(
                                         .size(18.dp),
                                 )
                             }
-                            Text("Şimdi güncelle")
+                            Text(stringResource(R.string.history_update_now))
                         }
                     }
                 }
@@ -160,7 +163,7 @@ fun HistoryScreen(
                     } else {
                         val request = viewModel.buildStreamRequest(entry)
                         if (request == null) {
-                            viewModel.showMessage("Kaynak eklentisi kurulu değil")
+                            viewModel.showMessage(extensionNotInstalledMessage)
                         } else {
                             onOpenStream(request)
                         }
@@ -184,18 +187,18 @@ fun HistoryScreen(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Geçmişi temizle") },
-            text = { Text("Yalnızca okuma geçmişi silinir; indirilen dosyalar korunur.") },
+            title = { Text(stringResource(R.string.history_clear_history)) },
+            text = { Text(stringResource(R.string.history_only_reading_history_is_deleted_downloaded_files)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
                     viewModel.clearHistory()
                 }) {
-                    Text("Temizle", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.history_clear), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("İptal") }
+                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.history_cancel)) }
             },
         )
     }
@@ -212,9 +215,9 @@ private fun HistoryList(
     if (entries.isEmpty()) {
         ModernEmptyState(
             icon = Icons.AutoMirrored.Filled.List,
-            title = "Henüz okuma geçmişi yok",
-            description = "Okuduğunuz bölümler burada listelenir.",
-            actionLabel = "Güncellemelere bak",
+            title = stringResource(R.string.history_no_reading_history_yet),
+            description = stringResource(R.string.history_chapters_you_have_read_are_listed_here),
+            actionLabel = stringResource(R.string.history_view_updates),
             onAction = onShowUpdates,
             modifier = modifier,
         )
@@ -229,7 +232,7 @@ private fun HistoryList(
         groups.forEach { group ->
             item(key = "history-${group.label}") {
                 Text(
-                    text = group.label,
+                    text = localizedDayLabel(group.label),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -292,17 +295,20 @@ private fun HistoryRow(
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
-                    contentDescription = "Geçmişten sil",
+                    contentDescription = stringResource(R.string.history_remove_from_history),
                 )
             }
         }
     }
 }
 
+@Composable
 private fun progressText(entry: ReadingHistory): String {
     val pages = if (entry.pageCount > 0) entry.pageCount else 0
     val page = (entry.lastPageIndex + 1).coerceAtLeast(1)
-    val suffix = if (entry.isLocal) "indirilen" else "stream"
+    val suffix = stringResource(
+        if (entry.isLocal) R.string.history_downloaded else R.string.history_stream,
+    )
     return if (pages > 0) "$page / $pages · $suffix" else suffix
 }
 
@@ -317,9 +323,9 @@ private fun UpdatesList(
     if (updates.isEmpty()) {
         ModernEmptyState(
             icon = Icons.Filled.Refresh,
-            title = "Yeni bölüm yok",
-            description = "Takip edilen serilerde yeni bölümler burada görünür.",
-            actionLabel = "Şimdi güncelle",
+            title = stringResource(R.string.history_no_new_chapters),
+            description = stringResource(R.string.history_new_chapters_from_tracked_series_appear_here),
+            actionLabel = stringResource(R.string.history_update_now),
             onAction = onRefresh,
             modifier = modifier,
         )
@@ -336,7 +342,7 @@ private fun UpdatesList(
         grouped.forEach { (label, dayUpdates) ->
             item(key = "updates-$label") {
                 Text(
-                    text = label,
+                    text = localizedDayLabel(label),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -388,8 +394,8 @@ private fun UpdatesList(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = { onDownload(update) }) { Text("İndir") }
-                            TextButton(onClick = { onOpen(update) }) { Text("Aç") }
+                            TextButton(onClick = { onDownload(update) }) { Text(stringResource(R.string.history_download)) }
+                            TextButton(onClick = { onOpen(update) }) { Text(stringResource(R.string.history_open)) }
                         }
                     }
                 }
@@ -403,4 +409,11 @@ private fun dayLabel(timestamp: Long): String {
     val day = Instant.ofEpochMilli(timestamp).atZone(zone).toLocalDate()
     val today = Instant.now().atZone(zone).toLocalDate()
     return HistoryGrouping.dayLabel(day, today)
+}
+
+@Composable
+private fun localizedDayLabel(label: String): String = when (label) {
+    "Bugün" -> stringResource(R.string.history_today)
+    "Dün" -> stringResource(R.string.history_yesterday)
+    else -> label
 }

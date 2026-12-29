@@ -3,7 +3,6 @@ package com.fukivo.app.ui.reader
 import com.fukivo.app.domain.translation.EngineProfile
 import com.fukivo.app.domain.translation.TranslationEngineType
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderTranslateConfirmTest {
@@ -13,21 +12,34 @@ class ReaderTranslateConfirmTest {
 
     @Test
     fun `onay etiketi her zaman telefon ici aktif motordur`() {
-        assertEquals("Telefon içi çeviri · OpenAI", translateConfirmEngineLabel("OpenAI"))
-        assertEquals("Telefon içi çeviri · Gemini", translateConfirmEngineLabel("Gemini"))
+        val format = "Telefon içi çeviri · %1\$s"
+        assertEquals(
+            "Telefon içi çeviri · OpenAI",
+            translateConfirmEngineLabel("Telefon içi çeviri", "OpenAI", format),
+        )
+        assertEquals(
+            "Telefon içi çeviri · Gemini",
+            translateConfirmEngineLabel("Telefon içi çeviri", "Gemini", format),
+        )
     }
 
     @Test
     fun `aktif motor adi yoksa telefon ici ceviri yazar`() {
-        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel(null))
-        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel(" "))
+        val format = "Telefon içi çeviri · %1\$s"
+        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel("Telefon içi çeviri", null, format))
+        assertEquals("Telefon içi çeviri", translateConfirmEngineLabel("Telefon içi çeviri", " ", format))
     }
 
     @Test
-    fun `onay metni kapsam ve motoru birlikte gosterir`() {
-        val message = translateConfirmMessage("Telefon içi çeviri · OpenAI")
-        assertTrue(message.contains("Aktif sayfa"))
-        assertTrue(message.contains("Telefon içi çeviri · OpenAI"))
+    fun `onay etiketi yerellestirilmis formatla uretilir`() {
+        assertEquals(
+            "On-device translation · OpenAI",
+            translateConfirmEngineLabel(
+                "On-device translation",
+                "OpenAI",
+                "On-device translation · %1\$s",
+            ),
+        )
     }
 
     @Test

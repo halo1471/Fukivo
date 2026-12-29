@@ -42,12 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fukivo.app.R
 import com.fukivo.app.extension.ExtensionLanguages
 import com.fukivo.app.ui.components.ModernEmptyState
 import com.fukivo.app.ui.components.ModernIconBadge
@@ -105,7 +107,7 @@ fun SourcesScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("Kaynaklar") },
+                title = { Text(stringResource(R.string.sources_sources)) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                 ),
@@ -123,7 +125,7 @@ fun SourcesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                label = { Text("Kaynak ara") },
+                label = { Text(stringResource(R.string.sources_search_sources)) },
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -147,7 +149,7 @@ fun SourcesScreen(
                     FilterChip(
                         selected = favoritesOnly,
                         onClick = { favoritesOnly = !favoritesOnly },
-                        label = { Text("Favoriler") },
+                        label = { Text(stringResource(R.string.sources_favorites)) },
                     )
                     Spacer(Modifier.weight(1f))
                     Text("NSFW", style = MaterialTheme.typography.labelLarge)
@@ -166,7 +168,7 @@ fun SourcesScreen(
                     FilterChip(
                         selected = content.selectedLanguage == null,
                         onClick = { viewModel.setLanguageFilter(null) },
-                        label = { Text("Tümü") },
+                        label = { Text(stringResource(R.string.sources_all)) },
                     )
                     content.availableLanguages.forEach { language ->
                         FilterChip(
@@ -180,7 +182,7 @@ fun SourcesScreen(
 
             if (content.isEmpty && content.hiddenByNsfw > 0) {
                 Text(
-                    text = "${content.hiddenByNsfw} kaynak NSFW olduğu için gizli",
+                    text = stringResource(R.string.sources_hidden_nsfw, content.hiddenByNsfw),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -191,9 +193,9 @@ fun SourcesScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            if (error != null) {
+            error?.let { errorText ->
                 Text(
-                    text = "Hata: $error",
+                    text = stringResource(R.string.sources_error, errorText),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -204,13 +206,13 @@ fun SourcesScreen(
             if (content.isEmpty && !loading) {
                 ModernEmptyState(
                     icon = Icons.Rounded.Search,
-                    title = "Kaynak bulunamadı",
+                    title = stringResource(R.string.sources_no_sources_found),
                     description = if (hasActiveFilters) {
-                        "Arama veya filtreleri değiştirin."
+                        stringResource(R.string.sources_change_your_search_or_filters)
                     } else {
-                        "Kurulu eklentilerin kaynakları burada görünür."
+                        stringResource(R.string.sources_sources_from_installed_extensions_appear_here)
                     },
-                    actionLabel = if (hasActiveFilters) "Filtreleri temizle" else null,
+                    actionLabel = if (hasActiveFilters) stringResource(R.string.sources_clear_filters) else null,
                     onAction = if (hasActiveFilters) {
                         {
                             query = ""
@@ -294,11 +296,16 @@ private fun SourceRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val favoriteDescription = if (isFavorite) {
+                stringResource(R.string.sources_remove_from_favorites)
+            } else {
+                stringResource(R.string.sources_add_to_favorites)
+            }
             TextButton(
                 onClick = onToggleFavorite,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.semantics {
-                    contentDescription = if (isFavorite) "Favoriden çıkar" else "Favorilere ekle"
+                    contentDescription = favoriteDescription
                 },
             ) {
                 Text(
@@ -316,8 +323,11 @@ private fun SourceRow(
 }
 
 /** Dil kodu icin okunabilir etiket; bilinmeyen kod oldugu gibi gosterilir. */
+@Composable
 private fun languageLabel(language: String): String {
-    if (language == ExtensionLanguages.ALL) return "Tüm diller (all)"
+    if (language == ExtensionLanguages.ALL) {
+        return stringResource(R.string.sources_all_languages)
+    }
 
     val display = runCatching { Locale.forLanguageTag(language).displayLanguage }.getOrNull()
     return if (display.isNullOrBlank() || display.equals(language, ignoreCase = true)) {

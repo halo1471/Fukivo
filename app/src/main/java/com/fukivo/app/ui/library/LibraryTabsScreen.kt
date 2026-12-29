@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,13 +40,13 @@ internal fun DownloadsBadgeIcon(count: Int, onClick: () -> Unit) {
                 BadgedBox(badge = { Badge { Text(count.toString()) } }) {
                     Icon(
                         painter = downloadPainter,
-                        contentDescription = "İndirmeler",
+                        contentDescription = stringResource(R.string.library_tabs_downloads),
                     )
                 }
             } else {
                 Icon(
                     painter = downloadPainter,
-                    contentDescription = "İndirmeler",
+                    contentDescription = stringResource(R.string.library_tabs_downloads),
                 )
             }
         }
@@ -70,7 +71,10 @@ fun LibraryScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         ModernTabBar(
-            tabs = listOf("Takip edilenler", "İndirilenler"),
+            tabs = listOf(
+                stringResource(R.string.library_tabs_tracked),
+                stringResource(R.string.library_tabs_downloaded),
+            ),
             selectedIndex = selectedTab,
             onSelect = trackedViewModel::selectTab,
         )

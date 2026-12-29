@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fukivo.app.R
+import com.fukivo.app.extension.ExtensionContentWarning
 import com.fukivo.app.extension.ExtensionFailureReason
 import com.fukivo.app.extension.ExtensionLanguages
 import com.fukivo.app.extension.ExtensionTrustStatus
@@ -186,7 +187,7 @@ fun ExtensionsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Uzantılar") },
+                title = { Text(stringResource(R.string.extensions_extensions)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -200,22 +201,29 @@ fun ExtensionsScreen(
                         TextButton(
                             onClick = viewModel::cancelSelection,
                             enabled = !uninstallState.running,
-                        ) { Text("İptal") }
+                        ) { Text(stringResource(R.string.extensions_cancel)) }
                         TextButton(
                             onClick = viewModel::selectAllInstalled,
                             enabled = !uninstallState.running,
-                        ) { Text("Tümünü seç") }
+                        ) { Text(stringResource(R.string.extensions_select_all)) }
                         Button(
                             onClick = { multiRemoveConfirm = true },
                             enabled = uninstallState.selectedPkgNames.isNotEmpty() && !uninstallState.running,
-                        ) { Text("Seçilenleri kaldır (${uninstallState.selectedPkgNames.size})") }
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.extensions_selected_remove_count,
+                                    uninstallState.selectedPkgNames.size,
+                                ),
+                            )
+                        }
                     } else {
                         TextButton(
                             onClick = viewModel::startSelection,
                             enabled = !uninstallState.running && extensions.isNotEmpty(),
-                        ) { Text("Seç") }
-                        TextButton(onClick = viewModel::refresh, enabled = !uninstallState.running) { Text("Yenile") }
-                        TextButton(onClick = onOpenStore, enabled = !uninstallState.running) { Text("Mağaza") }
+                        ) { Text(stringResource(R.string.extensions_select)) }
+                        TextButton(onClick = viewModel::refresh, enabled = !uninstallState.running) { Text(stringResource(R.string.extensions_refresh)) }
+                        TextButton(onClick = onOpenStore, enabled = !uninstallState.running) { Text(stringResource(R.string.extensions_store)) }
                     }
                 },
             )
@@ -235,7 +243,7 @@ fun ExtensionsScreen(
             if (error != null) {
                 item {
                     Text(
-                        text = "Hata: $error",
+                        text = stringResource(R.string.extensions_error, error ?: ""),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -243,20 +251,20 @@ fun ExtensionsScreen(
 
             if (!loading && extensions.isEmpty()) {
                 item {
-                    Text("Kurulu uzantı bulunamadı. Uzantı Mağazası'ndan bir uzantı kurun.")
+                    Text(stringResource(R.string.extensions_no_installed_extensions_found_install_an_extensi))
                 }
             }
 
             item(key = "extension-update-check") {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = updateViewModel::checkForUpdates, enabled = !updateChecking && !updateRunning) {
-                        Text("Güncellemeleri denetle")
+                        Text(stringResource(R.string.extensions_check_for_updates))
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = lastCheckedAt?.let {
                             java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
-                        } ?: "Henüz denenmedi",
+                        } ?: stringResource(R.string.extensions_not_checked_yet),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -269,11 +277,14 @@ fun ExtensionsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Güncellemeler (${pendingUpdates.size})", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.extensions_updates_count, pendingUpdates.size),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
                             Button(
                                 onClick = updateViewModel::updateAll,
                                 enabled = !updateRunning && !updateChecking,
-                            ) { Text("Tümünü güncelle") }
+                            ) { Text(stringResource(R.string.extensions_update_all)) }
                         }
                     }
                 }
@@ -296,7 +307,15 @@ fun ExtensionsScreen(
                                     progress = { progressFraction },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Text(updateProgress.label.ifBlank { "0/${updateProgress.total}" })
+                                Text(
+                                    updateProgress.label.ifBlank {
+                                        stringResource(
+                                            R.string.extensions_progress_fraction,
+                                            0,
+                                            updateProgress.total,
+                                        )
+                                    },
+                                )
                             }
                             updateSummary?.let { summary ->
                                 Text(summary.userMessage())
@@ -353,11 +372,9 @@ fun ExtensionsScreen(
         val displayName = extension?.name ?: pkgName
         AlertDialog(
             onDismissRequest = { if (!uninstallState.running) pendingRemovePkgName = null },
-            title = { Text("Eklenti kaldırılsın mı?") },
+            title = { Text(stringResource(R.string.extensions_remove_extension)) },
             text = {
-                Text(
-                    "$displayName kaldırılacak. İndirilen bölümler, sayfalar, Room kayıtları ve disk dosyaları korunacak.",
-                )
+                Text(stringResource(R.string.extensions_remove_one_message, displayName))
             },
             confirmButton = {
                 Button(
@@ -366,11 +383,11 @@ fun ExtensionsScreen(
                         viewModel.removeOne(pkgName, requestSystemUninstall)
                     },
                     enabled = !uninstallState.running,
-                ) { Text("Kaldır") }
+                ) { Text(stringResource(R.string.extensions_remove)) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemovePkgName = null }, enabled = !uninstallState.running) {
-                    Text("İptal")
+                    Text(stringResource(R.string.extensions_cancel))
                 }
             },
         )
@@ -380,12 +397,9 @@ fun ExtensionsScreen(
         val count = uninstallState.selectedPkgNames.size
         AlertDialog(
             onDismissRequest = { if (!uninstallState.running) multiRemoveConfirm = false },
-            title = { Text("Seçilenleri kaldır ($count)") },
+            title = { Text(stringResource(R.string.extensions_remove_many_title, count)) },
             text = {
-                Text(
-                    "$count eklenti kaldırılacak. Her paket için sistem kaldırma onayı sırayla açılır; " +
-                        "iptal/reddedilen paket atlanıp sıradakine geçilir. İndirilen veriler korunur.",
-                )
+                Text(stringResource(R.string.extensions_remove_many_message, count))
             },
             confirmButton = {
                 Button(
@@ -394,11 +408,11 @@ fun ExtensionsScreen(
                         viewModel.removeSelected(requestSystemUninstall)
                     },
                     enabled = count > 0 && !uninstallState.running,
-                ) { Text("Kaldır") }
+                ) { Text(stringResource(R.string.extensions_remove)) }
             },
             dismissButton = {
                 TextButton(onClick = { multiRemoveConfirm = false }, enabled = !uninstallState.running) {
-                    Text("İptal")
+                    Text(stringResource(R.string.extensions_cancel))
                 }
             },
         )
@@ -446,6 +460,13 @@ private fun ExtensionCard(
     val sharedTrusted = sharedTrustedSigningKey(extension, trustedSignatures)
     val sharedNames = sharedInstalled.map { it.name.ifBlank { it.pkgName } }
     val sharedAnything = sharedNames.isNotEmpty() || sharedStore || sharedTrusted
+    val contentWarningLabel = stringResource(
+        when (extension.contentWarning) {
+            ExtensionContentWarning.SAFE -> R.string.extensions_safe
+            ExtensionContentWarning.MIXED -> R.string.extensions_mixed
+            ExtensionContentWarning.NSFW -> R.string.extensions_nsfw
+        },
+    )
 
     val languages = remember(extension.sources) {
         ExtensionLanguages.languagesOf(extension.sources)
@@ -493,35 +514,39 @@ private fun ExtensionCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = extension.name, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "v${extension.versionName} - ${extension.sources.size} kaynak",
+                        text = stringResource(
+                            R.string.extensions_version_sources,
+                            extension.versionName,
+                            extension.sources.size,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (!selectionMode) {
                     Text(
-                        text = if (expanded) "Kapat" else "Aç",
+                        text = if (expanded) stringResource(R.string.extensions_close) else stringResource(R.string.extensions_open),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Box {
                         IconButton(onClick = { menuOpen = true }, enabled = actionsEnabled) {
-                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Ayrıntılar ve kaldırma")
+                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = stringResource(R.string.extensions_details_and_removal))
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Ayrıntılar") },
+                                text = { Text(stringResource(R.string.extensions_details)) },
                                 onClick = { menuOpen = false; showDetails = true },
                             )
                             if (extension.signatureHash != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Güvenilir imzayı sil") },
+                                    text = { Text(stringResource(R.string.extensions_delete_trusted_signature)) },
                                     onClick = { menuOpen = false; showRevokeConfirm = true },
                                     enabled = actionsEnabled,
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Kaldır", color = MaterialTheme.colorScheme.error) },
+                                text = { Text(stringResource(R.string.extensions_remove), color = MaterialTheme.colorScheme.error) },
                                 onClick = { menuOpen = false; onUninstall() },
                                 enabled = actionsEnabled,
                             )
@@ -545,25 +570,34 @@ private fun ExtensionCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "${extension.pkgName} - lib ${extension.libVersionText} - " +
-                            extensionContentWarningLabel(extension.contentWarning),
+                        text = stringResource(
+                            R.string.extensions_pkg_lib_warning,
+                            extension.pkgName,
+                            extension.libVersionText,
+                            contentWarningLabel,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     if (update != null) {
                         Text(
-                            text = "v${update.currentVersionName} (${update.currentVersionCode}) -> " +
-                                "v${update.newVersionName} (${update.newVersionCode})",
+                            text = stringResource(
+                                R.string.extensions_update_version_pair,
+                                update.currentVersionName,
+                                update.currentVersionCode,
+                                update.newVersionName,
+                                update.newVersionCode,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Button(onClick = { onUpdate(update) }, enabled = actionsEnabled) { Text("Güncelle") }
+                        Button(onClick = { onUpdate(update) }, enabled = actionsEnabled) { Text(stringResource(R.string.extensions_update)) }
                     }
 
                     if (extension.failureReason == ExtensionFailureReason.UNTRUSTED &&
                         extension.signatureHash != null
                     ) {
-                        Text("İmza SHA-256:")
+                        Text(stringResource(R.string.extensions_signature_sha_256))
                         SelectionContainer {
                             Text(
                                 text = extension.signatureHash,
@@ -571,7 +605,7 @@ private fun ExtensionCard(
                             )
                         }
                         Button(onClick = { onTrust(extension.signatureHash) }) {
-                            Text("Güven ve Yükle")
+                            Text(stringResource(R.string.extensions_trust_and_load))
                         }
                     }
 
@@ -603,13 +637,19 @@ private fun ExtensionCard(
 
                         HorizontalDivider()
                         Text(
-                            text = "Kaynaklar (${visibleSources.size}/${extension.sources.size})",
+                            text = stringResource(
+                                R.string.extensions_sources_count,
+                                visibleSources.size,
+                                extension.sources.size,
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (visibleSources.size != extension.sources.size) {
                             Text(
-                                text = "Dil filtresi nedeniyle gizlenen kaynak: " +
-                                    (extension.sources.size - visibleSources.size),
+                                text = stringResource(
+                                    R.string.extensions_hidden_by_language,
+                                    extension.sources.size - visibleSources.size,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -644,17 +684,23 @@ private fun ExtensionCard(
 
     if (showRevokeConfirm && extension.signatureHash != null) {
         val signature = extension.signatureHash
+        val sharedSignatureMessage = stringResource(
+            R.string.extensions_shared_signature,
+            sharedNames.joinToString(", "),
+        )
+        val sharedStoreMessage = stringResource(R.string.extensions_shared_store_manual)
+        val revokeMessage = stringResource(R.string.extensions_revoke_message)
         val sharedMessage = buildList {
-            if (sharedNames.isNotEmpty()) add("Aynı imza başka kurulu eklentilerde de paylaşılıyor: ${sharedNames.joinToString(", ")}")
-            if (sharedStore || sharedTrusted) add("Bu imza paylaşılan mağaza/manuel güven kaydıyla eşleşiyor")
+            if (sharedNames.isNotEmpty()) add(sharedSignatureMessage)
+            if (sharedStore || sharedTrusted) add(sharedStoreMessage)
         }.joinToString(". ")
         AlertDialog(
             onDismissRequest = { showRevokeConfirm = false },
-            title = { Text("Güvenilir imza silinsin mi?") },
+            title = { Text(stringResource(R.string.extensions_delete_trusted_signature_2)) },
             text = {
                 Text(
                     buildString {
-                        append("Bu imzanın kayıtlı güveni silinecek; eklenti onaysız duruma düşecek. Paket kaldırılmayacak.")
+                        append(revokeMessage)
                         if (sharedAnything) {
                             append("\n\n")
                             append(sharedMessage)
@@ -669,9 +715,9 @@ private fun ExtensionCard(
                         showRevokeConfirm = false
                         onRevokeTrustedSignature(signature)
                     },
-                ) { Text("Sil") }
+                ) { Text(stringResource(R.string.extensions_delete)) }
             },
-            dismissButton = { TextButton(onClick = { showRevokeConfirm = false }) { Text("İptal") } },
+            dismissButton = { TextButton(onClick = { showRevokeConfirm = false }) { Text(stringResource(R.string.extensions_cancel)) } },
         )
     }
 }
@@ -687,62 +733,67 @@ private fun ExtensionDetailsDialog(
     var actionError by remember(extension.pkgName) { mutableStateOf<String?>(null) }
 
     val trustLabel = when (trustStatus) {
-        ExtensionTrustStatus.TRUSTED -> "Güvenilen imza"
-        ExtensionTrustStatus.UNTRUSTED -> "Güvenilmemiş imza"
-        ExtensionTrustStatus.UNSIGNED -> "İmzasız"
-        ExtensionTrustStatus.UNKNOWN -> "Bilinmiyor"
-        ExtensionTrustStatus.NOT_AVAILABLE -> "Kullanılamıyor"
+        ExtensionTrustStatus.TRUSTED -> stringResource(R.string.extensions_trusted_signature)
+        ExtensionTrustStatus.UNTRUSTED -> stringResource(R.string.extensions_untrusted_signature)
+        ExtensionTrustStatus.UNSIGNED -> stringResource(R.string.extensions_unsigned)
+        ExtensionTrustStatus.UNKNOWN -> stringResource(R.string.extensions_unknown)
+        ExtensionTrustStatus.NOT_AVAILABLE -> stringResource(R.string.extensions_not_available)
     }
     val signature = extension.signatureHash
     val sourceDetails = extensionSourceDetails(extension)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Eklenti ayrıntıları") },
+        title = { Text(stringResource(R.string.extensions_extension_details)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DetailLine("Eklenti", extension.name.ifBlank { extension.pkgName })
-                DetailLine("Paket adı", extension.pkgName)
-                DetailLine("Sürüm adı", extension.versionName.ifBlank { "Bilinmiyor" })
-                DetailLine("Sürüm kodu", extension.versionCode.toString())
-                DetailLine("Lib sürümü", extension.libVersionText)
-                DetailLine("İçerik uyarısı", extensionContentWarningLabel(extension.contentWarning))
-                DetailLine("Güven durumu", trustLabel)
-                extension.failureReason?.let { reason -> DetailLine("Hata", reason.label) }
+                DetailLine(stringResource(R.string.extensions_extension), extension.name.ifBlank { extension.pkgName })
+                DetailLine(stringResource(R.string.extensions_package_name), extension.pkgName)
+                DetailLine(stringResource(R.string.extensions_version_name), extension.versionName.ifBlank { stringResource(R.string.extensions_unknown) })
+                DetailLine(stringResource(R.string.extensions_version_code), extension.versionCode.toString())
+                DetailLine(stringResource(R.string.extensions_lib_version), extension.libVersionText)
+                DetailLine(stringResource(R.string.extensions_content_warning), extensionContentWarningLabel(extension.contentWarning))
+                DetailLine(stringResource(R.string.extensions_trust_status), trustLabel)
+                extension.failureReason?.let { reason -> DetailLine(stringResource(R.string.extensions_error_2), reason.label) }
                 extension.failureDetails?.takeIf { it.isNotBlank() }?.let { details ->
                     SelectionContainer { Text(details, style = MaterialTheme.typography.bodySmall) }
                 }
 
                 HorizontalDivider()
-                Text("İmza SHA-256", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.extensions_signature_sha_256_2), style = MaterialTheme.typography.labelMedium)
                 if (signature == null) {
-                    Text("İmza bilgisi yok", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.extensions_no_signature_information), style = MaterialTheme.typography.bodySmall)
                 } else {
                     SelectionContainer { Text(signature, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(signature)) }) { Text("Kopyala") }
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(signature)) }) { Text(stringResource(R.string.extensions_copy)) }
                 }
 
                 HorizontalDivider()
-                Text("Kaynaklar (${sourceDetails.size})", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    stringResource(R.string.extensions_sources_count_dialog, sourceDetails.size),
+                    style = MaterialTheme.typography.labelMedium,
+                )
                 if (sourceDetails.isEmpty()) {
-                    Text("Kaynak listesi boş.", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.extensions_source_list_is_empty), style = MaterialTheme.typography.bodySmall)
                 } else {
                     sourceDetails.forEach { source ->
                         val nsfw = when (source.nsfw) {
-                            true -> "Evet"
-                            false -> "Hayır"
-                            null -> "Bilinmiyor"
+                            true -> stringResource(R.string.extensions_yes)
+                            false -> stringResource(R.string.extensions_no)
+                            null -> stringResource(R.string.extensions_unknown)
                         }
+                        val sourceName = source.name.ifBlank { stringResource(R.string.extensions_unknown) }
                         Text(
-                            "${source.name.ifBlank { "Bilinmiyor" }} · Dil: ${source.lang} · NSFW: $nsfw",
+                            stringResource(R.string.extensions_source_detail, sourceName, source.lang, nsfw),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
 
+                val appSettingsError = stringResource(R.string.extensions_app_settings_error)
                 val appSettingsIntent = Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", extension.pkgName, null),
@@ -750,15 +801,15 @@ private fun ExtensionDetailsDialog(
                 TextButton(
                     onClick = {
                         val opened = runCatching { context.startActivity(appSettingsIntent); true }.getOrDefault(false)
-                        actionError = if (opened) null else "Sistem uygulama ayarları açılamadı."
+                        actionError = if (opened) null else appSettingsError
                     },
-                ) { Text("Sistem uygulama ayarları") }
+                ) { Text(stringResource(R.string.extensions_system_app_settings)) }
                 actionError?.let { error ->
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.extensions_close)) } },
     )
 }
 
@@ -785,14 +836,14 @@ private fun LanguageSelector(
 ) {
     HorizontalDivider()
     Text(
-        text = "Diller (${selected.size}/${languages.size})",
+        text = stringResource(R.string.extensions_languages_count, selected.size, languages.size),
         style = MaterialTheme.typography.titleSmall,
     )
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Dil ara") },
+        label = { Text(stringResource(R.string.extensions_search_languages)) },
         singleLine = true,
     )
 
@@ -802,7 +853,7 @@ private fun LanguageSelector(
 
     if (filtered.isEmpty()) {
         Text(
-            text = "Eşleşen dil yok.",
+            text = stringResource(R.string.extensions_no_matching_language),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -830,7 +881,7 @@ private fun LanguageSelector(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "${sourceCounts[language] ?: 0} kaynak",
+                        text = stringResource(R.string.extensions_source_count, sourceCounts[language] ?: 0),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -840,7 +891,7 @@ private fun LanguageSelector(
     }
 
     Text(
-        text = "En az bir dil seçili kalmalı.",
+        text = stringResource(R.string.extensions_at_least_one_language_must_stay_selected),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -859,16 +910,20 @@ private fun SourceSection(
 
     HorizontalDivider()
     Text(
-        text = "${source.name} (${source.lang.ifBlank { ExtensionLanguages.ALL }})",
+        text = stringResource(
+            R.string.extensions_source_title,
+            source.name,
+            source.lang.ifBlank { ExtensionLanguages.ALL },
+        ),
         style = MaterialTheme.typography.titleSmall,
     )
 
     // Dar ekranda butonlar alt satira gecer; metin harf harf kirilmaz.
     FlowRowButtons(
         actions = listOf(
-            "Test: Popüler" to onTest,
-            "HTTP Tanılama" to onHttpDiagnostic,
-            "Tarayıcıda doğrula" to onOpenBrowser,
+            stringResource(R.string.extensions_test_popular) to onTest,
+            stringResource(R.string.extensions_http_diagnostics) to onHttpDiagnostic,
+            stringResource(R.string.extensions_verify_in_browser) to onOpenBrowser,
         ),
     )
 
@@ -877,17 +932,20 @@ private fun SourceSection(
         SourceTestState.Loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp))
         is SourceTestState.Titles -> Column {
             Text(
-                text = "Başarılı: ${testState.titles.size} başlık",
+                text = stringResource(R.string.extensions_test_success, testState.titles.size),
                 color = MaterialTheme.colorScheme.primary,
             )
             testState.titles.forEach { title ->
-                Text(text = "- $title", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = stringResource(R.string.extensions_test_title_line, title),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
 
         is SourceTestState.Failure -> Column {
             Text(
-                text = testState.missingClass ?: "Test başarısız",
+                text = testState.missingClass ?: stringResource(R.string.extensions_test_failed),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -900,37 +958,41 @@ private fun SourceSection(
             }
             if (testState.cloudflare) {
                 Text(
-                    text = "Site Cloudflare doğrulaması istiyor. Sayfayı açıp doğrulamayı " +
-                        "elle tamamlayın, sonra testi yeniden çalıştırın.",
+                    text = stringResource(R.string.extensions_cloudflare_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = onOpenBrowser) { Text("Tarayıcıda doğrula") }
+                TextButton(onClick = onOpenBrowser) { Text(stringResource(R.string.extensions_verify_in_browser)) }
             }
             TextButton(
                 onClick = { clipboard.setText(AnnotatedString(testState.text)) },
-            ) { Text("Stacktrace kopyala") }
+            ) { Text(stringResource(R.string.extensions_copy_stacktrace)) }
         }
     }
 
     diagnostic?.let {
+        val yes = stringResource(R.string.extensions_yes)
+        val no = stringResource(R.string.extensions_no)
+        val present = stringResource(R.string.extensions_yes_present)
+        val absent = stringResource(R.string.extensions_no_present)
+        val text = buildString {
+            appendLine(stringResource(R.string.extensions_diag_url, it.url))
+            appendLine(stringResource(R.string.extensions_diag_code, it.code ?: "-"))
+            appendLine(stringResource(R.string.extensions_diag_server, it.server ?: "-"))
+            appendLine(stringResource(R.string.extensions_diag_cf_mitigated, it.cfMitigated ?: "-"))
+            appendLine(stringResource(R.string.extensions_diag_ua_match, if (it.userAgentsMatch) yes else no))
+            appendLine(stringResource(R.string.extensions_diag_okhttp_ua, it.okhttpUserAgent))
+            appendLine(stringResource(R.string.extensions_diag_webview_ua, it.webViewUserAgent))
+            appendLine(stringResource(R.string.extensions_diag_cf_clearance, if (it.clearancePresent) present else absent))
+            if (it.error != null) {
+                appendLine(stringResource(R.string.extensions_diag_error, it.error))
+            } else {
+                append(stringResource(R.string.extensions_diag_body, it.bodyHead.orEmpty()))
+            }
+        }
         SelectionContainer {
             Text(
-                text = buildString {
-                    appendLine("URL: ${it.url}")
-                    appendLine("Kod: ${it.code ?: "-"}")
-                    appendLine("Server: ${it.server ?: "-"}")
-                    appendLine("cf-mitigated: ${it.cfMitigated ?: "-"}")
-                    appendLine("UA eşleşiyor: ${if (it.userAgentsMatch) "evet" else "hayır"}")
-                    appendLine("OkHttp UA: ${it.okhttpUserAgent}")
-                    appendLine("WebView UA: ${it.webViewUserAgent}")
-                    appendLine("cf_clearance: ${if (it.clearancePresent) "var" else "yok"}")
-                    if (it.error != null) {
-                        appendLine("Hata: ${it.error}")
-                    } else {
-                        append("Gövde: ${it.bodyHead.orEmpty()}")
-                    }
-                },
+                text = text,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -967,9 +1029,9 @@ private fun NetworkLogCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Ağ günlüğü", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.extensions_network_log), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Çerez ve gövde kaydedilmez; son 15 istek tutulur.",
+                        stringResource(R.string.extensions_cookies_and_bodies_are_not_saved_the_last_15_req),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -979,7 +1041,7 @@ private fun NetworkLogCard(
 
             if (enabled) {
                 if (entries.isEmpty()) {
-                    Text("Henüz istek yok.", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.extensions_no_requests_yet), style = MaterialTheme.typography.bodySmall)
                 } else {
                     entries.forEach { entry ->
                         Column {
@@ -988,13 +1050,18 @@ private fun NetworkLogCard(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Text(
-                                text = "Server: ${entry.server ?: "-"} - cf: ${entry.cfMitigated ?: "-"} - ${entry.durationMs} ms",
+                                text = stringResource(
+                                    R.string.extensions_network_log_line,
+                                    entry.server ?: "-",
+                                    entry.cfMitigated ?: "-",
+                                    entry.durationMs,
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    TextButton(onClick = onClear) { Text("Temizle") }
+                    TextButton(onClick = onClear) { Text(stringResource(R.string.extensions_clear)) }
                 }
             }
         }

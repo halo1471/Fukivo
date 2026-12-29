@@ -30,7 +30,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.fukivo.app.R
 import com.fukivo.app.domain.analysis.BubbleType
 import com.fukivo.app.domain.analysis.DetectedBubble
 import com.fukivo.app.domain.render.CleanMethod
@@ -39,7 +41,7 @@ import com.fukivo.app.domain.render.CleanMethod
  * Okuyucu üzerindeki baloncuk çeviri sheet'i (10-c).
  *
  * Metin elle düzenlendiğinde kayıt `isTranslationManual = true` işaretlenir ve
- * otomatik çeviri bu kaydı bir daha ezmez. "Yeniden çevir" kullanıcının açık
+ * otomatik çeviri bu kaydı bir daha ezmez. stringResource(R.string.bubble_edit_retranslate) kullanıcının açık
  * isteğidir; geçici motor profiliyle tek baloncuk çevrilir.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -74,6 +76,8 @@ fun BubbleTranslationEditSheet(
         var glossaryError by remember(bubble.id) { mutableStateOf<String?>(null) }
         var glossaryNotice by remember(bubble.id) { mutableStateOf<String?>(null) }
         val sourceSuggestion = (bubble.ocrText ?: "").trim().take(60)
+        val glossaryRequiredError = stringResource(R.string.bubble_edit_source_term_and_target_term_are_required)
+        val glossaryAddedFormat = stringResource(R.string.bubble_edit_glossary_added)
 
         Column(
             modifier = Modifier
@@ -84,11 +88,11 @@ fun BubbleTranslationEditSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Baloncuk çevirisi",
+                text = stringResource(R.string.bubble_edit_bubble_translation),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = (bubble.ocrText ?: "Kaynak metin yok").take(160),
+                text = (bubble.ocrText ?: stringResource(R.string.bubble_edit_no_source_text)).take(160),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -96,7 +100,7 @@ fun BubbleTranslationEditSheet(
             OutlinedTextField(
                 value = translatedText,
                 onValueChange = { translatedText = it },
-                label = { Text("Çeviri metni") },
+                label = { Text(stringResource(R.string.bubble_edit_translation_text)) },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
             )
@@ -104,11 +108,11 @@ fun BubbleTranslationEditSheet(
                 Button(
                     onClick = { onSaveText(translatedText) },
                     modifier = Modifier.weight(1f),
-                ) { Text("Metni kaydet") }
+                ) { Text(stringResource(R.string.bubble_edit_save_text)) }
                 OutlinedButton(
                     onClick = onClearTranslation,
                     modifier = Modifier.weight(1f),
-                ) { Text("Temizle") }
+                ) { Text(stringResource(R.string.bubble_edit_clear)) }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,13 +124,13 @@ fun BubbleTranslationEditSheet(
                     if (busy) {
                         CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(16.dp))
                     }
-                    Text("Yeniden çevir")
+                    Text(stringResource(R.string.bubble_edit_retranslate))
                 }
                 OutlinedButton(
                     onClick = { onRetranslate(true) },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
-                ) { Text("Kısaltarak çevir") }
+                ) { Text(stringResource(R.string.bubble_edit_translate_shorter)) }
             }
 
             FilledTonalButton(
@@ -135,7 +139,7 @@ fun BubbleTranslationEditSheet(
                     glossaryError = null
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Sözlüğe terim ekle") }
+            ) { Text(stringResource(R.string.bubble_edit_add_term_to_glossary)) }
 
             if (showGlossaryForm) {
                 Surface(
@@ -152,7 +156,7 @@ fun BubbleTranslationEditSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Seri sözlüğüne ekle",
+                            text = stringResource(R.string.bubble_edit_add_to_series_glossary),
                             style = MaterialTheme.typography.labelLarge,
                         )
                         OutlinedTextField(
@@ -161,7 +165,7 @@ fun BubbleTranslationEditSheet(
                                 glossarySource = it
                                 glossaryError = null
                             },
-                            label = { Text("Kaynak terim") },
+                            label = { Text(stringResource(R.string.bubble_edit_source_term)) },
                             placeholder = {
                                 if (sourceSuggestion.isNotBlank()) Text(sourceSuggestion.take(24))
                             },
@@ -174,7 +178,7 @@ fun BubbleTranslationEditSheet(
                                 glossaryTarget = it
                                 glossaryError = null
                             },
-                            label = { Text("Türkçe karşılık") },
+                            label = { Text(stringResource(R.string.bubble_edit_target_term)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -197,38 +201,38 @@ fun BubbleTranslationEditSheet(
                                 val source = glossarySource.trim()
                                 val target = glossaryTarget.trim()
                                 if (source.isEmpty() || target.isEmpty()) {
-                                    glossaryError = "Kaynak terim ve Türkçe karşılık gerekli."
+                                    glossaryError = glossaryRequiredError
                                 } else {
                                     onAddGlossaryAndRetranslate(source, target)
                                 }
                             },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Kaydet ve yeniden çevir") }
+                        ) { Text(stringResource(R.string.bubble_edit_save_and_retranslate)) }
                         OutlinedButton(
                             onClick = {
                                 val source = glossarySource.trim()
                                 val target = glossaryTarget.trim()
                                 if (source.isEmpty() || target.isEmpty()) {
-                                    glossaryError = "Kaynak terim ve Türkçe karşılık gerekli."
+                                    glossaryError = glossaryRequiredError
                                 } else {
                                     onAddGlossary(source, target)
-                                    glossaryNotice = "Sözlüğe eklendi: $source → $target"
+                                    glossaryNotice = glossaryAddedFormat.format(source, target)
                                     glossarySource = ""
                                     glossaryTarget = ""
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Sadece kaydet") }
+                        ) { Text(stringResource(R.string.bubble_edit_save_only)) }
                     }
                 }
             }
 
-            Text("Kaynak metin (isteğe bağlı)", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.bubble_edit_source_text_optional), style = MaterialTheme.typography.labelLarge)
             OutlinedTextField(
                 value = overrideText,
                 onValueChange = { overrideText = it },
-                label = { Text("Çeviriye gidecek metin") },
+                label = { Text(stringResource(R.string.bubble_edit_text_to_send_to_translation)) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -240,24 +244,24 @@ fun BubbleTranslationEditSheet(
                 OutlinedTextField(
                     value = fontSizeText,
                     onValueChange = { fontSizeText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Punto (sp)") },
+                    label = { Text(stringResource(R.string.bubble_edit_font_size_sp)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { fontSizeText = "" }) { Text("Otomatik") }
+                TextButton(onClick = { fontSizeText = "" }) { Text(stringResource(R.string.bubble_edit_auto)) }
             }
 
-            Text("Temizleme yöntemi", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.bubble_edit_inpainting_method), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = cleanMethod == null,
                     onClick = { cleanMethod = null },
-                    label = { Text("Otomatik") },
+                    label = { Text(stringResource(R.string.bubble_edit_auto)) },
                 )
                 FilterChip(
                     selected = cleanMethod == CleanMethod.SOLID,
                     onClick = { cleanMethod = CleanMethod.SOLID },
-                    label = { Text("Düz dolgu") },
+                    label = { Text(stringResource(R.string.bubble_edit_solid_fill)) },
                 )
                 FilterChip(
                     selected = cleanMethod == CleanMethod.TELEA,
@@ -266,12 +270,12 @@ fun BubbleTranslationEditSheet(
                 )
             }
 
-            Text("Baloncuk türü", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.bubble_edit_bubble_type), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = type == null,
                     onClick = { type = null },
-                    label = { Text("Otomatik") },
+                    label = { Text(stringResource(R.string.bubble_edit_auto)) },
                 )
                 BubbleType.entries.forEach { entry ->
                     FilterChip(
@@ -293,7 +297,7 @@ fun BubbleTranslationEditSheet(
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Ayarları uygula") }
+            ) { Text(stringResource(R.string.bubble_edit_apply_settings)) }
         }
     }
 }
@@ -309,8 +313,11 @@ private fun outSave(
     onSavePipeline(size, cleanMethod, type, overrideText.trim().ifBlank { null })
 }
 
-private fun BubbleType.label(): String = when (this) {
-    BubbleType.BUBBLE -> "Baloncuk"
-    BubbleType.FREE_TEXT -> "Serbest metin"
-    BubbleType.SFX -> "Ses efekti"
-}
+@Composable
+private fun BubbleType.label(): String = stringResource(
+    when (this) {
+        BubbleType.BUBBLE -> R.string.bubble_edit_bubble
+        BubbleType.FREE_TEXT -> R.string.bubble_edit_free_text
+        BubbleType.SFX -> R.string.bubble_edit_sfx
+    },
+)

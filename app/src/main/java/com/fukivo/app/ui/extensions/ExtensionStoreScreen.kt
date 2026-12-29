@@ -63,6 +63,7 @@ fun ExtensionStoreScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var newRepoUrl by remember { mutableStateOf("") }
     var newRepoError by remember { mutableStateOf<String?>(null) }
+    val alreadyAddedMessage = stringResource(R.string.store_this_repository_is_already_added)
 
     fun openAddDialog() {
         newRepoUrl = ""
@@ -90,7 +91,7 @@ fun ExtensionStoreScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Uzanti Magazasi") },
+                title = { Text(stringResource(R.string.store_extension_store)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -100,7 +101,7 @@ fun ExtensionStoreScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = viewModel::refresh) { Text("Yenile") }
+                    TextButton(onClick = viewModel::refresh) { Text(stringResource(R.string.store_refresh)) }
                 },
             )
         },
@@ -117,7 +118,7 @@ fun ExtensionStoreScreen(
 
             state.error?.let { error ->
                 Text(
-                    text = "Hata: $error",
+                    text = stringResource(R.string.store_error, error),
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 8.dp),
                 )
@@ -140,12 +141,12 @@ fun ExtensionStoreScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "Henüz uzantı deposu eklenmedi",
+                        text = stringResource(R.string.store_no_extension_repository_added_yet),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = { openAddDialog() }) {
-                        Text("Depo URL'si Ekle")
+                        Text(stringResource(R.string.store_add_repository_url))
                     }
                 }
             } else {
@@ -156,11 +157,11 @@ fun ExtensionStoreScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Depolar",
+                        text = stringResource(R.string.store_repositories),
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { openAddDialog() }) { Text("Depo Ekle") }
+                    TextButton(onClick = { openAddDialog() }) { Text(stringResource(R.string.store_add_repository)) }
                 }
                 state.storeUrls.forEach { repoUrl ->
                     Row(
@@ -178,7 +179,7 @@ fun ExtensionStoreScreen(
                         IconButton(onClick = { viewModel.removeRepository(repoUrl) }) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
-                                contentDescription = "Depoyu sil",
+                                contentDescription = stringResource(R.string.store_delete_repository),
                             )
                         }
                     }
@@ -187,7 +188,7 @@ fun ExtensionStoreScreen(
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::setQuery,
-                    label = { Text("Ara") },
+                    label = { Text(stringResource(R.string.store_search)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -201,7 +202,7 @@ fun ExtensionStoreScreen(
                 ) {
                     AssistChip(
                         onClick = { viewModel.setLanguage(null) },
-                        label = { Text("Tumu") },
+                        label = { Text(stringResource(R.string.store_all)) },
                     )
                     state.languages.take(6).forEach { language ->
                         AssistChip(
@@ -210,13 +211,13 @@ fun ExtensionStoreScreen(
                         )
                     }
                     TextButton(onClick = { viewModel.setShowNsfw(!state.showNsfw) }) {
-                        Text(if (state.showNsfw) "NSFW acik" else "NSFW kapali")
+                        Text(if (state.showNsfw) stringResource(R.string.store_nsfw_on) else stringResource(R.string.store_nsfw_off))
                     }
                 }
 
                 state.storeName?.let { storeName ->
                     Text(
-                        text = "Magaza: $storeName",
+                        text = stringResource(R.string.store_name, storeName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
@@ -247,17 +248,17 @@ fun ExtensionStoreScreen(
     if (showAddDialog) {
         AlertDialog(
             onDismissRequest = { closeAddDialog() },
-            title = { Text("Depo Ekle") },
+            title = { Text(stringResource(R.string.store_add_repository)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("HTTPS ile başlayan ve index.pb veya index.min.json ile biten bir URL girin.")
+                    Text(stringResource(R.string.store_enter_a_url_starting_with_https_and_ending_with))
                     OutlinedTextField(
                         value = newRepoUrl,
                         onValueChange = { value ->
                             newRepoUrl = value
                             newRepoError = null
                         },
-                        label = { Text("Depo URL'si") },
+                        label = { Text(stringResource(R.string.store_repository_url)) },
                         placeholder = { Text("https://example.com/extensions/index.pb") },
                         singleLine = true,
                         isError = newRepoError != null,
@@ -277,7 +278,7 @@ fun ExtensionStoreScreen(
                     onClick = {
                         val trimmed = newRepoUrl.trim()
                         val error = validateStoreRepositoryUrl(trimmed)
-                            ?: if (trimmed in state.storeUrls) "Bu depo zaten eklenmiş." else null
+                            ?: if (trimmed in state.storeUrls) alreadyAddedMessage else null
                         if (error != null) {
                             newRepoError = error
                         } else {
@@ -285,10 +286,10 @@ fun ExtensionStoreScreen(
                             closeAddDialog()
                         }
                     },
-                ) { Text("Ekle") }
+                ) { Text(stringResource(R.string.store_add)) }
             },
             dismissButton = {
-                TextButton(onClick = { closeAddDialog() }) { Text("Vazgeç") }
+                TextButton(onClick = { closeAddDialog() }) { Text(stringResource(R.string.store_cancel)) }
             },
         )
     }
@@ -296,20 +297,26 @@ fun ExtensionStoreScreen(
     state.pendingInstall?.let { pending ->
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingInstall,
-            title = { Text("Uzanti kurulsun mu?") },
+            title = { Text(stringResource(R.string.store_install_extension)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${pending.extension.name} - v${pending.extension.versionName}")
-                    Text("Imza SHA-256:")
+                    Text(
+                        stringResource(
+                            R.string.store_pending_name,
+                            pending.extension.name,
+                            pending.extension.versionName,
+                        ),
+                    )
+                    Text(stringResource(R.string.store_signature_sha_256))
                     Text(
                         text = pending.signatureHashes.joinToString("\n"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
                         text = if (pending.storeKeyMatches) {
-                            "Imza magaza anahtariyla eslesiyor; guvenilir listeye eklenecek."
+                            stringResource(R.string.store_the_signature_matches_the_store_key_it_will_be_a)
                         } else {
-                            "Imza magaza anahtariyla eslesmiyor. Kurulumdan sonra Uzantilar ekranindan guvenmeniz gerekir."
+                            stringResource(R.string.store_the_signature_does_not_match_the_store_key_you_m)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (pending.storeKeyMatches) {
@@ -319,16 +326,16 @@ fun ExtensionStoreScreen(
                         },
                     )
                     Text(
-                        text = "Dosya SHA-256 (butunluk): ${pending.sha256}",
+                        text = stringResource(R.string.store_file_sha, pending.sha256),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmInstall) { Text("Kur") }
+                TextButton(onClick = viewModel::confirmInstall) { Text(stringResource(R.string.store_install)) }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissPendingInstall) { Text("Vazgec") }
+                TextButton(onClick = viewModel::dismissPendingInstall) { Text(stringResource(R.string.store_cancel_2)) }
             },
         )
     }
@@ -356,14 +363,19 @@ private fun StoreExtensionCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${extension.lang} - v${extension.versionName} - lib ${extension.libVersion}",
+                        text = stringResource(
+                            R.string.store_ext_meta,
+                            extension.lang,
+                            extension.versionName,
+                            extension.libVersion,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (extension.contentWarning == ExtensionContentWarning.NSFW) {
                     Text(
-                        text = "NSFW",
+                        text = stringResource(R.string.store_nsfw),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -383,9 +395,9 @@ private fun StoreExtensionCard(
                 if (installing) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 } else if (installed) {
-                    Button(onClick = onUninstall) { Text("Kaldir") }
+                    Button(onClick = onUninstall) { Text(stringResource(R.string.store_remove)) }
                 } else {
-                    Button(onClick = onInstall) { Text("Kur") }
+                    Button(onClick = onInstall) { Text(stringResource(R.string.store_install)) }
                 }
             }
         }

@@ -12,6 +12,7 @@ import com.fukivo.app.MainActivity
 import com.fukivo.app.R
 import com.fukivo.app.domain.download.DownloadPhase
 import com.fukivo.app.domain.download.DownloadState
+import com.fukivo.app.ui.locale.AppLocaleManager
 
 /** İndirme ön plan bildirimi ve sonuç bildirimi üretir. */
 object DownloadNotificationFactory {
@@ -26,13 +27,14 @@ object DownloadNotificationFactory {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val localized = AppLocaleManager.localizedContext(context)
+        val manager = localized.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            context.getString(R.string.capture_download_channel_name),
+            localized.getString(R.string.capture_download_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = context.getString(R.string.capture_download_channel_description)
+            description = localized.getString(R.string.capture_download_channel_description)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setSound(null, null)
             enableVibration(false)
@@ -47,17 +49,18 @@ object DownloadNotificationFactory {
     }
 
     fun build(context: Context, state: DownloadState): Notification {
+        val localized = AppLocaleManager.localizedContext(context)
         val contentIntent = PendingIntent.getActivity(
-            context,
+            localized,
             REQUEST_OPEN_DOWNLOADS,
-            Intent(context, MainActivity::class.java).apply {
+            Intent(localized, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val running = state.phase == DownloadPhase.IDLE || state.isActive
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(localized, CHANNEL_ID)
             .setSmallIcon(
                 if (running) {
                     android.R.drawable.stat_sys_download
@@ -72,24 +75,26 @@ object DownloadNotificationFactory {
         if (running) {
             val done = (state.completed + state.failed).coerceIn(0, state.total.coerceAtLeast(0))
             val percent = state.progressPercent
-            val chapter = state.chapterName.ifBlank { "Bölüm" }
+            val chapter = state.chapterName.ifBlank {
+                localized.getString(R.string.notification_chapter_fallback)
+            }
             val text = when {
                 state.total > 0 -> "$chapter · %$percent ($done/${state.total})"
-                else -> "Hazırlanıyor…"
+                else -> localized.getString(R.string.notification_preparing)
             }
             val cancelIntent = PendingIntent.getService(
-                context,
+                localized,
                 REQUEST_CANCEL,
-                Intent(context, ChapterDownloadService::class.java).setAction(ACTION_CANCEL),
+                Intent(localized, ChapterDownloadService::class.java).setAction(ACTION_CANCEL),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             builder
-                .setContentTitle(context.getString(R.string.capture_download_notification_title))
+                .setContentTitle(localized.getString(R.string.capture_download_notification_title))
                 .setContentText(text)
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-                .addAction(0, context.getString(R.string.capture_cancel), cancelIntent)
+                .addAction(0, localized.getString(R.string.capture_cancel), cancelIntent)
             builder.setProgress(
                 state.total.coerceAtLeast(0),
                 done.coerceIn(0, state.total.coerceAtLeast(0)),
@@ -98,32 +103,40 @@ object DownloadNotificationFactory {
             return builder.build()
         }
 
-        val chapter = state.chapterName.ifBlank { "Bölüm" }
+        val chapter = state.chapterName.ifBlank {
+            localized.getString(R.string.notification_chapter_fallback)
+        }
         val title: String
         val text: String
         when (state.phase) {
             DownloadPhase.DONE -> {
-                title = "İndirme tamamlandı"
-                text = if (state.total > 0) "$chapter · ${state.total} sayfa" else chapter
+                title = localized.getString(R.string.notification_download_completed)
+                text = if (state.total > 0) {
+                    localized.getString(R.string.notification_pages_count, chapter, state.total)
+                } else {
+                    chapter
+                }
             }
 
             DownloadPhase.PARTIAL -> {
-                title = "İndirme tamamlandı"
-                text = "Hatalı sayfalar var: ${state.failed} · $chapter"
+                title = localized.getString(R.string.notification_download_completed)
+                text = localized.getString(R.string.notification_partial_pages, state.failed, chapter)
             }
 
             DownloadPhase.FAILED -> {
-                title = "Hata: ${state.message?.takeIf { it.isNotBlank() } ?: "İndirme başarısız"}"
+                val reason = state.message?.takeIf { it.isNotBlank() }
+                    ?: localized.getString(R.string.notification_download_failed)
+                title = localized.getString(R.string.notification_error, reason)
                 text = chapter
             }
 
             DownloadPhase.CANCELLED -> {
-                title = "İşlem iptal edildi"
+                title = localized.getString(R.string.notification_job_cancelled)
                 text = chapter
             }
 
             else -> {
-                title = "İndirme tamamlandı"
+                title = localized.getString(R.string.notification_download_completed)
                 text = chapter
             }
         }

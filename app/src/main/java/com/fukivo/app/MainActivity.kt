@@ -12,21 +12,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fukivo.app.data.settings.ThemePreferencesStore
+import com.fukivo.app.domain.settings.AppLanguage
 import com.fukivo.app.domain.theme.ThemePreferences
 import com.fukivo.app.domain.theme.resolvesToDark
 import com.fukivo.app.ui.FukivoApp
+import com.fukivo.app.ui.locale.AppLocaleManager
 import com.fukivo.app.ui.navigation.FukivoDestination
 import com.fukivo.app.ui.reader.ReaderVolumeKeyBridge
 import com.fukivo.app.ui.splash.FukivoSplashOverlay
@@ -55,30 +61,42 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themePreferences by themePreferencesStore.preferences
                 .collectAsStateWithLifecycle(initialValue = ThemePreferences.DEFAULTS)
+            val appLanguage by themePreferencesStore.appLanguage
+                .collectAsStateWithLifecycle(initialValue = AppLanguage.SYSTEM)
+            val baseContext = LocalContext.current
+            val localizedContext = remember(appLanguage, baseContext) {
+                AppLocaleManager.localizedContext(baseContext, appLanguage)
+            }
             val darkTheme = themePreferences.resolvesToDark(isSystemInDarkTheme())
             val view = LocalView.current
             // Sistem çubuğu kontrastını çözülen temaya göre ayarla.
             SideEffect {
+                AppLocaleManager.update(appLanguage)
                 val controller = WindowInsetsControllerCompat(window, view)
                 controller.isAppearanceLightStatusBars = !darkTheme
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
-            FukivoTheme(preferences = themePreferences) {
-                var contentReady by rememberSaveable { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    withFrameNanos { }
-                    FukivoStartupGate.firstFrameRendered()
-                    contentReady = true
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (contentReady) {
-                        FukivoApp(
-                            requestedRoute = requestedRoute,
-                            onRequestedRouteConsumed = { requestedRoute = null },
-                            themePreferences = themePreferences,
-                        )
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration,
+            ) {
+                FukivoTheme(preferences = themePreferences) {
+                    var contentReady by rememberSaveable { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        FukivoStartupGate.firstFrameRendered()
+                        contentReady = true
                     }
-                    FukivoSplashOverlay()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (contentReady) {
+                            FukivoApp(
+                                requestedRoute = requestedRoute,
+                                onRequestedRouteConsumed = { requestedRoute = null },
+                                themePreferences = themePreferences,
+                            )
+                        }
+                        FukivoSplashOverlay()
+                    }
                 }
             }
         }

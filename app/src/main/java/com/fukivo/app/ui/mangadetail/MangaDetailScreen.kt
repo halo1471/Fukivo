@@ -85,6 +85,8 @@ import com.fukivo.app.ui.reader.StreamChapterRequest
 import com.fukivo.app.ui.sourcebrowse.SourceBrowseError
 import kotlinx.coroutines.launch
 import okhttp3.Headers
+import androidx.compose.ui.res.stringResource
+import com.fukivo.app.R
 
 /**
  * Seri detay ekrani: kapak/bilgi karti, bolum listesi, siralama/secim,
@@ -122,11 +124,12 @@ fun MangaDetailScreen(
         if (result.resultCode == Activity.RESULT_OK) viewModel.retry()
     }
 
+    val cloudflareUnavailableMessage = stringResource(R.string.mangadetail_browser_verification_cannot_be_opened_for_this_s)
     val launchManualVerification: () -> Unit = {
         val url = viewModel.manualVerificationUrl()
         if (url == null) {
             scope.launch {
-                snackbarHostState.showSnackbar("Bu kaynakta tarayıcı doğrulaması açılamıyor.")
+                snackbarHostState.showSnackbar(cloudflareUnavailableMessage)
             }
         } else {
             manualVerifyLauncher.launch(
@@ -151,7 +154,7 @@ fun MangaDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = state.title.ifBlank { "Seri" },
+                        text = state.title.ifBlank { stringResource(R.string.mangadetail_series) },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -160,7 +163,7 @@ fun MangaDetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Geri",
+                            contentDescription = stringResource(R.string.mangadetail_back),
                         )
                     }
                 },
@@ -186,7 +189,7 @@ fun MangaDetailScreen(
             )
 
             MangaDetailStatus.NOT_FOUND -> DetailMessage(
-                message = "Seri bulunamadı.",
+                message = stringResource(R.string.mangadetail_series_not_found),
                 onBack = onBack,
                 onRetry = viewModel::retry,
                 modifier = Modifier
@@ -258,9 +261,9 @@ fun MangaDetailScreen(
                 showFolderPicker = false
                 viewModel.download(folderId)
             },
-            title = "İndirme klasörü",
-            targetLabel = "Hedef klasör",
-            confirmLabel = "İndir",
+            title = stringResource(R.string.mangadetail_download_folder),
+            targetLabel = stringResource(R.string.mangadetail_target_folder),
+            confirmLabel = stringResource(R.string.mangadetail_download),
             onCreateFolder = { name, onCreated -> viewModel.createFolder(name, onCreated) },
             newFolderDefaultName = state.title,
         )
@@ -273,7 +276,7 @@ private fun DetailLoading(modifier: Modifier = Modifier) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator()
             Spacer(Modifier.height(12.dp))
-            Text("Seri yükleniyor…", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.mangadetail_loading_series), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -293,8 +296,8 @@ private fun DetailMessage(
             Text(message, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("Geri") }
-                Button(onClick = onRetry) { Text("Tekrar dene") }
+                OutlinedButton(onClick = onBack) { Text(stringResource(R.string.mangadetail_back)) }
+                Button(onClick = onRetry) { Text(stringResource(R.string.mangadetail_retry)) }
             }
         }
     }
@@ -315,21 +318,21 @@ private fun DetailError(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = error?.message ?: "Seri yüklenemedi.",
+                text = error?.message ?: stringResource(R.string.mangadetail_could_not_load_series),
                 style = MaterialTheme.typography.titleMedium,
             )
             if (error?.isCloudflare == true) {
                 Text(
-                    text = "Site doğrulama istiyor. Tarayıcıda doğrulayıp tekrar deneyin.",
+                    text = stringResource(R.string.mangadetail_the_site_requires_verification_verify_in_the_bro),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("Geri") }
-                Button(onClick = onRetry) { Text("Tekrar dene") }
+                OutlinedButton(onClick = onBack) { Text(stringResource(R.string.mangadetail_back)) }
+                Button(onClick = onRetry) { Text(stringResource(R.string.mangadetail_retry)) }
                 if (error?.isCloudflare == true) {
-                    OutlinedButton(onClick = onVerify) { Text("Tarayıcıda doğrula") }
+                    OutlinedButton(onClick = onVerify) { Text(stringResource(R.string.mangadetail_verify_in_browser)) }
                 }
             }
         }
@@ -421,7 +424,7 @@ private fun DetailContent(
             state.chapters.isEmpty() -> {
                 item(key = "detail-empty") {
                     Text(
-                        text = "Bölüm bulunamadı.",
+                        text = stringResource(R.string.mangadetail_no_chapters_found),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp),
@@ -432,7 +435,7 @@ private fun DetailContent(
             visible.isEmpty() -> {
                 item(key = "detail-filter-empty") {
                     Text(
-                        text = "Bu filtrede bölüm yok.",
+                        text = stringResource(R.string.mangadetail_no_chapters_match_this_filter),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp),
@@ -546,14 +549,14 @@ private fun HeaderCard(
                 info.author?.let { author ->
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Yazar: $author",
+                        text = stringResource(R.string.mangadetail_author, author),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 info.artist?.let { artist ->
                     Text(
-                        text = "Çizer: $artist",
+                        text = stringResource(R.string.mangadetail_artist, artist),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -568,7 +571,7 @@ private fun HeaderCard(
                 TextButton(
                     onClick = if (isTracked) onRemoveFromLibrary else onAddToLibrary,
                 ) {
-                    Text(if (isTracked) "Takibi bırak" else "Kütüphaneye ekle")
+                    Text(if (isTracked) stringResource(R.string.mangadetail_untrack) else stringResource(R.string.mangadetail_add_to_library))
                 }
             }
         }
@@ -594,7 +597,7 @@ private fun HeaderCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 TextButton(onClick = { descriptionExpanded = !descriptionExpanded }) {
-                    Text(if (descriptionExpanded) "Daha az göster" else "Devamını oku")
+                    Text(if (descriptionExpanded) stringResource(R.string.mangadetail_show_less) else stringResource(R.string.mangadetail_read_more))
                 }
             }
         }
@@ -608,6 +611,8 @@ private fun CollapsibleGenreTags(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val showLessLabel = stringResource(R.string.mangadetail_show_less)
+    val moreCountFormat = stringResource(R.string.mangadetail_more_count)
     SubcomposeLayout(modifier = modifier) { constraints ->
         val maxWidth = constraints.maxWidth
         val horizontalSpacing = 8.dp.roundToPx()
@@ -632,7 +637,15 @@ private fun CollapsibleGenreTags(
             subcompose("genre_toggle") {
                 AssistChip(
                     onClick = onToggle,
-                    label = { Text(if (expanded) "Daha az göster" else "+$hiddenCount daha") },
+                    label = {
+                        Text(
+                            if (expanded) {
+                                showLessLabel
+                            } else {
+                                moreCountFormat.format(hiddenCount)
+                            },
+                        )
+                    },
                 )
             }.first().measure(Constraints(maxWidth = maxWidth))
         } else {
@@ -698,9 +711,9 @@ private fun ChapterToolbar(
     onMarkAllRead: (Boolean) -> Unit,
 ) {
     val countText = if (visibleCount == totalCount) {
-        "$totalCount bölüm"
+        stringResource(R.string.mangadetail_chapter_count, totalCount)
     } else {
-        "$visibleCount / $totalCount bölüm"
+        stringResource(R.string.mangadetail_chapter_visible_count, visibleCount, totalCount)
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -719,7 +732,7 @@ private fun ChapterToolbar(
         ) {
             TextButton(onClick = onToggleSort) {
                 Text(
-                    text = if (sortDescending) "Bölüm: büyükten küçüğe" else "Bölüm: küçükten büyüğe",
+                    text = if (sortDescending) stringResource(R.string.mangadetail_chapter_newest_first) else stringResource(R.string.mangadetail_chapter_oldest_first),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -727,7 +740,7 @@ private fun ChapterToolbar(
             }
             TextButton(onClick = onSelectAll) {
                 Text(
-                    text = "Tümünü seç",
+                    text = stringResource(R.string.mangadetail_select_all),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -735,7 +748,7 @@ private fun ChapterToolbar(
             }
             TextButton(onClick = onSelectUndownloaded) {
                 Text(
-                    text = "İndirilmemişleri seç",
+                    text = stringResource(R.string.mangadetail_select_undownloaded),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -743,7 +756,7 @@ private fun ChapterToolbar(
             }
             TextButton(onClick = onClearSelection) {
                 Text(
-                    text = "Seçimi temizle",
+                    text = stringResource(R.string.mangadetail_clear_selection),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -762,7 +775,7 @@ private fun ChapterToolbar(
                 if (selectedCount > 0) {
                     TextButton(onClick = onMarkRead) {
                         Text(
-                            text = "Seçilenleri okundu say",
+                            text = stringResource(R.string.mangadetail_mark_selected_as_read),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -770,7 +783,7 @@ private fun ChapterToolbar(
                     }
                     TextButton(onClick = onMarkUnread) {
                         Text(
-                            text = "Okunmadı say",
+                            text = stringResource(R.string.mangadetail_mark_as_unread),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -778,7 +791,7 @@ private fun ChapterToolbar(
                     }
                     TextButton(onClick = onMarkAboveRead) {
                         Text(
-                            text = "Yukarıdakileri okundu say",
+                            text = stringResource(R.string.mangadetail_mark_above_as_read),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -787,7 +800,7 @@ private fun ChapterToolbar(
                 } else {
                     TextButton(onClick = { onMarkAllRead(true) }) {
                         Text(
-                            text = "Tümünü okundu say",
+                            text = stringResource(R.string.mangadetail_mark_all_as_read),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -795,7 +808,7 @@ private fun ChapterToolbar(
                     }
                     TextButton(onClick = { onMarkAllRead(false) }) {
                         Text(
-                            text = "Tümünü okunmadı say",
+                            text = stringResource(R.string.mangadetail_mark_all_as_unread),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -807,7 +820,7 @@ private fun ChapterToolbar(
 
         if (scanlatorFilterOptions.size >= 2) {
             Text(
-                text = "Fansub / Çeviri grubu",
+                text = stringResource(R.string.mangadetail_scanlator_translation_group),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
@@ -821,14 +834,22 @@ private fun ChapterToolbar(
                     FilterChip(
                         selected = selectedScanlators.isEmpty(),
                         onClick = onClearScanlatorFilter,
-                        label = { Text("Tümü") },
+                        label = { Text(stringResource(R.string.mangadetail_all)) },
                     )
                 }
                 items(scanlatorFilterOptions, key = { it.key }) { option ->
                     FilterChip(
                         selected = option.key in selectedScanlators,
                         onClick = { onToggleScanlator(option.key) },
-                        label = { Text("${option.label} (${option.count})") },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.mangadetail_scanlator_option,
+                                    option.label,
+                                    option.count,
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -836,7 +857,7 @@ private fun ChapterToolbar(
 
         if (selectedCount > 0) {
             Text(
-                text = "$selectedCount bölüm seçildi",
+                text = stringResource(R.string.mangadetail_selected_chapters, selectedCount),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -857,12 +878,13 @@ private fun ChapterRow(
 ) {
     val downloaded = chapter.downloadedChapterId != null
     val dateText = chapterDateText(chapter.dateUpload)
+    val readLabel = stringResource(R.string.mangadetail_read)
     val progressText = buildList {
         if (progress != null && progress.pageCount > 0) {
             val current = (progress.lastPageIndex + 1).coerceIn(1, progress.pageCount)
             add("$current / ${progress.pageCount}")
         }
-        if (progress?.completed == true) add("Okundu")
+        if (progress?.completed == true) add(readLabel)
     }.joinToString(" · ")
 
     Row(
@@ -900,7 +922,7 @@ private fun ChapterRow(
                 color = MaterialTheme.colorScheme.secondaryContainer,
             ) {
                 Text(
-                    text = "İndirildi",
+                    text = stringResource(R.string.mangadetail_downloaded),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -926,15 +948,15 @@ private fun DownloadBar(
         ) {
             Text(
                 text = when {
-                    !canDownload -> "Bu kaynak indirmeyi desteklemiyor."
-                    selectedCount > 0 -> "$selectedCount bölüm seçildi"
-                    else -> "İndirmek için bölüm seçin"
+                    !canDownload -> stringResource(R.string.mangadetail_this_source_does_not_support_downloads)
+                    selectedCount > 0 -> stringResource(R.string.mangadetail_selected_chapters, selectedCount)
+                    else -> stringResource(R.string.mangadetail_select_chapters_to_download)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
             Button(onClick = onDownload, enabled = enabled) {
-                Text("İndir")
+                Text(stringResource(R.string.mangadetail_download))
             }
         }
     }
@@ -965,7 +987,12 @@ private fun DownloadCard(
                 DownloadPhase.DOWNLOADING,
                 DownloadPhase.SAVING -> {
                     Text(
-                        text = "${download.chapterName}: ${download.completed + download.failed}/${download.total}",
+                        text = stringResource(
+                            R.string.mangadetail_download_progress,
+                            download.chapterName,
+                            download.completed + download.failed,
+                            download.total,
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     LinearProgressIndicator(
@@ -973,15 +1000,19 @@ private fun DownloadCard(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "Başarılı: ${download.completed} · Hatalı: ${download.failed}",
+                        text = stringResource(
+                            R.string.mangadetail_download_counts,
+                            download.completed,
+                            download.failed,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    TextButton(onClick = onCancel) { Text("İptal") }
+                    TextButton(onClick = onCancel) { Text(stringResource(R.string.mangadetail_cancel)) }
                 }
 
                 DownloadPhase.PARTIAL -> {
                     Text(
-                        text = "${download.failed} sayfa indirilemedi. Ne yapmak istersiniz?",
+                        text = stringResource(R.string.mangadetail_download_partial, download.failed),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     FlowRow(
@@ -990,7 +1021,7 @@ private fun DownloadCard(
                     ) {
                         Button(onClick = onRetryFailed) {
                             Text(
-                                text = "Hatalıları tekrar dene",
+                                text = stringResource(R.string.mangadetail_retry_failed),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -998,31 +1029,31 @@ private fun DownloadCard(
                         }
                         OutlinedButton(onClick = onSaveWithoutFailures) {
                             Text(
-                                text = "Hatalılar olmadan kaydet",
+                                text = stringResource(R.string.mangadetail_save_without_failures),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    TextButton(onClick = onCancel) { Text("İptal") }
+                    TextButton(onClick = onCancel) { Text(stringResource(R.string.mangadetail_cancel)) }
                 }
 
                 DownloadPhase.DONE -> {
                     Text(
-                        text = "Kaydedildi: ${download.savedPageCount} sayfa",
+                        text = stringResource(R.string.mangadetail_download_saved, download.savedPageCount),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    TextButton(onClick = onDismiss) { Text("Kapat") }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.mangadetail_close)) }
                 }
 
                 DownloadPhase.FAILED,
                 DownloadPhase.CANCELLED -> {
                     Text(
-                        text = download.message ?: "İndirme tamamlanamadı.",
+                        text = download.message ?: stringResource(R.string.mangadetail_download_could_not_be_completed),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    TextButton(onClick = onDismiss) { Text("Kapat") }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.mangadetail_close)) }
                 }
 
                 DownloadPhase.IDLE -> Unit

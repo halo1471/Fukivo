@@ -155,17 +155,17 @@ internal fun activeTranslationEngineName(
     return active?.name?.takeIf { it.isNotBlank() }
 }
 
-/** "Çevir" onay diyaloğunda gösterilen motor etiketi; her zaman telefon içi motordur. */
-internal fun translateConfirmEngineLabel(activeProfileName: String?): String =
+/** Çeviri onay diyaloğunda gösterilen motor etiketi; her zaman telefon içi motordur. */
+internal fun translateConfirmEngineLabel(
+    baseLabel: String,
+    activeProfileName: String?,
+    withProfileFormat: String,
+): String =
     if (activeProfileName.isNullOrBlank()) {
-        "Telefon içi çeviri"
+        baseLabel
     } else {
-        "Telefon içi çeviri · $activeProfileName"
+        withProfileFormat.format(activeProfileName)
     }
-
-/** "Çevir" onay diyaloğunun kapsam + motor metni. */
-internal fun translateConfirmMessage(engineLabel: String): String =
-    "Kapsam: Aktif sayfa\nMotor: $engineLabel"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,6 +267,12 @@ fun ReaderScreen(
     val readerContext = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val cloudflareUnavailableMessage = stringResource(R.string.reader_browser_verification_cannot_be_opened_for_this_s)
+    val cloudflareFailedMessage = stringResource(R.string.reader_could_not_open_browser_verification)
+    val enginesActionLabel = stringResource(R.string.reader_engines)
+    val selectFolderFirstMessage = stringResource(R.string.reader_select_a_folder_first)
+    val downloadQueuedMessage = stringResource(R.string.reader_download_added_to_queue)
+    val downloadFailedMessage = stringResource(R.string.reader_could_not_start_download)
     var cloudflareRetryPosition by remember(target) { mutableStateOf<Int?>(null) }
     var cloudflareRetryReload by remember(target) { mutableStateOf(false) }
     var showFolderPicker by remember(target) { mutableStateOf(false) }
@@ -302,7 +308,7 @@ fun ReaderScreen(
     fun verifyCloudflare(position: Int, retryReload: Boolean = false) {
         val url = viewModel.cloudflareUrl()
         if (url == null) {
-            scope.launch { snackbarHostState.showSnackbar("Bu kaynakta tarayıcı doğrulaması açılamıyor.") }
+            scope.launch { snackbarHostState.showSnackbar(cloudflareUnavailableMessage) }
             return
         }
         cloudflareRetryPosition = position
@@ -317,7 +323,7 @@ fun ReaderScreen(
         if (!launched) {
             cloudflareRetryPosition = null
             cloudflareRetryReload = false
-            scope.launch { snackbarHostState.showSnackbar("Tarayıcı doğrulaması açılamadı.") }
+            scope.launch { snackbarHostState.showSnackbar(cloudflareFailedMessage) }
         }
     }
 
@@ -414,7 +420,7 @@ fun ReaderScreen(
     LaunchedEffect(state.translationNotice) {
         val notice = state.translationNotice ?: return@LaunchedEffect
         viewModel.clearTranslationNotice()
-        val action = if (notice.contains("motor", ignoreCase = true)) "Motorlar" else null
+        val action = if (notice.contains("motor", ignoreCase = true)) enginesActionLabel else null
         val result = snackbarHostState.showSnackbar(message = notice, actionLabel = action)
         if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
             onOpenTranslationEngines()
@@ -616,7 +622,7 @@ fun ReaderScreen(
                             IconButton(onClick = onBack) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Geri",
+                                    contentDescription = stringResource(R.string.reader_back),
                                 )
                             }
                         },
@@ -632,7 +638,7 @@ fun ReaderScreen(
                                 ),
                             ) {
                                 Text(
-                                    text = "Çevir",
+                                    text = stringResource(R.string.reader_translate),
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                 )
@@ -649,7 +655,7 @@ fun ReaderScreen(
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
-                                        text = "Koharu",
+                                        text = stringResource(R.string.reader_koharu),
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1,
                                     )
@@ -660,14 +666,14 @@ fun ReaderScreen(
                                 IconButton(onClick = { showFolderPicker = true }) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_download),
-                                        contentDescription = "Bu bölümü indir",
+                                        contentDescription = stringResource(R.string.reader_download_this_chapter),
                                     )
                                 }
                             }
                             IconButton(onClick = { showSettingsSheet = true }) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
-                                    contentDescription = "Okuyucu ayarları",
+                                    contentDescription = stringResource(R.string.reader_reader_settings),
                                 )
                             }
                             IconButton(onClick = { viewModel.toggleTheme(currentlyDark = themeDark) }) {
@@ -740,10 +746,10 @@ fun ReaderScreen(
                                         is ReaderTarget.Stream -> viewModel.loadStream(currentTarget.request)
                                         ReaderTarget.SessionExpired -> Unit
                                     }
-                                }) { Text("Tekrar dene") }
+                                }) { Text(stringResource(R.string.reader_retry)) }
                                 if (state.cloudflare) {
                                     Button(onClick = { verifyCloudflare(state.currentIndex, retryReload = true) }) {
-                                        Text("Tarayıcıda doğrula")
+                                        Text(stringResource(R.string.reader_verify_in_browser))
                                     }
                                 }
                             }
@@ -900,7 +906,7 @@ fun ReaderScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Sayfa çevriliyor...",
+                            text = stringResource(R.string.reader_translating_page),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -911,16 +917,16 @@ fun ReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "İptal",
+                                contentDescription = stringResource(R.string.reader_cancel),
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("İptal")
+                            Text(stringResource(R.string.reader_cancel))
                         }
                     }
                 }
 
-                // Basılı tutma geri bildirimi: üstte küçük "Orijinal" göstergesi.
+                // Basılı tutma geri bildirimi: üstte küçük orijinal göstergesi.
                 // Dokunma yakalamaz; sayfa jestleri aynen sürer.
                 if (state.showOriginalWhilePressed) {
                     Box(
@@ -933,7 +939,7 @@ fun ReaderScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Orijinal",
+                            text = stringResource(R.string.reader_original),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -994,16 +1000,16 @@ fun ReaderScreen(
                 allFolders = folders,
                 excludedIds = emptySet(),
                 initialTargetId = suggestedFolderId,
-                title = "İndirme klasörü",
-                targetLabel = "Hedef klasör",
-                confirmLabel = "İndir",
+                title = stringResource(R.string.reader_download_folder),
+                targetLabel = stringResource(R.string.reader_target_folder),
+                confirmLabel = stringResource(R.string.reader_download),
                 newFolderDefaultName = downloadMangaTitle,
                 onCreateFolder = { name, onCreated -> viewModel.createFolder(name, onCreated) },
                 onDismiss = { showFolderPicker = false },
                 onConfirm = { folderId ->
                     showFolderPicker = false
                     if (folderId == null) {
-                        scope.launch { snackbarHostState.showSnackbar("Önce bir klasör seçin.") }
+                        scope.launch { snackbarHostState.showSnackbar(selectFolderFirstMessage) }
                     } else {
                         scope.launch {
                             try {
@@ -1016,11 +1022,11 @@ fun ReaderScreen(
                                     userAgent = HostEnvironment.webViewUserAgent,
                                 )
                                 ChapterDownloadService.start(readerContext)
-                                snackbarHostState.showSnackbar("İndirme kuyruğa eklendi.")
+                                snackbarHostState.showSnackbar(downloadQueuedMessage)
                             } catch (cancellation: CancellationException) {
                                 throw cancellation
                             } catch (error: Throwable) {
-                                snackbarHostState.showSnackbar(error.message ?: "İndirme başlatılamadı.")
+                                snackbarHostState.showSnackbar(error.message ?: downloadFailedMessage)
                             }
                         }
                     }
@@ -1028,6 +1034,7 @@ fun ReaderScreen(
             )
         }
 
+        val glossaryAddedFormat = stringResource(R.string.reader_glossary_added)
         selectedBubble?.let { bubble ->
             BubbleTranslationEditSheet(
                 bubble = bubble,
@@ -1065,7 +1072,7 @@ fun ReaderScreen(
                     viewModel.retranslateBubble(
                         bubble = bubble,
                         shorten = false,
-                        successNotice = "Sözlüğe eklendi: $cleanSource → $cleanTarget",
+                        successNotice = glossaryAddedFormat.format(cleanSource, cleanTarget),
                     )
                     selectedBubble = null
                 },
@@ -1076,13 +1083,13 @@ fun ReaderScreen(
             val isNext = action == ReaderTapAction.CONFIRM_NEXT_CHAPTER
             AlertDialog(
                 onDismissRequest = { pendingChapterAction = null },
-                title = { Text(if (isNext) "Sonraki bölüme geçilsin mi?" else "Önceki bölüme geçilsin mi?") },
+                title = { Text(if (isNext) stringResource(R.string.reader_go_to_next_chapter) else stringResource(R.string.reader_go_to_previous_chapter)) },
                 text = {
                     Text(
                         if (isNext) {
-                            "Bölüm sonuna ulaştınız. Sonraki bölüme geçmek üzeresiniz."
+                            stringResource(R.string.reader_you_reached_the_end_of_the_chapter_you_are_about)
                         } else {
-                            "Bölüm başına ulaştınız. Önceki bölüme geçmek üzeresiniz."
+                            stringResource(R.string.reader_you_reached_the_beginning_of_the_chapter_you_are)
                         },
                     )
                 },
@@ -1094,35 +1101,44 @@ fun ReaderScreen(
                                 if (isNext) ReaderTapAction.NEXT_CHAPTER else ReaderTapAction.PREVIOUS_CHAPTER,
                             )
                         },
-                    ) { Text("Geç") }
+                    ) { Text(stringResource(R.string.reader_skip)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { pendingChapterAction = null }) { Text("İptal") }
+                    TextButton(onClick = { pendingChapterAction = null }) { Text(stringResource(R.string.reader_cancel)) }
                 },
             )
         }
 
         if (showTranslateConfirm) {
             val engineLabel = translateConfirmEngineLabel(
+                baseLabel = stringResource(R.string.reader_on_device_translation),
                 activeProfileName = activeTranslationEngineName(
                     profiles = state.translationProfiles,
                     activeProfileId = state.translationSettings.activeProfileId,
                 ),
+                withProfileFormat = stringResource(R.string.reader_on_device_translation_with_profile),
             )
             AlertDialog(
                 onDismissRequest = { showTranslateConfirm = false },
-                title = { Text("Çeviriyi başlat?") },
-                text = { Text(translateConfirmMessage(engineLabel)) },
+                title = { Text(stringResource(R.string.reader_start_translation)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.reader_translate_confirm_message,
+                            engineLabel,
+                        ),
+                    )
+                },
                 confirmButton = {
                     Button(
                         onClick = {
                             showTranslateConfirm = false
                             viewModel.translatePageAt(resolveActivePagePosition())
                         },
-                    ) { Text("Çevir") }
+                    ) { Text(stringResource(R.string.reader_translate)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showTranslateConfirm = false }) { Text("İptal") }
+                    TextButton(onClick = { showTranslateConfirm = false }) { Text(stringResource(R.string.reader_cancel)) }
                 },
             )
         }
@@ -1145,7 +1161,7 @@ fun ReaderScreen(
                 messageIsError = koharuMessageIsError,
                 initialScope = KoharuPageScope.SINGLE,
                 initialPageNumber = (state.currentIndex + 1).coerceAtLeast(1),
-                singleScopeLabel = "Bu sayfa",
+                singleScopeLabel = stringResource(R.string.reader_this_page),
                 progress = koharuProgress,
                 completedPages = koharuCompletion?.first ?: 0,
                 onCancel = { viewModel.cancelKoharu() },
@@ -1622,9 +1638,9 @@ private fun SessionExpiredScreen(
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(STREAM_SESSION_EXPIRED_MESSAGE, style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.reader_session_expired), style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onBack) { Text("Geri") }
+                Button(onClick = onBack) { Text(stringResource(R.string.reader_back)) }
             }
         }
     }
@@ -1660,9 +1676,9 @@ private fun BrokenPagePlaceholder(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRetry) { Text("Tekrar dene") }
+                Button(onClick = onRetry) { Text(stringResource(R.string.reader_retry)) }
                 if (cloudflare) {
-                    Button(onClick = onVerify) { Text("Tarayıcıda doğrula") }
+                    Button(onClick = onVerify) { Text(stringResource(R.string.reader_verify_in_browser)) }
                 }
             }
         }
@@ -1725,16 +1741,20 @@ private fun KoharuReaderProgressBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (progress.isPaused) {
-                            "Koharu duraklatıldı"
+                            stringResource(R.string.reader_koharu_paused)
                         } else {
-                            "Koharu çalışıyor…"
+                            stringResource(R.string.reader_koharu_is_running)
                         },
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Text(
-                        text = "${progress.completedCount} / ${progress.totalCount} sayfa " +
-                            "(%${com.fukivo.app.data.analysis.koharuPercent(progress.completedCount, progress.totalCount)})" +
-                            " · ${progress.stageLabel}",
+                        text = stringResource(
+                            R.string.reader_koharu_progress_line,
+                            progress.completedCount,
+                            progress.totalCount,
+                            "%${com.fukivo.app.data.analysis.koharuPercent(progress.completedCount, progress.totalCount)}",
+                            progress.stageLabel,
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1749,7 +1769,7 @@ private fun KoharuReaderProgressBar(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
                     ) {
-                        Text("Devam et", maxLines = 1)
+                        Text(stringResource(R.string.reader_resume), maxLines = 1)
                     }
                 } else {
                     TextButton(
@@ -1758,7 +1778,7 @@ private fun KoharuReaderProgressBar(
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Text("Duraklat", maxLines = 1)
+                        Text(stringResource(R.string.reader_pause), maxLines = 1)
                     }
                 }
                 TextButton(
@@ -1768,7 +1788,7 @@ private fun KoharuReaderProgressBar(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (progress.isCancelling) "İptal ediliyor…" else "× İptal",
+                        text = if (progress.isCancelling) stringResource(R.string.reader_cancelling) else stringResource(R.string.reader_cancel_2),
                         maxLines = 1,
                     )
                 }

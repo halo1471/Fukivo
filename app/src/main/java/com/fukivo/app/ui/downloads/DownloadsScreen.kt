@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -67,9 +68,9 @@ import com.fukivo.app.ui.components.ModernTabBar
  * İndirmeler ekranı sekmeleri. İleride "Çeviriler" sekmesi buraya eklenir;
  * tek sekme varken TabRow gösterilmez.
  */
-enum class DownloadsTab(val label: String) {
-    DOWNLOADS("İndirmeler"),
-    TRANSLATIONS("Çeviriler"),
+enum class DownloadsTab(val labelRes: Int) {
+    DOWNLOADS(R.string.downloads_tab_downloads),
+    TRANSLATIONS(R.string.downloads_tab_translations),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,13 +110,13 @@ fun DownloadsScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text(selectedTab.label) },
+                title = { Text(stringResource(selectedTab.labelRes)) },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Geri",
+                                contentDescription = stringResource(R.string.downloads_back),
                             )
                         }
                     }
@@ -133,7 +134,7 @@ fun DownloadsScreen(
         ) {
             if (DownloadsTab.entries.size > 1) {
                 ModernTabBar(
-                    tabs = DownloadsTab.entries.map { it.label },
+                    tabs = DownloadsTab.entries.map { stringResource(it.labelRes) },
                     selectedIndex = selectedTab.ordinal,
                     onSelect = { selectedTab = DownloadsTab.entries[it] },
                 )
@@ -166,15 +167,15 @@ fun DownloadsScreen(
                             TextButton(
                                 onClick = viewModel::pauseAll,
                                 enabled = state.hasPausable,
-                            ) { Text("Tümünü duraklat") }
+                            ) { Text(stringResource(R.string.downloads_pause_all)) }
                             TextButton(
                                 onClick = viewModel::resumeAll,
                                 enabled = state.hasResumable,
-                            ) { Text("Tümünü sürdür") }
+                            ) { Text(stringResource(R.string.downloads_resume_all)) }
                             TextButton(
                                 onClick = viewModel::clearCompleted,
                                 enabled = state.hasCompleted,
-                            ) { Text("Tamamlananları temizle") }
+                            ) { Text(stringResource(R.string.downloads_clear_completed)) }
                         }
                     }
                 }
@@ -189,9 +190,9 @@ fun DownloadsScreen(
             } else if (state.items.isEmpty()) {
                 ModernEmptyState(
                     painter = painterResource(R.drawable.ic_download),
-                    title = "İndirme yok",
-                    description = "Kuyruğa bölüm eklediğinizde indirmeler burada görünür.",
-                    actionLabel = if (onBack != null) "Geri dön" else null,
+                    title = stringResource(R.string.downloads_no_downloads),
+                    description = stringResource(R.string.downloads_downloads_appear_here_when_you_add_chapters_to_t),
+                    actionLabel = if (onBack != null) stringResource(R.string.downloads_go_back) else null,
                     onAction = onBack,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -245,8 +246,8 @@ private fun TranslationQueueList(
     if (entries.isEmpty()) {
         ModernEmptyState(
             icon = Icons.Filled.Refresh,
-            title = "Çeviri/analiz kuyruğu boş",
-            description = "Çeviri veya analiz başlatıldığında ilerleme burada görünür.",
+            title = stringResource(R.string.downloads_translation_analysis_queue_is_empty),
+            description = stringResource(R.string.downloads_progress_appears_here_when_translation_or_analys),
             modifier = Modifier.fillMaxSize(),
         )
         return
@@ -270,11 +271,13 @@ private fun TranslationQueueList(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = entry.chapterTitle.ifBlank { "Bölüm #${entry.chapterId}" },
+                        text = entry.chapterTitle.ifBlank {
+                            stringResource(R.string.downloads_chapter_fallback, entry.chapterId)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     ModernStatusPill(
-                        text = "${entry.stage} %${entry.percent}",
+                        text = stringResource(R.string.downloads_progress_percent, entry.stage, entry.percent),
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -284,7 +287,10 @@ private fun TranslationQueueList(
                     )
                     if (entry.failedPageIndices.isNotEmpty()) {
                         Text(
-                            text = "Hatalı sayfalar: ${entry.failedPageIndices.joinToString(", ")}",
+                            text = stringResource(
+                                R.string.downloads_failed_pages,
+                                entry.failedPageIndices.joinToString(", "),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -301,19 +307,19 @@ private fun TranslationQueueList(
                             TextButton(onClick = { onRetry(entry.chapterId) }) {
                                 Text(
                                     if (entry.failedPageIndices.isEmpty()) {
-                                        "Tekrar dene"
+                                        stringResource(R.string.downloads_retry)
                                     } else {
-                                        "Hatalıları tekrar dene"
+                                        stringResource(R.string.downloads_retry_failed)
                                     },
                                 )
                             }
                             TextButton(onClick = { onCancel(entry.chapterId) }) {
-                                Text("Kapat")
+                                Text(stringResource(R.string.downloads_close))
                             }
                         }
                     } else {
                         TextButton(onClick = { onCancel(entry.chapterId) }) {
-                            Text("İptal")
+                            Text(stringResource(R.string.downloads_cancel))
                         }
                     }
                 }
@@ -376,7 +382,7 @@ private fun DownloadQueueRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             ModernIconBadge(
                 icon = Icons.Filled.Menu,
-                contentDescription = "Sıralamak için sürükle",
+                contentDescription = stringResource(R.string.downloads_drag_to_reorder),
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             )
@@ -405,26 +411,26 @@ private fun DownloadQueueRow(
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "Seçenekler")
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.downloads_options))
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("En başa al") },
+                        text = { Text(stringResource(R.string.downloads_move_to_top)) },
                         enabled = index > 0,
                         onClick = { menuOpen = false; onMoveToFront() },
                     )
                     DropdownMenuItem(
-                        text = { Text("En sona al") },
+                        text = { Text(stringResource(R.string.downloads_move_to_bottom)) },
                         enabled = index < itemCount - 1,
                         onClick = { menuOpen = false; onMoveToEnd() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Yukarı taşı") },
+                        text = { Text(stringResource(R.string.downloads_move_up)) },
                         enabled = index > 0,
                         onClick = { menuOpen = false; onMoveUp() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Aşağı taşı") },
+                        text = { Text(stringResource(R.string.downloads_move_down)) },
                         enabled = index < itemCount - 1,
                         onClick = { menuOpen = false; onMoveDown() },
                     )
@@ -455,13 +461,17 @@ private fun DownloadQueueRow(
 
         if (item.failures.isNotEmpty()) {
             TextButton(onClick = { failuresExpanded = !failuresExpanded }) {
-                Text("Hatalı sayfalar (${item.failures.size})")
+                Text(stringResource(R.string.downloads_failures_expanded, item.failures.size))
             }
             if (failuresExpanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     item.failures.forEach { failure ->
                         Text(
-                            text = "Sayfa ${failure.index}: ${failure.reason}",
+                            text = stringResource(
+                                R.string.downloads_failure_line,
+                                failure.index,
+                                failure.reason,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -485,24 +495,24 @@ private fun DownloadQueueRow(
         ) {
             when (item.status) {
                 DownloadQueueStatus.DOWNLOADING, DownloadQueueStatus.PENDING ->
-                    TextButton(onClick = onPause) { Text("Duraklat") }
+                    TextButton(onClick = onPause) { Text(stringResource(R.string.downloads_pause)) }
 
                 DownloadQueueStatus.PAUSED ->
-                    TextButton(onClick = onResume) { Text("Sürdür") }
+                    TextButton(onClick = onResume) { Text(stringResource(R.string.downloads_resume)) }
 
                 DownloadQueueStatus.PARTIAL -> {
-                    TextButton(onClick = onRetry) { Text("Tekrar dene") }
-                    TextButton(onClick = onSaveWithoutFailures) { Text("Hatasızları kaydet") }
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.downloads_retry)) }
+                    TextButton(onClick = onSaveWithoutFailures) { Text(stringResource(R.string.downloads_save_without_errors)) }
                 }
 
                 DownloadQueueStatus.FAILED ->
-                    TextButton(onClick = onRetry) { Text("Tekrar dene") }
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.downloads_retry)) }
 
                 DownloadQueueStatus.COMPLETED -> Unit
             }
             if (item.status != DownloadQueueStatus.COMPLETED) {
                 TextButton(onClick = onCancel) {
-                    Text("İptal", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.downloads_cancel), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -510,21 +520,25 @@ private fun DownloadQueueRow(
     }
 }
 
+@Composable
 private fun DownloadQueueItem.statusLabel(): String {
-    if (waitingForWifi) return "Wi-Fi bekleniyor"
-    return when (status) {
-        DownloadQueueStatus.PENDING -> "Bekliyor"
-        DownloadQueueStatus.DOWNLOADING -> "İndiriliyor"
-        DownloadQueueStatus.PAUSED -> "Duraklatıldı"
-        DownloadQueueStatus.PARTIAL -> "Kısmi hatalı"
-        DownloadQueueStatus.FAILED -> "Başarısız"
-        DownloadQueueStatus.COMPLETED -> "Tamamlandı"
-    }
+    if (waitingForWifi) return stringResource(R.string.downloads_waiting_for_wi_fi)
+    return stringResource(
+        when (status) {
+            DownloadQueueStatus.PENDING -> R.string.downloads_pending
+            DownloadQueueStatus.DOWNLOADING -> R.string.downloads_downloading
+            DownloadQueueStatus.PAUSED -> R.string.downloads_paused
+            DownloadQueueStatus.PARTIAL -> R.string.downloads_partially_failed
+            DownloadQueueStatus.FAILED -> R.string.downloads_failed
+            DownloadQueueStatus.COMPLETED -> R.string.downloads_completed
+        },
+    )
 }
 
+@Composable
 private fun progressText(item: DownloadQueueItem): String =
     if (item.totalPages > 0) {
         "${item.downloadedPages}/${item.totalPages}"
     } else {
-        "Hazırlanıyor"
+        stringResource(R.string.downloads_preparing)
     }

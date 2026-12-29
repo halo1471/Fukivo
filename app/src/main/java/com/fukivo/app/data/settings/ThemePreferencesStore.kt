@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.fukivo.app.domain.settings.AppLanguage
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DEFAULT_CUSTOM_THEME_COLOR
 import com.fukivo.app.domain.theme.DragonAccentMode
@@ -25,6 +26,7 @@ import kotlinx.serialization.json.Json
 private const val THEME_STORE_NAME = "theme_preferences"
 private val THEME_PREFERENCES_KEY = stringPreferencesKey("theme_preferences_json")
 private val CUSTOM_THEME_COLOR_KEY = intPreferencesKey("custom_theme_color")
+private val APP_LANGUAGE_KEY = stringPreferencesKey("app_language")
 
 val Context.themePreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = THEME_STORE_NAME,
@@ -43,6 +45,14 @@ class ThemePreferencesStore(
     val preferences: Flow<ThemePreferences> = dataStore.data
         .catch { emit(emptyPreferences()) }
         .map { preferences -> preferences.decode() }
+
+    val appLanguage: Flow<AppLanguage> = dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> AppLanguage.fromStorage(preferences[APP_LANGUAGE_KEY]) }
+
+    suspend fun saveAppLanguage(language: AppLanguage) {
+        dataStore.edit { it[APP_LANGUAGE_KEY] = language.storageValue }
+    }
 
     suspend fun save(preferences: ThemePreferences) {
         dataStore.edit {

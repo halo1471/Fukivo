@@ -58,6 +58,8 @@ import com.fukivo.app.ui.theme.offsetToHueSaturation
 import com.fukivo.app.ui.theme.parseHexColor
 import com.fukivo.app.ui.theme.rgbToHsv
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource
+import com.fukivo.app.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,11 +89,11 @@ fun CustomThemePickerSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Özel Tema Rengi",
+                    text = stringResource(R.string.settings_custom_theme_color),
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = "Renk çarkından ton ve doygunluk, çubuktan parlaklık seçin.",
+                    text = stringResource(R.string.settings_pick_hue_and_saturation_from_the_color_wheel_and),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -115,7 +117,7 @@ fun CustomThemePickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Parlaklık",
+                        text = stringResource(R.string.settings_brightness),
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
@@ -143,13 +145,13 @@ fun CustomThemePickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ColorPreview(label = "Önceki", argb = initialColorArgb)
+                ColorPreview(label = stringResource(R.string.settings_previous), argb = initialColorArgb)
                 Text(
                     text = "→",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                ColorPreview(label = "Yeni", argb = selectedArgb)
+                ColorPreview(label = stringResource(R.string.settings_new), argb = selectedArgb)
                 OutlinedTextField(
                     value = hexInput,
                     onValueChange = { raw ->
@@ -177,7 +179,7 @@ fun CustomThemePickerSheet(
                 ),
             ) {
                 Text(
-                    text = "Rengi Onayla",
+                    text = stringResource(R.string.settings_confirm_color),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -185,7 +187,7 @@ fun CustomThemePickerSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Hazır Paletler",
+                    text = stringResource(R.string.settings_preset_palettes),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 CUSTOM_THEME_PRESETS.forEach { preset ->

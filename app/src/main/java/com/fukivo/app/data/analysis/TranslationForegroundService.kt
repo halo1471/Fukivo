@@ -187,7 +187,7 @@ class TranslationForegroundService : Service() {
 
         fun publishResult(
             phase: TranslationNotificationPhase,
-            completionTitle: String = "Çeviri tamamlandı",
+            completionTitle: String = "",
             detail: String = "",
             errorMessage: String = "",
         ) {

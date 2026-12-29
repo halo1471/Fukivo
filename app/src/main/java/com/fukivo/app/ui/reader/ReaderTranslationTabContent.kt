@@ -26,8 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.CircularProgressIndicator
+import com.fukivo.app.R
 import com.fukivo.app.domain.translation.EngineProfileSummary
 import com.fukivo.app.domain.translation.TranslationSettings
 import com.fukivo.app.ui.translation.SectionTitle
@@ -62,7 +64,7 @@ fun ReaderTranslationTabContent(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onOpenBubbleEditor != null || onOpenPageBoundary != null) {
-            SectionTitle("Baloncuk düzenleyici")
+            SectionTitle(stringResource(R.string.reader_tab_bubble_editor))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -72,7 +74,7 @@ fun ReaderTranslationTabContent(
                         onClick = onOpenBubbleEditor,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Tam ekran düzenleyici")
+                        Text(stringResource(R.string.reader_tab_fullscreen_editor))
                     }
                 }
                 if (onOpenPageBoundary != null) {
@@ -80,52 +82,53 @@ fun ReaderTranslationTabContent(
                         onClick = onOpenPageBoundary,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Sayfa sınırı")
+                        Text(stringResource(R.string.reader_tab_page_boundary))
                     }
                 }
             }
         }
 
-        SectionTitle("Katman")
+        SectionTitle(stringResource(R.string.reader_tab_layer))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = renderLayerMode == com.fukivo.app.domain.render.RenderLayerMode.ORIGINAL,
                 onClick = {
                     onRenderLayerModeChange(com.fukivo.app.domain.render.RenderLayerMode.ORIGINAL)
                 },
-                label = { Text("Orijinal") },
+                label = { Text(stringResource(R.string.reader_tab_original)) },
             )
             FilterChip(
                 selected = renderLayerMode == com.fukivo.app.domain.render.RenderLayerMode.CLEANED,
                 onClick = {
                     onRenderLayerModeChange(com.fukivo.app.domain.render.RenderLayerMode.CLEANED)
                 },
-                label = { Text("Temizlenmiş") },
+                label = { Text(stringResource(R.string.reader_tab_cleaned)) },
             )
             FilterChip(
                 selected = renderLayerMode == com.fukivo.app.domain.render.RenderLayerMode.RENDERED,
                 onClick = {
                     onRenderLayerModeChange(com.fukivo.app.domain.render.RenderLayerMode.RENDERED)
                 },
-                label = { Text("Yerleştirilmiş") },
+                label = { Text(stringResource(R.string.reader_tab_rendered)) },
             )
         }
         Text(
-            text = "Sayfaya basılı tutunca anlık orijinal görünür.",
+            text = stringResource(R.string.reader_tab_hold_on_the_page_to_preview_the_original_instant),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        SectionTitle("Canlı çeviri")
+        SectionTitle(stringResource(R.string.reader_tab_live_translation))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Canlı otomatik çeviri", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.reader_tab_live_auto_translation), style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    text = "Sayfa görünür olduğunda otomatik çevrilir (yalnızca indirilmiş " +
-                        "bölümlerde). Varsayılan olarak kapalıdır.",
+                    text = stringResource(
+                        R.string.reader_tab_translates_automatically_when_the_page_becomes_v,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -137,7 +140,7 @@ fun ReaderTranslationTabContent(
         }
 
         if (onAnalyzeCurrentPage != null) {
-            SectionTitle("Baloncuk analizi (debug)")
+            SectionTitle(stringResource(R.string.reader_tab_bubble_analysis_debug))
             BubbleLegend()
             Button(
                 onClick = onAnalyzeCurrentPage,
@@ -148,25 +151,29 @@ fun ReaderTranslationTabContent(
                     CircularProgressIndicator(
                         modifier = Modifier.padding(end = 8.dp).size(16.dp),
                     )
-                    Text("Analiz ediliyor...")
+                    Text(stringResource(R.string.reader_tab_analyzing))
                 } else {
-                    Text("Bu sayfayı analiz et (debug)")
+                    Text(stringResource(R.string.reader_tab_analyze_this_page_debug))
                 }
             }
             if (analysisInProgress && onCancelAnalysis != null) {
                 TextButton(onClick = onCancelAnalysis) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "İptal",
+                        contentDescription = stringResource(R.string.reader_tab_cancel),
                         modifier = Modifier.size(18.dp),
                     )
-                    Text("İptal", modifier = Modifier.padding(start = 4.dp))
+                    Text(stringResource(R.string.reader_tab_cancel), modifier = Modifier.padding(start = 4.dp))
                 }
             }
             if (analysisDetectorName != null || analysisDurationMs != null) {
                 Text(
-                    text = "Dedektör: ${analysisDetectorName ?: "—"} · " +
-                        "Süre: ${analysisDurationMs ?: 0} ms · $analysisBubbleCount baloncuk",
+                    text = stringResource(
+                        R.string.reader_tab_detector_line,
+                        analysisDetectorName ?: "—",
+                        analysisDurationMs ?: 0,
+                        analysisBubbleCount,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -191,10 +198,10 @@ fun ReaderTranslationTabContent(
             }
         }
 
-        SectionTitle("Aktif çeviri motoru")
+        SectionTitle(stringResource(R.string.reader_tab_active_translation_engine))
         if (profiles.isEmpty()) {
             Text(
-                text = "Henüz çeviri motoru yok. Ayarlar > Çeviri Motorları bölümünden ekleyin.",
+                text = stringResource(R.string.reader_tab_no_translation_engine_yet_add_one_from_settings),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -214,7 +221,7 @@ fun ReaderTranslationTabContent(
             }
             if (profiles.none { it.enabled }) {
                 Text(
-                    text = "Aktif motor devre dışı. Ayarlar'dan bir motoru etkinleştirin.",
+                    text = stringResource(R.string.reader_tab_active_engine_is_disabled_enable_one_from_settin),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -229,10 +236,10 @@ fun ReaderTranslationTabContent(
                 ?: profiles.firstOrNull { it.enabled }?.supportsVision,
         )
 
-        SectionTitle("Karakter sözlüğü (bu seri)")
+        SectionTitle(stringResource(R.string.reader_tab_character_glossary_this_series))
         if (!seriesAvailable) {
             Text(
-                text = "Bu bölümde seri bilgisi yok; sözlük kullanılamıyor.",
+                text = stringResource(R.string.reader_tab_no_series_info_in_this_chapter_glossary_is_unava),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -247,14 +254,14 @@ fun ReaderTranslationTabContent(
                 OutlinedTextField(
                     value = source,
                     onValueChange = { source = it },
-                    label = { Text("Kaynak terim") },
+                    label = { Text(stringResource(R.string.reader_tab_source_term)) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = target,
                     onValueChange = { target = it },
-                    label = { Text("Çeviri") },
+                    label = { Text(stringResource(R.string.reader_tab_translation)) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                 )
@@ -266,7 +273,7 @@ fun ReaderTranslationTabContent(
                     target = ""
                 },
                 enabled = source.isNotBlank() && target.isNotBlank(),
-            ) { Text("Terim ekle") }
+            ) { Text(stringResource(R.string.reader_tab_add_term)) }
 
             glossary.entries.sortedBy { it.key.lowercase() }.forEach { (key, value) ->
                 Row(
@@ -278,7 +285,7 @@ fun ReaderTranslationTabContent(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                     )
-                    TextButton(onClick = { onRemoveGlossary(key) }) { Text("Sil") }
+                    TextButton(onClick = { onRemoveGlossary(key) }) { Text(stringResource(R.string.reader_tab_delete)) }
                 }
             }
         }

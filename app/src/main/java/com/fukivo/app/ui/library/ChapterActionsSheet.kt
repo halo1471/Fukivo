@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fukivo.app.domain.model.Chapter
+import androidx.compose.ui.res.stringResource
+import com.fukivo.app.R
 
 /** Bölüm sheet'inde gösterilen durum rozeti; null ise rozet çizilmez. */
 data class ChapterActionsStatus(
@@ -53,10 +55,10 @@ data class ChapterActionsStatus(
     val tone: ChapterBadgeTone,
 )
 
-/** Sheet başlığındaki kısa bilgi: "X sayfa" ve varsa durum rozeti. */
-fun chapterActionsSummary(pageCount: Int, status: ChapterActionsStatus?): String =
+/** Sheet başlığındaki kısa bilgi: sayfa etiketi ve varsa durum rozeti. */
+fun chapterActionsSummary(pagesLabel: String, status: ChapterActionsStatus?): String =
     buildString {
-        append("$pageCount sayfa")
+        append(pagesLabel)
         status?.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
     }
 
@@ -116,7 +118,10 @@ fun ChapterActionsSheet(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
             Text(
-                text = chapterActionsSummary(chapter.pageCount, status),
+                text = chapterActionsSummary(
+                    pagesLabel = stringResource(R.string.library_pages, chapter.pageCount),
+                    status = status,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -126,11 +131,11 @@ fun ChapterActionsSheet(
             Spacer(Modifier.size(16.dp))
 
             if (activeOperation) {
-                ChapterActionsGroup(title = "Süren işlem") {
+                ChapterActionsGroup(title = stringResource(R.string.library_in_progress)) {
                     ChapterActionRow(
                         icon = Icons.Rounded.Close,
-                        title = "İşlemi iptal et",
-                        subtitle = "Biten sayfalar korunur",
+                        title = stringResource(R.string.library_cancel_operation),
+                        subtitle = stringResource(R.string.library_completed_pages_are_kept),
                         contentColor = MaterialTheme.colorScheme.error,
                         onClick = action(onCancelOperation),
                     )
@@ -139,30 +144,30 @@ fun ChapterActionsSheet(
             }
 
             // Grup 1: Çeviri & Algılama
-            ChapterActionsGroup(title = "Çeviri & Algılama") {
+            ChapterActionsGroup(title = stringResource(R.string.library_translation_detection)) {
                 ChapterActionRow(
                     icon = Icons.Rounded.PlayArrow,
-                    title = "Algıla + Çevir",
-                    subtitle = "Telefon içi OCR ve çeviriyi tek adımda yapar",
+                    title = stringResource(R.string.library_detect_translate),
+                    subtitle = stringResource(R.string.library_runs_on_device_ocr_and_translation_in_one_step),
                     onClick = action(onAnalyzeAndTranslate),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Search,
-                    title = "Baloncukları tara (OCR)",
+                    title = stringResource(R.string.library_scan_bubbles_ocr),
                     onClick = action(onScan),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.AutoMirrored.Rounded.Send,
-                    title = "Çevir",
+                    title = stringResource(R.string.library_translate),
                     onClick = action(onTranslate),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Build,
-                    title = "Koharu (PC Bridge)",
-                    badge = if (koharuBridgeEnabled) "Hazır" else "Kapalı",
+                    title = stringResource(R.string.library_koharu_pc_bridge),
+                    badge = if (koharuBridgeEnabled) stringResource(R.string.library_ready) else stringResource(R.string.library_off),
                     badgeIsActive = koharuBridgeEnabled,
                     showChevron = true,
                     onClick = action(onKoharu),
@@ -171,28 +176,28 @@ fun ChapterActionsSheet(
             Spacer(Modifier.size(12.dp))
 
             // Grup 2: Bölüm Araçları
-            ChapterActionsGroup(title = "Bölüm Araçları") {
+            ChapterActionsGroup(title = stringResource(R.string.library_chapter_tools)) {
                 ChapterActionRow(
                     icon = Icons.Rounded.List,
-                    title = "Sayfaları akıllı dilimle (SmartStitch)",
+                    title = stringResource(R.string.library_smart_slice_pages_smartstitch),
                     onClick = action(onSmartStitch),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Share,
-                    title = "Dışa aktar",
+                    title = stringResource(R.string.library_export),
                     onClick = action(onExport),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Edit,
-                    title = "Yeniden adlandır",
+                    title = stringResource(R.string.library_rename),
                     onClick = action(onRename),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                    title = "Taşı",
+                    title = stringResource(R.string.library_move),
                     onClick = action(onMove),
                 )
             }
@@ -200,28 +205,28 @@ fun ChapterActionsSheet(
 
             // Grup 3: Temizleme & Silme
             ChapterActionsGroup(
-                title = "Temizleme & Silme",
+                title = stringResource(R.string.library_cleanup_delete),
                 container = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
             ) {
                 ChapterActionRow(
                     icon = Icons.Rounded.Refresh,
-                    title = "Çeviriyi temizle",
-                    subtitle = "Algılama korunur",
+                    title = stringResource(R.string.library_clear_translation),
+                    subtitle = stringResource(R.string.library_detection_is_preserved),
                     contentColor = MaterialTheme.colorScheme.error,
                     onClick = action(onClearTranslation),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Clear,
-                    title = "Algılamayı (OCR) temizle",
-                    subtitle = "Tüm kutu ve OCR verisi silinir",
+                    title = stringResource(R.string.library_clear_detection_ocr),
+                    subtitle = stringResource(R.string.library_all_boxes_and_ocr_data_are_deleted),
                     contentColor = MaterialTheme.colorScheme.error,
                     onClick = action(onClearDetection),
                 )
                 ChapterActionsDivider()
                 ChapterActionRow(
                     icon = Icons.Rounded.Delete,
-                    title = "Sil",
+                    title = stringResource(R.string.library_delete),
                     contentColor = MaterialTheme.colorScheme.error,
                     onClick = action(onDelete),
                 )

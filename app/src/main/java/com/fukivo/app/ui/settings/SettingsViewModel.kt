@@ -1,8 +1,10 @@
 package com.fukivo.app.ui.settings
 
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fukivo.app.R
 import com.fukivo.app.data.files.StreamPageCache
 import com.fukivo.app.data.settings.DownloadSettingsStore
 import com.fukivo.app.data.settings.LibrarySettingsStore
@@ -16,9 +18,11 @@ import com.fukivo.app.data.updates.LibraryUpdateInterval
 import com.fukivo.app.data.updates.LibraryUpdateScheduler
 import com.fukivo.app.domain.reader.ReaderSettings
 import com.fukivo.app.domain.reader.ReaderSettingsStore
+import com.fukivo.app.domain.settings.AppLanguage
 import com.fukivo.app.extension.ExtensionSettingsStore
 import com.fukivo.app.extension.store.ExtensionUpdateInterval
 import com.fukivo.app.extension.store.ExtensionUpdateScheduler
+import com.fukivo.app.ui.locale.AppLocaleManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import eu.kanade.tachiyomi.network.NetworkLogStore
 import javax.inject.Inject
@@ -60,13 +64,16 @@ class SettingsViewModel @Inject constructor(
         _backupMessage.value = null
     }
 
+    private fun localizedString(@StringRes resId: Int): String =
+        AppLocaleManager.localizedContext(context).getString(resId)
+
     /** SAF CreateDocument hedefi hazır: yedeği JSON olarak yazar. */
     fun exportSettingsTo(uri: Uri) {
         viewModelScope.launch {
             _backupMessage.value = runCatching { settingsBackupManager.exportTo(uri) }
                 .fold(
-                    onSuccess = { "Ayarlar dışa aktarıldı." },
-                    onFailure = { "Ayarlar dışa aktarılamadı." },
+                    onSuccess = { localizedString(R.string.settings_backup_exported) },
+                    onFailure = { localizedString(R.string.settings_backup_export_failed) },
                 )
         }
     }
@@ -76,7 +83,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { settingsBackupManager.readText(uri) }
                 .onSuccess { text -> _pendingImport.value = text }
-                .onFailure { _backupMessage.value = "Yedek dosyası okunamadı." }
+                .onFailure { _backupMessage.value = localizedString(R.string.settings_backup_read_failed) }
         }
     }
 
@@ -86,8 +93,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _backupMessage.value = runCatching { settingsBackupManager.importJson(text) }
                 .fold(
-                    onSuccess = { "Ayarlar içe aktarıldı. API anahtarlarınız korundu." },
-                    onFailure = { "Ayarlar içe aktarılamadı; dosya geçersiz olabilir." },
+                    onSuccess = { localizedString(R.string.settings_backup_imported) },
+                    onFailure = { localizedString(R.string.settings_backup_import_failed) },
                 )
         }
     }
@@ -113,8 +120,8 @@ class SettingsViewModel @Inject constructor(
                         mimeType = "application/json",
                         title = "fukivo-ayarlar.json",
                     )
-                "Ayarlar hazır; Drive ekranında kaydedin."
-            }.getOrElse { "Ayarlar Drive'a hazırlanamadı." }
+                localizedString(R.string.settings_backup_drive_ready)
+            }.getOrElse { localizedString(R.string.settings_backup_drive_failed) }
         }
     }
 
@@ -124,6 +131,15 @@ class SettingsViewModel @Inject constructor(
 
     val themePreferences = themePreferencesStore.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemePreferences.DEFAULTS)
+
+    val appLanguage: StateFlow<AppLanguage> = themePreferencesStore.appLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppLanguage.SYSTEM)
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            runCatching { themePreferencesStore.saveAppLanguage(language) }
+        }
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {

@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -77,6 +78,7 @@ import com.fukivo.app.data.analysis.KoharuHealthResult
 import com.fukivo.app.data.files.StreamPageCache
 import com.fukivo.app.data.render.AiModelState
 import com.fukivo.app.data.updates.LibraryUpdateInterval
+import com.fukivo.app.domain.settings.AppLanguage
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
@@ -88,23 +90,26 @@ import com.fukivo.app.ui.reader.label
 
 private val SettingsEmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-private enum class SettingsCategory(val title: String) {
-    TRANSLATION_AI("Çeviri & AI Motoru"),
-    APPEARANCE_READER("Görünüm & Okuyucu"),
-    LIBRARY_DOWNLOADS("Kütüphane & İndirmeler"),
-    DATA_BACKUP("Veri, Yedekleme & Drive"),
+private enum class SettingsCategory(@StringRes val titleRes: Int) {
+    TRANSLATION_AI(R.string.settings_translation_ai_engine),
+    APPEARANCE_READER(R.string.settings_appearance_reader),
+    LIBRARY_DOWNLOADS(R.string.settings_library_downloads),
+    DATA_BACKUP(R.string.settings_data_backup_drive),
 }
 
+@Composable
 private fun intervalLabel(interval: ExtensionUpdateInterval): String =
-    interval.hours?.let { "$it sa" } ?: "Kapalı"
+    interval.hours?.let { stringResource(R.string.settings_interval_hours, it) } ?: stringResource(R.string.settings_off)
 
+@Composable
 private fun intervalLabel(interval: LibraryUpdateInterval): String =
-    interval.hours?.let { "$it sa" } ?: "Kapalı"
+    interval.hours?.let { stringResource(R.string.settings_interval_hours, it) } ?: stringResource(R.string.settings_off)
 
+@Composable
 private fun themeModeShortLabel(mode: ThemeMode): String = when (mode) {
-    ThemeMode.SYSTEM -> "Sistem"
-    ThemeMode.LIGHT -> "Açık"
-    ThemeMode.DARK -> "Koyu"
+    ThemeMode.SYSTEM -> stringResource(R.string.settings_system)
+    ThemeMode.LIGHT -> stringResource(R.string.settings_on)
+    ThemeMode.DARK -> stringResource(R.string.settings_dark)
 }
 
 @Composable
@@ -145,6 +150,7 @@ fun SettingsScreen(
     val latestTraceZip by viewModel.latestTraceZip.collectAsStateWithLifecycle()
     val detectorInfo by viewModel.detectorInfo.collectAsStateWithLifecycle()
     val themePreferences by viewModel.themePreferences.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
     var confirmClearStreamCache by remember { mutableStateOf(false) }
@@ -185,19 +191,19 @@ fun SettingsScreen(
     BackHandler(enabled = category != null) { category = null }
 
     val koharuBadge = when {
-        !koharuBridgeEnabled -> "Kapalı"
-        koharuHealth == KoharuHealthResult.Ready -> "Hazır"
-        else -> "Açık"
+        !koharuBridgeEnabled -> stringResource(R.string.settings_off_2)
+        koharuHealth == KoharuHealthResult.Ready -> stringResource(R.string.settings_ready)
+        else -> stringResource(R.string.settings_on_2)
     }
     val baberuShort = when (baberuModelState) {
-        is AiModelState.Ready -> "Baberu Hazır"
-        is AiModelState.Downloading -> "Baberu indiriliyor"
-        else -> "Baberu yok"
+        is AiModelState.Ready -> stringResource(R.string.settings_baberu_ready)
+        is AiModelState.Downloading -> stringResource(R.string.settings_downloading_baberu)
+        else -> stringResource(R.string.settings_baberu_missing)
     }
     val lamaShort = when (aiModelState) {
-        is AiModelState.Ready -> "LaMa Hazır"
-        is AiModelState.Downloading -> "LaMa indiriliyor"
-        else -> "LaMa yok"
+        is AiModelState.Ready -> stringResource(R.string.settings_lama_ready)
+        is AiModelState.Downloading -> stringResource(R.string.settings_downloading_lama)
+        else -> stringResource(R.string.settings_lama_missing)
     }
     val aiSummary = "$baberuShort · $lamaShort · Koharu $koharuBadge"
     val appearanceSummary = buildString {
@@ -206,11 +212,15 @@ fun SettingsScreen(
         append(themePreferences.palette.label)
         if (themePreferences.amoledBlack) append(" · AMOLED")
     }
-    val librarySummary =
-        "Eklenti: ${intervalLabel(extensionUpdateInterval)} · " +
-            "Takip: ${intervalLabel(libraryUpdateInterval)}"
-    val dataSummary =
-        "Yerel & Drive · Önbellek: ${Formatter.formatFileSize(context, streamCacheBytes)}"
+    val librarySummary = stringResource(
+        R.string.settings_library_summary,
+        intervalLabel(extensionUpdateInterval),
+        intervalLabel(libraryUpdateInterval),
+    )
+    val dataSummary = stringResource(
+        R.string.settings_data_summary,
+        Formatter.formatFileSize(context, streamCacheBytes),
+    )
     val activeOcrLabel = when (ocrEngineMode) {
         DetectionSettingsStore.OCR_MODE_PADDLE -> "PaddleOCR"
         DetectionSettingsStore.OCR_MODE_ML_KIT -> "ML Kit"
@@ -218,9 +228,9 @@ fun SettingsScreen(
         else -> ocrEngineMode
     }
     val lamaSummary = when (aiModelState) {
-        is AiModelState.Ready -> SystemSummaryItem("LaMa", "Hazır", SystemSummaryTone.SUCCESS)
-        is AiModelState.Downloading -> SystemSummaryItem("LaMa", "İndiriliyor", SystemSummaryTone.PRIMARY)
-        else -> SystemSummaryItem("LaMa", "Yok", SystemSummaryTone.NEUTRAL)
+        is AiModelState.Ready -> SystemSummaryItem("LaMa", stringResource(R.string.settings_ready), SystemSummaryTone.SUCCESS)
+        is AiModelState.Downloading -> SystemSummaryItem("LaMa", stringResource(R.string.settings_downloading), SystemSummaryTone.PRIMARY)
+        else -> SystemSummaryItem("LaMa", stringResource(R.string.settings_not_installed), SystemSummaryTone.NEUTRAL)
     }
     val koharuSummaryReady = koharuBridgeEnabled && koharuHealth == KoharuHealthResult.Ready
     val systemSummaryItems = listOf(
@@ -228,7 +238,7 @@ fun SettingsScreen(
         lamaSummary,
         SystemSummaryItem(
             label = "Koharu",
-            value = if (koharuSummaryReady) "Hazır" else "Kapalı",
+            value = if (koharuSummaryReady) stringResource(R.string.settings_ready) else stringResource(R.string.settings_off_2),
             tone = if (koharuSummaryReady) SystemSummaryTone.SUCCESS else SystemSummaryTone.NEUTRAL,
         ),
     )
@@ -260,7 +270,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Çeviri, görünüm ve depolama",
+                        text = stringResource(R.string.settings_translation_appearance_and_storage),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
@@ -268,7 +278,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     SystemSummaryCard(items = systemSummaryItems)
 
-                    SettingsSectionLabel("Hızlı Erişim")
+                    SettingsSectionLabel(stringResource(R.string.settings_quick_access))
                     SettingsCardGroup {
                         SettingsHubTile(
                             icon = Icons.Rounded.Build,
@@ -292,19 +302,19 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Send,
                             iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                             iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                            title = "Çeviri Motorları",
-                            subtitle = "Çeviri motorlarını ekleyin, düzenleyin ve gizlilik tercihlerini yönetin.",
+                            title = stringResource(R.string.settings_translation_engines),
+                            subtitle = stringResource(R.string.settings_add_and_edit_translation_engines_and_manage_priv),
                             onClick = onOpenTranslationEngines,
                         )
                     }
 
-                    SettingsSectionLabel("Kategoriler")
+                    SettingsSectionLabel(stringResource(R.string.settings_categories))
                     SettingsCardGroup {
                         SettingsHubTile(
                             icon = Icons.Rounded.Send,
                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                             iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                            title = SettingsCategory.TRANSLATION_AI.title,
+                            title = stringResource(SettingsCategory.TRANSLATION_AI.titleRes),
                             subtitle = aiSummary,
                             onClick = { category = SettingsCategory.TRANSLATION_AI },
                         )
@@ -313,7 +323,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Star,
                             iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                             iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                            title = SettingsCategory.APPEARANCE_READER.title,
+                            title = stringResource(SettingsCategory.APPEARANCE_READER.titleRes),
                             subtitle = appearanceSummary,
                             onClick = { category = SettingsCategory.APPEARANCE_READER },
                         )
@@ -322,7 +332,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Home,
                             iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                             iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                            title = SettingsCategory.LIBRARY_DOWNLOADS.title,
+                            title = stringResource(SettingsCategory.LIBRARY_DOWNLOADS.titleRes),
                             subtitle = librarySummary,
                             onClick = { category = SettingsCategory.LIBRARY_DOWNLOADS },
                         )
@@ -331,14 +341,14 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Share,
                             iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                             iconContainer = MaterialTheme.colorScheme.surfaceVariant,
-                            title = SettingsCategory.DATA_BACKUP.title,
+                            title = stringResource(SettingsCategory.DATA_BACKUP.titleRes),
                             subtitle = dataSummary,
                             onClick = { category = SettingsCategory.DATA_BACKUP },
                         )
                     }
                 }
             } else {
-                SettingsCategoryPage(title = target.title, onBack = { category = null }) {
+                SettingsCategoryPage(title = stringResource(target.titleRes), onBack = { category = null }) {
                     when (target) {
                         SettingsCategory.TRANSLATION_AI -> TranslationAiSettings(
                             performanceMode = performanceMode,
@@ -380,6 +390,8 @@ fun SettingsScreen(
 
                         SettingsCategory.APPEARANCE_READER -> AppearanceReaderSettings(
                             themePreferences = themePreferences,
+                            appLanguage = appLanguage,
+                            onAppLanguageChange = viewModel::setAppLanguage,
                             onThemeModeChange = viewModel::setThemeMode,
                             onPaletteChange = viewModel::setThemePalette,
                             onCustomThemeColorChange = viewModel::setCustomThemeColor,
@@ -387,8 +399,11 @@ fun SettingsScreen(
                             onDragonBackgroundChange = viewModel::setDragonBackgroundEnabled,
                             onDragonAccentModeChange = viewModel::setDragonAccentMode,
                             onOpenNavigationSettings = onOpenNavigationSettings,
-                            readerSummary = "${readerSettings.readingMode.label()} • " +
-                                "${readerSettings.backgroundMode.label()} arka plan",
+                            readerSummary = stringResource(
+                                R.string.settings_reader_summary,
+                                readerSettings.readingMode.label(),
+                                readerSettings.backgroundMode.label(),
+                            ),
                             onOpenReaderSettings = { showReaderSettings = true },
                         )
 
@@ -446,18 +461,15 @@ fun SettingsScreen(
     if (pendingImport != null) {
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingImport,
-            title = { Text("Ayarlar içe aktarılsın mı?") },
+            title = { Text(stringResource(R.string.settings_import_settings)) },
             text = {
-                Text(
-                    "Mevcut ayarlar yedekteki değerlerle değiştirilecek; " +
-                        "kayıtlı API anahtarlarınız korunur.",
-                )
+                Text(stringResource(R.string.settings_current_settings_will_be_replaced_with_the_backu))
             },
             confirmButton = {
-                Button(onClick = viewModel::confirmImport) { Text("İçe aktar") }
+                Button(onClick = viewModel::confirmImport) { Text(stringResource(R.string.settings_import)) }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissPendingImport) { Text("Vazgeç") }
+                TextButton(onClick = viewModel::dismissPendingImport) { Text(stringResource(R.string.settings_cancel)) }
             },
         )
     }
@@ -465,17 +477,17 @@ fun SettingsScreen(
     if (confirmClearStreamCache) {
         AlertDialog(
             onDismissRequest = { confirmClearStreamCache = false },
-            title = { Text("Önbelleği temizle") },
-            text = { Text("Yalnızca stream önbelleği silinir; indirilen kütüphane bölümleri etkilenmez.") },
+            title = { Text(stringResource(R.string.settings_clear_cache)) },
+            text = { Text(stringResource(R.string.settings_only_the_stream_cache_is_cleared_downloaded_libr)) },
             confirmButton = {
                 Button(
                     onClick = {
                         confirmClearStreamCache = false
                         viewModel.clearStreamCache()
                     },
-                ) { Text("Önbelleği temizle") }
+                ) { Text(stringResource(R.string.settings_clear_cache)) }
             },
-            dismissButton = { TextButton(onClick = { confirmClearStreamCache = false }) { Text("İptal") } },
+            dismissButton = { TextButton(onClick = { confirmClearStreamCache = false }) { Text(stringResource(R.string.settings_cancel_2)) } },
         )
     }
 
@@ -509,7 +521,7 @@ private fun SettingsCategoryPage(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowBack,
-                    contentDescription = "Geri",
+                    contentDescription = stringResource(R.string.settings_back),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -576,9 +588,9 @@ private fun TranslationAiSettings(
         DetectionSettingsStore.PERFORMANCE_MAX_QUALITY,
     )
     val performanceLabels = mapOf(
-        DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER to "Pil",
-        DetectionSettingsStore.PERFORMANCE_BALANCED to "Dengeli",
-        DetectionSettingsStore.PERFORMANCE_MAX_QUALITY to "Maks",
+        DetectionSettingsStore.PERFORMANCE_BATTERY_SAVER to stringResource(R.string.settings_battery),
+        DetectionSettingsStore.PERFORMANCE_BALANCED to stringResource(R.string.settings_balanced),
+        DetectionSettingsStore.PERFORMANCE_MAX_QUALITY to stringResource(R.string.settings_max),
     )
     val ocrOptions = listOf(
         DetectionSettingsStore.OCR_MODE_PADDLE,
@@ -591,7 +603,7 @@ private fun TranslationAiSettings(
         DetectionSettingsStore.OCR_MODE_BABERU to "Baberu",
     )
 
-    SettingsSectionLabel("Performans / Pil Modu")
+    SettingsSectionLabel(stringResource(R.string.settings_performance_battery_mode))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -604,15 +616,14 @@ private fun TranslationAiSettings(
                 onSelect = onPerformanceModeChange,
             )
             Text(
-                text = "Pil tasarrufunda hızlı ML Kit OCR ve SOLID/TELEA kullanılır; " +
-                    "ağır ONNX OCR ve LaMa AI onarımı atlanır.",
+                text = stringResource(R.string.settings_battery_saver_uses_fast_ml_kit_ocr_and_solid_tel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 
-    SettingsSectionLabel("PC Hızlandırma (Koharu Bridge)")
+    SettingsSectionLabel(stringResource(R.string.settings_pc_acceleration_koharu_bridge))
     SettingsCardGroup {
         Row(
             modifier = Modifier
@@ -623,7 +634,7 @@ private fun TranslationAiSettings(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "PC Hızlandırma (Koharu Bridge)",
+                        text = stringResource(R.string.settings_pc_acceleration_koharu_bridge),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f, fill = false),
@@ -650,14 +661,12 @@ private fun TranslationAiSettings(
                     }
                 }
                 Text(
-                    text = "Ev Wi-Fi'sinde PC GPU ile 3 sn tespit+OCR+LaMa; PC kapalıysa otomatik " +
-                        "telefon içi offline motora döner.",
+                    text = stringResource(R.string.settings_on_home_wi_fi_pc_gpu_performs_detection_ocr_lama),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Yalnız 'Koharu (PC Bridge)' menüsünden çalıştırıldığında kullanılır; " +
-                        "normal 'Algıla' ve 'Çevir' telefon içi motorları kullanır.",
+                    text = stringResource(R.string.settings_used_only_when_run_from_the_koharu_pc_bridge_men),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -677,21 +686,21 @@ private fun TranslationAiSettings(
                 OutlinedTextField(
                     value = koharuBridgeUrl,
                     onValueChange = onKoharuUrlChange,
-                    label = { Text("Sunucu Adresi") },
-                    supportingText = { Text("LDPlayer/emülatör: http://10.0.2.2:8787") },
+                    label = { Text(stringResource(R.string.settings_server_address)) },
+                    supportingText = { Text(stringResource(R.string.settings_ldplayer_emulator_http_10_0_2_2_8787)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = koharuBridgeToken,
                     onValueChange = onKoharuTokenChange,
-                    label = { Text("Güvenlik Anahtarı (isteğe bağlı)") },
+                    label = { Text(stringResource(R.string.settings_security_token_optional)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             SettingsSwitchTile(
-                title = "Çeviri ve yazıyı da Koharu yapsın (Tam Mod)",
+                title = stringResource(R.string.settings_let_koharu_handle_translation_and_lettering_too),
                 checked = koharuBridgeFullPipeline,
                 onCheckedChange = onKoharuFullPipelineChange,
             )
@@ -706,14 +715,14 @@ private fun TranslationAiSettings(
                     onClick = onTestKoharu,
                     enabled = !koharuTesting,
                 ) {
-                    Text(if (koharuTesting) "Test ediliyor..." else "Bağlantıyı Test Et")
+                    Text(if (koharuTesting) stringResource(R.string.settings_testing) else stringResource(R.string.settings_test_connection))
                 }
                 koharuHealth?.let { health ->
                     val healthLabel = when (health) {
-                        KoharuHealthResult.Ready -> "Hazır"
-                        KoharuHealthResult.BridgeUpKoharuClosed -> "Koharu kapalı"
-                        KoharuHealthResult.Unauthorized -> "Anahtar hatalı"
-                        is KoharuHealthResult.Unreachable -> "Ulaşılamadı"
+                        KoharuHealthResult.Ready -> stringResource(R.string.settings_ready)
+                        KoharuHealthResult.BridgeUpKoharuClosed -> stringResource(R.string.settings_koharu_closed)
+                        KoharuHealthResult.Unauthorized -> stringResource(R.string.settings_invalid_token)
+                        is KoharuHealthResult.Unreachable -> stringResource(R.string.settings_unreachable)
                     }
                     val healthReady = health == KoharuHealthResult.Ready
                     Surface(
@@ -740,14 +749,14 @@ private fun TranslationAiSettings(
         }
     }
 
-    SettingsSectionLabel("AI Modelleri & OCR")
+    SettingsSectionLabel(stringResource(R.string.settings_ai_models_ocr))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "OCR motoru",
+                text = stringResource(R.string.settings_ocr_engine),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -758,7 +767,7 @@ private fun TranslationAiSettings(
                 onSelect = onOcrEngineModeChange,
             )
             Text(
-                text = "PaddleOCR/Baberu modeli yoksa veya Korece seçiliyse ML Kit kullanılır.",
+                text = stringResource(R.string.settings_ml_kit_is_used_when_the_paddleocr_baberu_model_i),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -767,8 +776,8 @@ private fun TranslationAiSettings(
     val baberuReady = baberuModelState is AiModelState.Ready
     val baberuDownloading = baberuModelState is AiModelState.Downloading
     AiModelStatusCard(
-        title = "Baberu OCR",
-        subtitle = "Deneysel ONNX OCR modeli; yoksa ML Kit kullanılır.",
+        title = stringResource(R.string.settings_baberu_ocr),
+        subtitle = stringResource(R.string.settings_experimental_onnx_ocr_model_ml_kit_is_used_if_mi),
         sizeHint = "~122 MB · v1.2",
         isReady = baberuReady,
         isDownloading = baberuDownloading,
@@ -780,8 +789,8 @@ private fun TranslationAiSettings(
     val lamaReady = aiModelState is AiModelState.Ready
     val lamaDownloading = aiModelState is AiModelState.Downloading
     AiModelStatusCard(
-        title = "LaMa AI Onarım",
-        subtitle = "Metin temizleme için yerel AI arka plan onarımı.",
+        title = stringResource(R.string.settings_lama_ai_repair),
+        subtitle = stringResource(R.string.settings_local_ai_background_repair_for_text_cleanup),
         sizeHint = "~197 MB",
         isReady = lamaReady,
         isDownloading = lamaDownloading,
@@ -789,35 +798,33 @@ private fun TranslationAiSettings(
         error = (aiModelState as? AiModelState.Error)?.message,
         onDownload = onDownloadAi,
         onDelete = onDeleteAi,
-        toggleTitle = "AI Arka Plan Onarımı (LaMa)",
-        toggleSubtitle = "LaMa yoksa OpenCV TELEA kullanılır.",
+        toggleTitle = stringResource(R.string.settings_ai_background_repair_lama),
+        toggleSubtitle = stringResource(R.string.settings_opencv_telea_is_used_when_lama_is_missing),
         toggleChecked = aiInpaintEnabled,
         onToggleChange = onAiInpaintChange,
     )
 
-    SettingsSectionLabel("Algılama & Okuma")
+    SettingsSectionLabel(stringResource(R.string.settings_detection_reading))
     SettingsCardGroup {
         SettingsSwitchTile(
             icon = Icons.Rounded.Build,
-            title = "Webtoon Akıllı Dilimleme (SmartStitch)",
-            subtitle = "Açıkken yeni bölümler dikey şerit serilerde güvenli dilimlenir; " +
-                "klasik manga sayfalarına dokunulmaz. Varsayılan açıktır.",
+            title = stringResource(R.string.settings_webtoon_smart_slicing_smartstitch),
+            subtitle = stringResource(R.string.settings_when_on_new_chapters_in_vertical_strip_series_ar),
             checked = smartStitchWebtoonEnabled,
             onCheckedChange = onSmartStitchChange,
         )
         SettingsGroupDivider(startIndent = 64.dp)
         SettingsSwitchTile(
             icon = Icons.Rounded.Menu,
-            title = "Okuma Sırası (Sağdan-Sola Manga)",
-            subtitle = "Açıkken sayfa içindeki baloncuklar sağdan-sola sıralanır (Japon manga). " +
-                "Varsayılan kapalıdır (manhwa: soldan-sağa).",
+            title = stringResource(R.string.settings_reading_order_right_to_left_manga),
+            subtitle = stringResource(R.string.settings_when_on_bubbles_on_the_page_are_ordered_right_to),
             checked = readingDirectionRtl,
             onCheckedChange = onReadingDirectionRtlChange,
         )
     }
 
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
-    SettingsSectionLabel("Gelişmiş & Teşhis")
+    SettingsSectionLabel(stringResource(R.string.settings_advanced_diagnostics))
     SettingsCardGroup {
         Row(
             modifier = Modifier
@@ -834,12 +841,12 @@ private fun TranslationAiSettings(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Gelişmiş & Teşhis",
+                    text = stringResource(R.string.settings_advanced_diagnostics),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "ONNX model bilgisi, yedek dedektör ve teşhis izi",
+                    text = stringResource(R.string.settings_onnx_model_info_fallback_detector_and_diagnostic),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -850,7 +857,7 @@ private fun TranslationAiSettings(
                 } else {
                     Icons.Rounded.KeyboardArrowDown
                 },
-                contentDescription = if (advancedExpanded) "Kapat" else "Aç",
+                contentDescription = if (advancedExpanded) stringResource(R.string.settings_close) else stringResource(R.string.settings_open),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -863,7 +870,7 @@ private fun TranslationAiSettings(
                 val info = detectorInfo
                 if (info == null) {
                     Text(
-                        text = "ONNX bilgisi yükleniyor...",
+                        text = stringResource(R.string.settings_loading_onnx_information),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -871,31 +878,36 @@ private fun TranslationAiSettings(
                     Text(
                         text = "ONNX modeli: " +
                             if (info.modelAvailable) {
-                                "bulundu (assets/bubble_detector.onnx)"
+                                stringResource(R.string.settings_found_assets_bubble_detector_onnx)
                             } else {
-                                "bulunamadı (assets/bubble_detector.onnx)"
+                                stringResource(R.string.settings_not_found_assets_bubble_detector_onnx)
                             },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Sınıflar: ${info.classLabels.joinToString(", ").ifBlank { "—" }}",
+                        text = stringResource(
+                            R.string.settings_classes,
+                            info.classLabels.joinToString(", ").ifBlank { "—" },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Girdi boyutu: " +
+                        text = stringResource(
+                            R.string.settings_input_size,
                             if (info.modelAvailable) {
                                 "${info.inputWidth}×${info.inputHeight}"
                             } else {
                                 "—"
                             },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (!info.modelAvailable && !useFallbackDetector) {
                         Text(
-                            text = "Model yokken ML Kit yedeği otomatik çalışır.",
+                            text = stringResource(R.string.settings_ml_kit_fallback_runs_automatically_when_the_mode),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -904,29 +916,27 @@ private fun TranslationAiSettings(
             }
             SettingsGroupDivider()
             SettingsSwitchTile(
-                title = "Yedek dedektörü kullan",
-                subtitle = "Kapalıyken ONNX modeli varsa ONNX çalışır, yoksa ML Kit yedeği " +
-                    "otomatik kullanılır. Açıkken ONNX varken de yedek dedektör zorlanır.",
+                title = stringResource(R.string.settings_use_fallback_detector),
+                subtitle = stringResource(R.string.settings_when_off_onnx_runs_if_the_onnx_model_is_availabl),
                 checked = useFallbackDetector,
                 onCheckedChange = onUseFallbackDetectorChange,
             )
             if (com.fukivo.app.BuildConfig.DEBUG) {
                 SettingsGroupDivider()
                 SettingsSwitchTile(
-                    title = "Teşhis izi kaydet",
-                    subtitle = "Açıkken her analiz/çeviri oturumu için trace.jsonl ve ara görüntüler " +
-                        "uygulamanın özel depolama alanına (debug_trace) yazılır. Varsayılan kapalıdır.",
+                    title = stringResource(R.string.settings_save_diagnostic_trace),
+                    subtitle = stringResource(R.string.settings_when_on_trace_jsonl_and_intermediate_images_are),
                     checked = debugTraceEnabled,
                     onCheckedChange = onDebugTraceChange,
                 )
                 SettingsGroupDivider()
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     TextButton(onClick = onClearTraceLogs) {
-                        Text("Teşhis kayıtlarını temizle")
+                        Text(stringResource(R.string.settings_clear_diagnostic_logs))
                     }
                     latestTraceZip?.let { zipPath ->
                         Text(
-                            text = "Son oturum arşivi: $zipPath",
+                            text = stringResource(R.string.settings_latest_trace_archive, zipPath),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -940,6 +950,8 @@ private fun TranslationAiSettings(
 @Composable
 private fun AppearanceReaderSettings(
     themePreferences: com.fukivo.app.domain.theme.ThemePreferences,
+    appLanguage: AppLanguage,
+    onAppLanguageChange: (AppLanguage) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onPaletteChange: (AppPalette) -> Unit,
     onCustomThemeColorChange: (Int) -> Unit,
@@ -951,10 +963,41 @@ private fun AppearanceReaderSettings(
     onOpenReaderSettings: () -> Unit,
 ) {
     var showCustomThemePicker by remember { mutableStateOf(false) }
+    val languageLabels = mapOf(
+        AppLanguage.SYSTEM to stringResource(R.string.language_system),
+        AppLanguage.TR to stringResource(R.string.language_turkish),
+        AppLanguage.EN to stringResource(R.string.language_english),
+    )
+    val themeModeLabels = ThemeMode.entries.associateWith { themeModeShortLabel(it) }
 
     ThemeLivePreviewCard(preferences = themePreferences)
 
-    SettingsSectionLabel("Tema Modu")
+    SettingsSectionLabel(stringResource(R.string.settings_language_section))
+    SettingsCardGroup {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_language_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.settings_language_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsSegmentedSelector(
+                options = AppLanguage.OPTIONS,
+                selected = appLanguage,
+                label = { languageLabels[it] ?: it.name },
+                onSelect = onAppLanguageChange,
+            )
+        }
+    }
+
+    SettingsSectionLabel(stringResource(R.string.settings_theme_mode))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -963,18 +1006,18 @@ private fun AppearanceReaderSettings(
             SettingsSegmentedSelector(
                 options = ThemeMode.entries,
                 selected = themePreferences.mode,
-                label = { themeModeShortLabel(it) },
+                label = { themeModeLabels[it].orEmpty() },
                 onSelect = onThemeModeChange,
             )
             Text(
-                text = "Sistem seçiliyken cihazın karanlık/aydınlık ayarı izlenir.",
+                text = stringResource(R.string.settings_when_system_is_selected_the_device_s_dark_light),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 
-    SettingsSectionLabel("Renk Paleti")
+    SettingsSectionLabel(stringResource(R.string.settings_color_palette))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -994,11 +1037,11 @@ private fun AppearanceReaderSettings(
                         vertical = 0.dp,
                     ),
                 ) {
-                    Text("Rengi düzenle")
+                    Text(stringResource(R.string.settings_edit_color))
                 }
             }
             Text(
-                text = "Material You (Dinamik), Android 12+ cihaz duvar kağıdı renklerini kullanır.",
+                text = stringResource(R.string.settings_material_you_dynamic_uses_android_12_device_wall),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1016,23 +1059,23 @@ private fun AppearanceReaderSettings(
         )
     }
 
-    SettingsSectionLabel("Koyu Tema")
+    SettingsSectionLabel(stringResource(R.string.settings_dark_theme))
     SettingsCardGroup {
         SettingsSwitchTile(
             icon = Icons.Rounded.Star,
-            title = "AMOLED saf siyah",
-            subtitle = "Karanlık temada arka planı #000000 yapar.",
+            title = stringResource(R.string.settings_amoled_pure_black),
+            subtitle = stringResource(R.string.settings_makes_the_background_000000_in_dark_theme),
             checked = themePreferences.amoledBlack,
             onCheckedChange = onAmoledBlackChange,
         )
     }
 
-    SettingsSectionLabel("Ejderha Arka Planı")
+    SettingsSectionLabel(stringResource(R.string.settings_dragon_background))
     SettingsCardGroup {
         SettingsSwitchTile(
             icon = Icons.Rounded.Star,
-            title = "Ejderha arka planı",
-            subtitle = "Kitaplık ve ana sekmelerde temaya uyumlu ejderha katmanını gösterir.",
+            title = stringResource(R.string.settings_dragon_background_2),
+            subtitle = stringResource(R.string.settings_shows_a_theme_matched_dragon_layer_on_the_librar),
             checked = themePreferences.dragonBackgroundEnabled,
             onCheckedChange = onDragonBackgroundChange,
         )
@@ -1044,7 +1087,7 @@ private fun AppearanceReaderSettings(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Ejderha vurgu rengi",
+                text = stringResource(R.string.settings_dragon_accent_color),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1055,22 +1098,21 @@ private fun AppearanceReaderSettings(
                 onSelect = onDragonAccentModeChange,
             )
             Text(
-                text = "Tema Rengi seçili paletin ana rengini izler. Orijinal Mavi, " +
-                    "ejderhanın kendi çelik mavisini kullanır.",
+                text = stringResource(R.string.settings_theme_color_follows_the_selected_palette_s_prima),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 
-    SettingsSectionLabel("Gezinme & Okuyucu")
+    SettingsSectionLabel(stringResource(R.string.settings_navigation_reader))
     SettingsCardGroup {
         SettingsHubTile(
             icon = Icons.Rounded.Menu,
             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
             iconContainer = MaterialTheme.colorScheme.primaryContainer,
-            title = "Alt gezinme çubuğu",
-            subtitle = "Sekme sırası ve görünürlüğü",
+            title = stringResource(R.string.settings_bottom_navigation_bar),
+            subtitle = stringResource(R.string.settings_tab_order_and_visibility),
             onClick = onOpenNavigationSettings,
         )
         SettingsGroupDivider(startIndent = 70.dp)
@@ -1082,7 +1124,7 @@ private fun AppearanceReaderSettings(
         ) {
             Column {
                 Text(
-                    text = "Okuyucu",
+                    text = stringResource(R.string.settings_reader),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -1093,7 +1135,7 @@ private fun AppearanceReaderSettings(
                 )
             }
             Button(onClick = onOpenReaderSettings) {
-                Text("Okuyucu ayarları")
+                Text(stringResource(R.string.settings_reader_settings))
             }
         }
     }
@@ -1117,7 +1159,9 @@ private fun LibraryDownloadsSettings(
     onDownloadWifiOnlyChange: (Boolean) -> Unit,
     onDownloadMaxConcurrentChange: (Int) -> Unit,
 ) {
-    SettingsSectionLabel("Eklenti Güncelleme Kontrolü")
+    val extensionIntervalLabels = ExtensionUpdateInterval.entries.associateWith { intervalLabel(it) }
+    val libraryIntervalLabels = LibraryUpdateInterval.entries.associateWith { intervalLabel(it) }
+    SettingsSectionLabel(stringResource(R.string.settings_extension_update_check))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1126,20 +1170,20 @@ private fun LibraryDownloadsSettings(
             SettingsSegmentedSelector(
                 options = ExtensionUpdateInterval.entries,
                 selected = extensionUpdateInterval,
-                label = { intervalLabel(it) },
+                label = { extensionIntervalLabels[it].orEmpty() },
                 onSelect = onExtensionIntervalChange,
             )
         }
         SettingsGroupDivider()
         SettingsSwitchTile(
             icon = Icons.Rounded.Refresh,
-            title = "Yalnızca Wi-Fi",
+            title = stringResource(R.string.settings_wi_fi_only),
             checked = extensionUpdateWifiOnly,
             onCheckedChange = onExtensionWifiOnlyChange,
         )
     }
 
-    SettingsSectionLabel("Takip Edilenler Güncellemesi")
+    SettingsSectionLabel(stringResource(R.string.settings_tracked_updates))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1148,35 +1192,35 @@ private fun LibraryDownloadsSettings(
             SettingsSegmentedSelector(
                 options = LibraryUpdateInterval.entries,
                 selected = libraryUpdateInterval,
-                label = { intervalLabel(it) },
+                label = { libraryIntervalLabels[it].orEmpty() },
                 onSelect = onLibraryIntervalChange,
             )
         }
         SettingsGroupDivider()
         SettingsSwitchTile(
             icon = Icons.Rounded.Refresh,
-            title = "Yalnızca Wi-Fi",
+            title = stringResource(R.string.settings_wi_fi_only),
             checked = libraryUpdateWifiOnly,
             onCheckedChange = onLibraryWifiOnlyChange,
         )
         SettingsGroupDivider()
         SettingsSwitchTile(
             icon = Icons.Rounded.Notifications,
-            title = "Yeni bölümleri otomatik indir",
-            subtitle = "Yalnızca uygulama açıkken çalışır. Varsayılan kapalı.",
+            title = stringResource(R.string.settings_auto_download_new_chapters),
+            subtitle = stringResource(R.string.settings_runs_only_while_the_app_is_open_off_by_default),
             checked = libraryAutoDownload,
             onCheckedChange = onLibraryAutoDownloadChange,
         )
     }
 
-    SettingsSectionLabel("İndirmeler")
+    SettingsSectionLabel(stringResource(R.string.settings_downloads))
     SettingsCardGroup {
         SettingsHubTile(
             icon = Icons.Rounded.ArrowForward,
             iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
             iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-            title = "İndirme kuyruğu",
-            subtitle = "İlerleme, duraklatma ve sıralama",
+            title = stringResource(R.string.settings_download_queue),
+            subtitle = stringResource(R.string.settings_progress_pause_and_ordering),
             onClick = onOpenDownloads,
         )
         SettingsGroupDivider(startIndent = 70.dp)
@@ -1203,15 +1247,14 @@ private fun DataBackupSettings(
     onNetworkLogChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    SettingsSectionLabel("Ayarları Yedekleme")
+    SettingsSectionLabel(stringResource(R.string.settings_settings_backup))
     SettingsCardGroup {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Tema, gezinme, okuyucu, çeviri/algılama, sözlük ve motor profilleri " +
-                    "tek JSON dosyasına aktarılır. API anahtarları yedeğe yazılmaz.",
+                text = stringResource(R.string.settings_theme_navigation_reader_translation_detection_gl),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1224,7 +1267,7 @@ private fun DataBackupSettings(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = "Dışa Aktar",
+                        text = stringResource(R.string.settings_export),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
@@ -1234,7 +1277,7 @@ private fun DataBackupSettings(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = "İçe Aktar",
+                        text = stringResource(R.string.settings_import_2),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
@@ -1249,7 +1292,7 @@ private fun DataBackupSettings(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = "Drive'a Yedekle",
+                        text = stringResource(R.string.settings_back_up_to_drive),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 2,
                         textAlign = TextAlign.Center,
@@ -1260,7 +1303,7 @@ private fun DataBackupSettings(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        text = "Drive'dan Geri Yükle",
+                        text = stringResource(R.string.settings_restore_from_drive),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 2,
                         textAlign = TextAlign.Center,
@@ -1270,7 +1313,7 @@ private fun DataBackupSettings(
         }
     }
 
-    SettingsSectionLabel("Depolama")
+    SettingsSectionLabel(stringResource(R.string.settings_storage))
     SettingsCardGroup {
         Column(
             modifier = Modifier
@@ -1279,23 +1322,26 @@ private fun DataBackupSettings(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Stream önbelleği",
+                text = stringResource(R.string.settings_stream_cache),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = Formatter.formatFileSize(context, streamCacheBytes) +
-                    " · ${StreamPageCache.MAX_STREAM_CACHE_BYTES / 1024 / 1024} MB LRU",
+                text = stringResource(
+                    R.string.settings_stream_cache_limit,
+                    Formatter.formatFileSize(context, streamCacheBytes),
+                    (StreamPageCache.MAX_STREAM_CACHE_BYTES / 1024 / 1024).toInt(),
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(onClick = onRequestClearStreamCache) {
-                Text("Önbelleği temizle")
+                Text(stringResource(R.string.settings_clear_cache))
             }
         }
     }
 
-    SettingsSectionLabel("Geliştirici")
+    SettingsSectionLabel(stringResource(R.string.settings_developer))
     SettingsCardGroup {
         SettingsSwitchTile(
             icon = Icons.Rounded.Info,

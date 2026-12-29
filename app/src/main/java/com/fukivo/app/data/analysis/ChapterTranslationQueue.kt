@@ -2,9 +2,11 @@ package com.fukivo.app.data.analysis
 
 import android.content.Context
 import android.util.Log
+import com.fukivo.app.R
 import com.fukivo.app.data.local.ChapterDao
 import com.fukivo.app.domain.analysis.AnalysisProgress
 import com.fukivo.app.domain.model.ChapterStatus
+import com.fukivo.app.ui.locale.AppLocaleManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -449,8 +451,15 @@ class ChapterTranslationQueue @Inject constructor(
         }
     }
 
-    private fun completionTitleFor(mode: TranslationQueueMode): String =
-        if (mode == TranslationQueueMode.SCAN) "Analiz tamamlandı" else "Çeviri tamamlandı"
+    private fun completionTitleFor(mode: TranslationQueueMode): String {
+        val resId = if (mode == TranslationQueueMode.SCAN) {
+            R.string.notification_analysis_completed
+        } else {
+            R.string.notification_translation_completed
+        }
+        val appContext = context ?: return ""
+        return AppLocaleManager.localizedContext(appContext).getString(resId)
+    }
 
     private suspend fun processWork(work: QueuedWork) {
         val chapterId = work.entry.chapterId

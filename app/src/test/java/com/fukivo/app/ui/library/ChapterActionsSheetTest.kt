@@ -7,11 +7,11 @@ class ChapterActionsSheetTest {
 
     @Test
     fun `ozet sayfa sayisini ve durum rozetini birlikte gosterir`() {
-        assertEquals("12 sayfa", chapterActionsSummary(12, null))
+        assertEquals("12 sayfa", chapterActionsSummary("12 sayfa", null))
         assertEquals(
             "12 sayfa · Analiz edildi",
             chapterActionsSummary(
-                12,
+                "12 sayfa",
                 ChapterActionsStatus(label = "Analiz edildi", tone = ChapterBadgeTone.DONE),
             ),
         )
@@ -22,7 +22,7 @@ class ChapterActionsSheetTest {
         assertEquals(
             "3 sayfa",
             chapterActionsSummary(
-                3,
+                "3 sayfa",
                 ChapterActionsStatus(label = " ", tone = ChapterBadgeTone.IDLE),
             ),
         )

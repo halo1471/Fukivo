@@ -38,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.fukivo.app.R
 import com.fukivo.app.domain.reader.ReaderBackgroundMode
 import com.fukivo.app.domain.reader.ReaderReadingMode
 import com.fukivo.app.domain.reader.ReaderScreenOrientation
@@ -55,51 +57,66 @@ enum class ReaderSettingsScope { GLOBAL, SERIES }
  * Ayar sayfası sekmeleri. İleride "Çeviri" sekmesi buraya yeni bir girdiyle eklenir;
  * kapsam/patch altyapısı değişmeden genişler.
  */
-enum class ReaderSettingsTab(val label: String) {
-    READING_MODE("Okuma modu"),
-    GENERAL("Genel"),
-    CUSTOM_FILTER("Özel filtre"),
-    TRANSLATION("Çeviri"),
+enum class ReaderSettingsTab(val labelRes: Int) {
+    READING_MODE(R.string.reader_settings_tab_reading_mode),
+    GENERAL(R.string.reader_settings_tab_general),
+    CUSTOM_FILTER(R.string.reader_settings_tab_custom_filter),
+    TRANSLATION(R.string.reader_settings_tab_translation),
 }
 
-fun ReaderReadingMode.label(): String = when (this) {
-    ReaderReadingMode.DEFAULT -> "Varsayılan"
-    ReaderReadingMode.PAGED_LTR -> "Sayfalı LTR"
-    ReaderReadingMode.PAGED_RTL -> "Sayfalı RTL"
-    ReaderReadingMode.PAGED_VERTICAL -> "Sayfalı dikey"
-    ReaderReadingMode.LONG_STRIP -> "Uzun şerit"
-    ReaderReadingMode.SPACED_LONG_STRIP -> "Aralıklı uzun şerit"
-}
+@Composable
+fun ReaderReadingMode.label(): String = stringResource(
+    when (this) {
+        ReaderReadingMode.DEFAULT -> R.string.reader_reading_default
+        ReaderReadingMode.PAGED_LTR -> R.string.reader_reading_paged_ltr
+        ReaderReadingMode.PAGED_RTL -> R.string.reader_reading_paged_rtl
+        ReaderReadingMode.PAGED_VERTICAL -> R.string.reader_reading_paged_vertical
+        ReaderReadingMode.LONG_STRIP -> R.string.reader_reading_long_strip
+        ReaderReadingMode.SPACED_LONG_STRIP -> R.string.reader_reading_spaced_long_strip
+    },
+)
 
-fun ReaderScreenOrientation.label(): String = when (this) {
-    ReaderScreenOrientation.DEFAULT -> "Varsayılan"
-    ReaderScreenOrientation.FREE -> "Serbest"
-    ReaderScreenOrientation.PORTRAIT -> "Portre"
-    ReaderScreenOrientation.LANDSCAPE -> "Manzara"
-    ReaderScreenOrientation.LOCKED_PORTRAIT -> "Kilitli portre"
-    ReaderScreenOrientation.LOCKED_LANDSCAPE -> "Kilitli manzara"
-    ReaderScreenOrientation.REVERSE_PORTRAIT -> "Ters portre"
-}
+@Composable
+fun ReaderScreenOrientation.label(): String = stringResource(
+    when (this) {
+        ReaderScreenOrientation.DEFAULT -> R.string.reader_orientation_default
+        ReaderScreenOrientation.FREE -> R.string.reader_orientation_free
+        ReaderScreenOrientation.PORTRAIT -> R.string.reader_orientation_portrait
+        ReaderScreenOrientation.LANDSCAPE -> R.string.reader_orientation_landscape
+        ReaderScreenOrientation.LOCKED_PORTRAIT -> R.string.reader_orientation_locked_portrait
+        ReaderScreenOrientation.LOCKED_LANDSCAPE -> R.string.reader_orientation_locked_landscape
+        ReaderScreenOrientation.REVERSE_PORTRAIT -> R.string.reader_orientation_reverse_portrait
+    },
+)
 
-fun ReaderBackgroundMode.label(): String = when (this) {
-    ReaderBackgroundMode.AUTO -> "Otomatik"
-    ReaderBackgroundMode.BLACK -> "Siyah"
-    ReaderBackgroundMode.WHITE -> "Beyaz"
-    ReaderBackgroundMode.GRAY -> "Gri"
-}
+@Composable
+fun ReaderBackgroundMode.label(): String = stringResource(
+    when (this) {
+        ReaderBackgroundMode.AUTO -> R.string.reader_background_auto
+        ReaderBackgroundMode.BLACK -> R.string.reader_background_black
+        ReaderBackgroundMode.WHITE -> R.string.reader_background_white
+        ReaderBackgroundMode.GRAY -> R.string.reader_background_gray
+    },
+)
 
-fun ReaderTapZone.label(): String = when (this) {
-    ReaderTapZone.OFF -> "Kapalı"
-    ReaderTapZone.KINDLE -> "Kindle"
-    ReaderTapZone.L -> "L"
-    ReaderTapZone.EDGE -> "Kenar"
-}
+@Composable
+fun ReaderTapZone.label(): String = stringResource(
+    when (this) {
+        ReaderTapZone.OFF -> R.string.reader_tap_off
+        ReaderTapZone.KINDLE -> R.string.reader_tap_kindle
+        ReaderTapZone.L -> R.string.reader_tap_l
+        ReaderTapZone.EDGE -> R.string.reader_tap_edge
+    },
+)
 
-fun ReaderTransitionAnimation.label(): String = when (this) {
-    ReaderTransitionAnimation.NONE -> "Yok"
-    ReaderTransitionAnimation.FADE -> "Yumuşak"
-    ReaderTransitionAnimation.SLIDE -> "Kaydırma"
-}
+@Composable
+fun ReaderTransitionAnimation.label(): String = stringResource(
+    when (this) {
+        ReaderTransitionAnimation.NONE -> R.string.reader_transition_none
+        ReaderTransitionAnimation.FADE -> R.string.reader_transition_fade
+        ReaderTransitionAnimation.SLIDE -> R.string.reader_transition_slide
+    },
+)
 
 private enum class ResetKind { NONE, SERIES, GLOBAL }
 
@@ -143,12 +160,12 @@ fun ReaderSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Okuyucu ayarları",
+                    text = stringResource(R.string.reader_reader_settings),
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Kapat")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.reader_close))
                 }
             }
 
@@ -160,30 +177,30 @@ fun ReaderSettingsSheet(
                     FilterChip(
                         selected = scope == ReaderSettingsScope.GLOBAL,
                         onClick = { onScopeChange(ReaderSettingsScope.GLOBAL) },
-                        label = { Text("Genel") },
+                        label = { Text(stringResource(R.string.reader_general)) },
                     )
                     FilterChip(
                         selected = scope == ReaderSettingsScope.SERIES,
                         onClick = { onScopeChange(ReaderSettingsScope.SERIES) },
                         enabled = seriesAvailable,
-                        label = { Text("Bu seri için") },
+                        label = { Text(stringResource(R.string.reader_for_this_series)) },
                     )
                 }
                 if (scope == ReaderSettingsScope.SERIES && onResetSeries != null) {
                     TextButton(onClick = { resetKind = ResetKind.SERIES }) {
-                        Text("Seri ayarlarını sıfırla", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.reader_reset_series_settings), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
 
             if (scope == ReaderSettingsScope.GLOBAL && onResetGlobal != null) {
                 TextButton(onClick = { resetKind = ResetKind.GLOBAL }) {
-                    Text("Genel ayarları sıfırla")
+                    Text(stringResource(R.string.reader_reset_global_settings))
                 }
             }
 
             ModernTabBar(
-                tabs = tabs.map { it.label },
+                tabs = tabs.map { stringResource(it.labelRes) },
                 selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
                 onSelect = { index -> selectedTab = tabs[index] },
                 scrollable = true,
@@ -199,7 +216,7 @@ fun ReaderSettingsSheet(
             // Hizli erisim: okuma ekranindan cikmadan performans/pil modu.
             if (performanceMode != null && onPerformanceModeChange != null) {
                 Text(
-                    text = "Performans / Pil modu",
+                    text = stringResource(R.string.reader_performance_battery_mode),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 FlowRow(
@@ -207,9 +224,9 @@ fun ReaderSettingsSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val modes = listOf(
-                        "BALANCED" to "Dengeli",
-                        "BATTERY_SAVER" to "Pil Tasarrufu",
-                        "MAX_QUALITY" to "Maks. Kalite",
+                        "BALANCED" to stringResource(R.string.reader_balanced),
+                        "BATTERY_SAVER" to stringResource(R.string.reader_battery_saver),
+                        "MAX_QUALITY" to stringResource(R.string.reader_max_quality),
                     )
                     modes.forEach { (value, label) ->
                         FilterChip(
@@ -227,13 +244,13 @@ fun ReaderSettingsSheet(
         val isSeries = resetKind == ResetKind.SERIES
         AlertDialog(
             onDismissRequest = { resetKind = ResetKind.NONE },
-            title = { Text(if (isSeries) "Seri ayarlarını sıfırla" else "Genel ayarları sıfırla") },
+            title = { Text(if (isSeries) stringResource(R.string.reader_reset_series_settings) else stringResource(R.string.reader_reset_global_settings)) },
             text = {
                 Text(
                     if (isSeries) {
-                        "Bu seriye özel tüm geçersiz kılmalar silinir; genel ayarlar geri gelir."
+                        stringResource(R.string.reader_all_overrides_for_this_series_are_deleted_global)
                     } else {
-                        "Tüm genel okuyucu ayarları varsayılanlara döner."
+                        stringResource(R.string.reader_all_global_reader_settings_return_to_defaults)
                     },
                 )
             },
@@ -244,11 +261,11 @@ fun ReaderSettingsSheet(
                         if (isSeries) onResetSeries?.invoke() else onResetGlobal?.invoke()
                     },
                 ) {
-                    Text("Sıfırla", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.reader_reset), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { resetKind = ResetKind.NONE }) { Text("İptal") }
+                TextButton(onClick = { resetKind = ResetKind.NONE }) { Text(stringResource(R.string.reader_cancel)) }
             },
         )
     }
@@ -257,7 +274,7 @@ fun ReaderSettingsSheet(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Unit) {
-    SectionTitle("Okuma modu")
+    SectionTitle(stringResource(R.string.reader_reading_mode))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -272,7 +289,7 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
     }
 
     SliderRow(
-        label = "En az genişlik",
+        label = stringResource(R.string.reader_minimum_width),
         valueText = "%${values.minWidthPercent}",
         value = values.minWidthPercent.toFloat(),
         valueRange = 50f..100f,
@@ -280,19 +297,19 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
     )
 
     SwitchRow(
-        label = "Uzaklaştırmayı kapat",
-        subtitle = "Yakınlaştırma 1x'e kilitlenir",
+        label = stringResource(R.string.reader_disable_zoom),
+        subtitle = stringResource(R.string.reader_zoom_is_locked_to_1x),
         checked = values.disableZoom,
         onCheckedChange = { onPatch(values.copy(disableZoom = it)) },
     )
     SwitchRow(
-        label = "Çift dokunmayı kapat",
+        label = stringResource(R.string.reader_disable_double_tap_zoom),
         checked = values.disableDoubleTapZoom,
         onCheckedChange = { onPatch(values.copy(disableDoubleTapZoom = it)) },
     )
 
     HorizontalDivider()
-    SectionTitle("Ekran yönü")
+    SectionTitle(stringResource(R.string.reader_screen_orientation))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -308,8 +325,8 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
 
     HorizontalDivider()
     SwitchRow(
-        label = "Kenarları kırp",
-        subtitle = "Yalnızca görüntü katmanında uygulanır; dosya değişmez",
+        label = stringResource(R.string.reader_crop_borders),
+        subtitle = stringResource(R.string.reader_applied_to_the_image_layer_only_the_file_is_not),
         checked = values.cropBorders,
         onCheckedChange = { onPatch(values.copy(cropBorders = it)) },
     )
@@ -318,7 +335,7 @@ private fun ReadingModeForm(values: ReaderSettings, onPatch: (ReaderSettings) ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Unit) {
-    SectionTitle("Arka plan")
+    SectionTitle(stringResource(R.string.reader_background))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -333,23 +350,23 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
     }
 
     SwitchRow(
-        label = "Ekranı açık tut",
+        label = stringResource(R.string.reader_keep_screen_on),
         checked = values.keepScreenOn,
         onCheckedChange = { onPatch(values.copy(keepScreenOn = it)) },
     )
     SwitchRow(
-        label = "Tam ekran",
+        label = stringResource(R.string.reader_fullscreen),
         checked = values.fullscreen,
         onCheckedChange = { onPatch(values.copy(fullscreen = it)) },
     )
     SwitchRow(
-        label = "Sayfa numarası göstergesi",
+        label = stringResource(R.string.reader_page_number_indicator),
         checked = values.showPageNumber,
         onCheckedChange = { onPatch(values.copy(showPageNumber = it)) },
     )
 
     HorizontalDivider()
-    SectionTitle("Dokunma bölgeleri")
+    SectionTitle(stringResource(R.string.reader_tap_zones))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -363,21 +380,21 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
         }
     }
     SwitchRow(
-        label = "Dokunma bölgelerini tersine çevir",
-        subtitle = "İleri/geri yönleri takas eder",
+        label = stringResource(R.string.reader_invert_tap_zones),
+        subtitle = stringResource(R.string.reader_swaps_forward_back_directions),
         checked = values.invertTapZones,
         enabled = values.tapZone != ReaderTapZone.OFF,
         onCheckedChange = { onPatch(values.copy(invertTapZones = it)) },
     )
     SwitchRow(
-        label = "Ses tuşlarıyla sayfa geçişi",
-        subtitle = "Yalnızca okuyucu açıkken çalışır",
+        label = stringResource(R.string.reader_volume_key_page_navigation),
+        subtitle = stringResource(R.string.reader_works_only_while_the_reader_is_open),
         checked = values.volumeKeysNavigate,
         onCheckedChange = { onPatch(values.copy(volumeKeysNavigate = it)) },
     )
 
     HorizontalDivider()
-    SectionTitle("Geçiş")
+    SectionTitle(stringResource(R.string.reader_transition))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,8 +408,8 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
         }
     }
     SwitchRow(
-        label = "Bölüm geçişinde uyar",
-        subtitle = "Dokunma/ses ile bölüm değiştirirken sor",
+        label = stringResource(R.string.reader_warn_on_chapter_transition),
+        subtitle = stringResource(R.string.reader_ask_when_changing_chapters_via_tap_volume_keys),
         checked = values.warnOnChapterTransition,
         onCheckedChange = { onPatch(values.copy(warnOnChapterTransition = it)) },
     )
@@ -401,31 +418,31 @@ private fun GeneralForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Uni
 @Composable
 private fun CustomFilterForm(values: ReaderSettings, onPatch: (ReaderSettings) -> Unit) {
     Text(
-        text = "Filtreler yalnızca görüntü katmanına uygulanır; orijinal dosya değişmez.",
+        text = stringResource(R.string.reader_filters_are_applied_to_the_image_layer_only_the),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
     SliderRow(
-        label = "Parlaklık",
+        label = stringResource(R.string.reader_brightness),
         valueText = "${(values.brightness * 100).roundToInt()}",
         value = values.brightness * 100f,
         valueRange = -100f..100f,
         onValueChange = { onPatch(values.copy(brightness = it / 100f)) },
     )
     SwitchRow(
-        label = "Gri tonlama",
+        label = stringResource(R.string.reader_grayscale),
         checked = values.grayscale,
         onCheckedChange = { onPatch(values.copy(grayscale = it)) },
     )
     SwitchRow(
-        label = "Ters çevir",
+        label = stringResource(R.string.reader_invert),
         checked = values.invertColors,
         onCheckedChange = { onPatch(values.copy(invertColors = it)) },
     )
 
     HorizontalDivider()
-    SectionTitle("Renk bindirme")
+    SectionTitle(stringResource(R.string.reader_color_overlay))
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -442,28 +459,28 @@ private fun CustomFilterForm(values: ReaderSettings, onPatch: (ReaderSettings) -
             ),
     )
     SliderRow(
-        label = "Kırmızı",
+        label = stringResource(R.string.reader_red),
         valueText = "${(values.overlayRed * 100).roundToInt()}",
         value = values.overlayRed * 100f,
         valueRange = 0f..100f,
         onValueChange = { onPatch(values.copy(overlayRed = it / 100f)) },
     )
     SliderRow(
-        label = "Yeşil",
+        label = stringResource(R.string.reader_green),
         valueText = "${(values.overlayGreen * 100).roundToInt()}",
         value = values.overlayGreen * 100f,
         valueRange = 0f..100f,
         onValueChange = { onPatch(values.copy(overlayGreen = it / 100f)) },
     )
     SliderRow(
-        label = "Mavi",
+        label = stringResource(R.string.reader_blue),
         valueText = "${(values.overlayBlue * 100).roundToInt()}",
         value = values.overlayBlue * 100f,
         valueRange = 0f..100f,
         onValueChange = { onPatch(values.copy(overlayBlue = it / 100f)) },
     )
     SliderRow(
-        label = "Alfa",
+        label = stringResource(R.string.reader_alpha),
         valueText = "${(values.overlayAlpha * 100).roundToInt()}",
         value = values.overlayAlpha * 100f,
         valueRange = 0f..100f,
@@ -484,7 +501,7 @@ private fun CustomFilterForm(values: ReaderSettings, onPatch: (ReaderSettings) -
                 ),
             )
         },
-    ) { Text("Özel filtreyi sıfırla") }
+    ) { Text(stringResource(R.string.reader_reset_custom_filter)) }
 }
 
 @Composable

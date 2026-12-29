@@ -46,6 +46,8 @@ import com.fukivo.app.data.analysis.KoharuHealthResult
 import com.fukivo.app.data.analysis.KoharuProgress
 import com.fukivo.app.ui.settings.SettingsSegmentedSelector
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource
+import com.fukivo.app.R
 
 /** Koharu sheet kapsamı: tüm sayfalar veya tek sayfa. */
 enum class KoharuPageScope {
@@ -120,7 +122,7 @@ internal fun koharuActionLabel(
 internal fun koharuActionSkipCompleted(completed: Int, total: Int): Boolean =
     !(total > 0 && completed >= total)
 
-/** Bölüm menüsünden açılan "Koharu İşlem Hattı" alt sayfası. */
+/** Bölüm menüsünden açılan Koharu alt sayfası. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KoharuBridgeSheet(
@@ -138,7 +140,7 @@ fun KoharuBridgeSheet(
     onClearTranslations: (pageIndex: Int?) -> Unit,
     initialScope: KoharuPageScope = KoharuPageScope.ALL,
     initialPageNumber: Int = 1,
-    singleScopeLabel: String = "Tek sayfa",
+    singleScopeLabel: String = "",
     progress: KoharuProgress? = null,
     onCancel: () -> Unit = {},
     onPause: () -> Unit = {},
@@ -161,8 +163,24 @@ fun KoharuBridgeSheet(
     var confirmClearTranslations by remember { mutableStateOf(false) }
     val currentPage = koharuInitialPageNumber(pageNumber, maxPage)
     val selectedPageIndex = koharuSelectedPageIndex(scope, pageNumber, maxPage)
-    val scopeLabel = if (scope == KoharuPageScope.ALL) "Tüm sayfalar" else "Sayfa $currentPage"
+    val allPagesLabel = stringResource(R.string.library_koharu_scope_all)
+    val singlePageLabel = singleScopeLabel.ifBlank {
+        stringResource(R.string.library_koharu_single_page)
+    }
+    val scopeLabel = if (scope == KoharuPageScope.ALL) {
+        allPagesLabel
+    } else {
+        stringResource(R.string.library_koharu_scope_page, currentPage)
+    }
     val status = koharuBridgeStatus(bridgeEnabled, health)
+    val statusLabel = stringResource(
+        when (status) {
+            KoharuBridgeStatus.READY -> R.string.library_koharu_status_ready
+            KoharuBridgeStatus.KOHARU_CLOSED -> R.string.library_koharu_status_closed
+            KoharuBridgeStatus.BRIDGE_DISABLED -> R.string.library_koharu_status_bridge_disabled
+            KoharuBridgeStatus.UNREACHABLE -> R.string.library_koharu_status_unreachable
+        },
+    )
     val badgeContainer = when (status) {
         KoharuBridgeStatus.READY -> MaterialTheme.colorScheme.primaryContainer
         KoharuBridgeStatus.BRIDGE_DISABLED -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -191,7 +209,7 @@ fun KoharuBridgeSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Koharu İşlem Hattı",
+                        text = stringResource(R.string.library_koharu_pipeline),
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
@@ -207,7 +225,7 @@ fun KoharuBridgeSheet(
                     color = badgeContainer,
                 ) {
                     Text(
-                        text = koharuBridgeStatusLabel(bridgeEnabled, health),
+                        text = statusLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = badgeContent,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -227,14 +245,14 @@ fun KoharuBridgeSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!bridgeEnabled) {
                     Text(
-                        text = "Köprü kapalı — Ayarlar'dan açın",
+                        text = stringResource(R.string.library_bridge_off_enable_it_in_settings),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
                     Text(
-                        text = "PC'deki Koharu sunucusu Wi-Fi üzerinden kullanılır.",
+                        text = stringResource(R.string.library_the_koharu_server_on_the_pc_is_used_over_wi_fi),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -244,19 +262,19 @@ fun KoharuBridgeSheet(
                     onClick = onRefreshHealth,
                     enabled = !operationActive,
                 ) {
-                    Text("Durumu Yenile")
+                    Text(stringResource(R.string.library_refresh_status))
                 }
             }
 
             Text(
-                text = "Kapsam",
+                text = stringResource(R.string.library_scope),
                 style = MaterialTheme.typography.titleSmall,
             )
             SettingsSegmentedSelector(
                 options = KoharuPageScope.entries,
                 selected = scope,
                 label = { option ->
-                    if (option == KoharuPageScope.ALL) "Tüm sayfalar" else singleScopeLabel
+                    if (option == KoharuPageScope.ALL) allPagesLabel else singlePageLabel
                 },
                 onSelect = { scope = it },
                 enabled = !operationActive,
@@ -274,7 +292,7 @@ fun KoharuBridgeSheet(
                         Text("-")
                     }
                     Text(
-                        text = "Sayfa $currentPage / $maxPage",
+                        text = stringResource(R.string.library_koharu_page_of, currentPage, maxPage),
                         style = MaterialTheme.typography.labelLarge,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
@@ -300,9 +318,17 @@ fun KoharuBridgeSheet(
                 ) {
                     Text(
                         text = if (allCompleted) {
-                            koharuCompletedBadgeText(completed, maxPage)
+                            stringResource(
+                                R.string.library_koharu_completed_badge,
+                                completed,
+                                maxPage,
+                            )
                         } else {
-                            koharuResumeBadgeText(completed, maxPage)
+                            stringResource(
+                                R.string.library_koharu_resume_badge,
+                                completed,
+                                maxPage,
+                            )
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = if (allCompleted) {
@@ -316,7 +342,7 @@ fun KoharuBridgeSheet(
             }
 
             Text(
-                text = "İşlem hattı",
+                text = stringResource(R.string.library_pipeline),
                 style = MaterialTheme.typography.titleSmall,
             )
             Button(
@@ -327,10 +353,13 @@ fun KoharuBridgeSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    koharuActionLabel(
-                        completed = completed,
-                        total = maxPage,
-                        allScope = scope == KoharuPageScope.ALL,
+                    stringResource(
+                        when {
+                            scope != KoharuPageScope.ALL -> R.string.library_koharu_action_run_all
+                            allCompleted -> R.string.library_koharu_action_restart
+                            completed > 0 -> R.string.library_koharu_action_resume
+                            else -> R.string.library_koharu_action_run_all
+                        },
                     ),
                 )
             }
@@ -342,7 +371,7 @@ fun KoharuBridgeSheet(
                     enabled = bridgeEnabled && !operationActive,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Baştan başlat")
+                    Text(stringResource(R.string.library_koharu_restart_button))
                 }
             }
             OutlinedButton(
@@ -356,7 +385,7 @@ fun KoharuBridgeSheet(
                 enabled = bridgeEnabled && !operationActive,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Sadece Algılama + OCR")
+                Text(stringResource(R.string.library_detection_ocr_only))
             }
             OutlinedButton(
                 onClick = {
@@ -369,11 +398,11 @@ fun KoharuBridgeSheet(
                 enabled = bridgeEnabled && !operationActive,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Sadece Doldurma + Çeviri")
+                Text(stringResource(R.string.library_inpaint_translate_only))
             }
 
             Text(
-                text = "Temizleme",
+                text = stringResource(R.string.library_cleanup),
                 style = MaterialTheme.typography.titleSmall,
             )
             OutlinedButton(
@@ -384,7 +413,7 @@ fun KoharuBridgeSheet(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Koharu algılama & OCR temizle")
+                Text(stringResource(R.string.library_clear_koharu_detection_ocr))
             }
             OutlinedButton(
                 onClick = { confirmClearTranslations = true },
@@ -394,13 +423,13 @@ fun KoharuBridgeSheet(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Koharu çevirilerini temizle")
+                Text(stringResource(R.string.library_clear_koharu_translations))
             }
 
             if (running && progress == null) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
-                    text = "Koharu işlem hattı çalışıyor…",
+                    text = stringResource(R.string.library_koharu_pipeline_is_running),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -433,11 +462,13 @@ fun KoharuBridgeSheet(
     if (confirmClearDetection) {
         AlertDialog(
             onDismissRequest = { confirmClearDetection = false },
-            title = { Text("Koharu algılama & OCR temizlensin mi?") },
+            title = { Text(stringResource(R.string.library_clear_koharu_detection_ocr_2)) },
             text = {
                 Text(
-                    "Seçili kapsamda ($scopeLabel) algılama/OCR verileri ve Koharu " +
-                        "temiz sayfa önbelleği silinir. Orijinal sayfalar değişmez.",
+                    stringResource(
+                        R.string.library_koharu_clear_detection_message,
+                        scopeLabel,
+                    ),
                 )
             },
             confirmButton = {
@@ -447,12 +478,12 @@ fun KoharuBridgeSheet(
                         onClearDetection(selectedPageIndex)
                     },
                 ) {
-                    Text("Temizle")
+                    Text(stringResource(R.string.library_clear))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearDetection = false }) {
-                    Text("Vazgeç")
+                    Text(stringResource(R.string.library_cancel))
                 }
             },
         )
@@ -461,11 +492,13 @@ fun KoharuBridgeSheet(
     if (confirmClearTranslations) {
         AlertDialog(
             onDismissRequest = { confirmClearTranslations = false },
-            title = { Text("Koharu çevirileri temizlensin mi?") },
+            title = { Text(stringResource(R.string.library_clear_koharu_translations_2)) },
             text = {
                 Text(
-                    "Seçili kapsamda ($scopeLabel) çeviriler ve bitmiş render önbelleği " +
-                        "silinir; algılama/OCR verileri korunur.",
+                    stringResource(
+                        R.string.library_koharu_clear_translations_message,
+                        scopeLabel,
+                    ),
                 )
             },
             confirmButton = {
@@ -475,12 +508,12 @@ fun KoharuBridgeSheet(
                         onClearTranslations(selectedPageIndex)
                     },
                 ) {
-                    Text("Temizle")
+                    Text(stringResource(R.string.library_clear))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearTranslations = false }) {
-                    Text("Vazgeç")
+                    Text(stringResource(R.string.library_cancel))
                 }
             },
         )
@@ -522,15 +555,20 @@ fun KoharuProgressCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = if (progress.isPaused) {
-                    "Koharu duraklatıldı"
+                    stringResource(R.string.library_koharu_paused)
                 } else {
-                    "Koharu çalışıyor…"
+                    stringResource(R.string.library_koharu_is_running)
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = koharuProgressText(progress, animatedFraction),
+                text = stringResource(
+                    R.string.library_koharu_progress_text,
+                    progress.completedCount,
+                    progress.totalCount,
+                    "%${(animatedFraction * 100).roundToInt()}",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -562,14 +600,14 @@ fun KoharuProgressCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Devam et")
+                        Text(stringResource(R.string.library_resume))
                     }
                 } else {
                     TextButton(
                         onClick = onPause,
                         enabled = !progress.isCancelling,
                     ) {
-                        Text("Duraklat")
+                        Text(stringResource(R.string.library_pause))
                     }
                 }
                 TextButton(
@@ -585,7 +623,7 @@ fun KoharuProgressCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (progress.isCancelling) "İptal ediliyor…" else "İptal")
+                    Text(if (progress.isCancelling) stringResource(R.string.library_cancelling) else stringResource(R.string.library_cancel_2))
                 }
             }
         }

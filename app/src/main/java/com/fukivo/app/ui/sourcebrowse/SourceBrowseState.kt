@@ -1,13 +1,14 @@
 package com.fukivo.app.ui.sourcebrowse
 
+import com.fukivo.app.R
 import eu.kanade.tachiyomi.network.CloudflareChallengeException
 import eu.kanade.tachiyomi.network.HttpException
 
 /** Kaynak tarama ekranindaki sekmeler. */
-enum class SourceTab(val title: String) {
-    POPULAR("Popüler"),
-    LATEST("Güncel"),
-    SEARCH("Arama"),
+enum class SourceTab(val labelRes: Int) {
+    POPULAR(R.string.sourcebrowse_tab_popular),
+    LATEST(R.string.sourcebrowse_tab_latest),
+    SEARCH(R.string.sourcebrowse_tab_search),
 }
 
 /** Listede gosterilen seri karti; [SManga] gibi degisken nesne tutulmaz. */

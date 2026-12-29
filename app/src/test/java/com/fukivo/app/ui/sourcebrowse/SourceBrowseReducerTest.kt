@@ -20,9 +20,9 @@ class SourceBrowseReducerTest {
 
     @Test
     fun `sekme basliklari kisadir`() {
-        assertEquals("Popüler", SourceTab.POPULAR.title)
-        assertEquals("Güncel", SourceTab.LATEST.title)
-        assertEquals("Arama", SourceTab.SEARCH.title)
+        assertEquals(com.fukivo.app.R.string.sourcebrowse_tab_popular, SourceTab.POPULAR.labelRes)
+        assertEquals(com.fukivo.app.R.string.sourcebrowse_tab_latest, SourceTab.LATEST.labelRes)
+        assertEquals(com.fukivo.app.R.string.sourcebrowse_tab_search, SourceTab.SEARCH.labelRes)
     }
 
     @Test

@@ -126,6 +126,14 @@ fun DownloadsLibraryScreen(
     val alreadyQueuedError = stringResource(R.string.library_error_already_queued)
     val bulkScanSummaryText = stringResource(R.string.library_bulk_scan_summary)
     val bulkTranslateSummaryText = stringResource(R.string.library_bulk_translate_summary)
+    val bulkAnalyzeTranslateFormat = stringResource(R.string.library_notice_bulk_analyze_translate)
+    val smartStitchPagesFormat = stringResource(R.string.library_notice_smart_stitch_pages)
+    val smartStitchSkippedText = stringResource(R.string.library_notice_smart_stitch_skipped)
+    val cancelledWithProgressFormat = stringResource(R.string.library_notice_cancelled_with_progress)
+    val cancelledText = stringResource(R.string.library_notice_cancelled)
+    val pausedWithProgressFormat = stringResource(R.string.library_notice_paused_with_progress)
+    val pausedText = stringResource(R.string.library_notice_paused)
+    val selectedChaptersLabel = stringResource(R.string.library_selected_chapters)
 
     var showCreateFolder by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Folder?>(null) }
@@ -207,25 +215,25 @@ fun DownloadsLibraryScreen(
                 is LibraryNotice.BulkTranslateSummary ->
                     bulkTranslateSummaryText.format(notice.queued, notice.skipped)
                 is LibraryNotice.BulkAnalyzeTranslateSummary ->
-                    "${notice.queued} bölüm Algıla + Çevir kuyruğuna alındı."
+                    bulkAnalyzeTranslateFormat.format(notice.queued)
                 is LibraryNotice.SmartStitchSummary ->
                     if (notice.pages > 0) {
-                        "Akıllı dilimleme: ${notice.pages} güvenli sayfa oluşturuldu."
+                        smartStitchPagesFormat.format(notice.pages)
                     } else {
-                        "Akıllı dilimleme uygulanmadı (webtoon değil veya ayar kapalı)."
+                        smartStitchSkippedText
                     }
                 is LibraryNotice.KoharuResult -> notice.message
                 is LibraryNotice.WorkCancelled ->
                     if (notice.total > 0) {
-                        "İptal edildi (${notice.completed}/${notice.total} sayfa kaydedildi)"
+                        cancelledWithProgressFormat.format(notice.completed, notice.total)
                     } else {
-                        "İptal edildi"
+                        cancelledText
                     }
                 is LibraryNotice.WorkPaused ->
                     if (notice.total > 0) {
-                        "Duraklatıldı (${notice.completed}/${notice.total} sayfa kaydedildi)"
+                        pausedWithProgressFormat.format(notice.completed, notice.total)
                     } else {
-                        "Duraklatıldı"
+                        pausedText
                     }
             },
         )
@@ -263,14 +271,14 @@ fun DownloadsLibraryScreen(
                         IconButton(onClick = viewModel::clearChapterSelection) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Seçimi temizle",
+                                contentDescription = stringResource(R.string.library_clear_selection),
                             )
                         }
                     },
                     actions = {
                         if (!state.allChaptersSelected) {
                             TextButton(onClick = viewModel::toggleSelectAllChapters) {
-                                Text("Tümünü seç")
+                                Text(stringResource(R.string.library_select_all))
                             }
                         }
                     },
@@ -372,7 +380,7 @@ fun DownloadsLibraryScreen(
                 ModernEmptyState(
                     icon = Icons.Rounded.Home,
                     title = stringResource(R.string.library_empty),
-                    description = "İçe aktar veya yeni bir klasör oluştur.",
+                    description = stringResource(R.string.library_import_or_create_a_new_folder),
                     actionLabel = stringResource(R.string.archive_import),
                     onAction = { importSourceOpen = true },
                     modifier = Modifier.padding(innerPadding),
@@ -402,7 +410,7 @@ fun DownloadsLibraryScreen(
                                     selection = ArchiveExportSelection.Chapters(
                                         state.selectedChapterIds.toList(),
                                     ),
-                                    suggestedBaseName = "Seçili bölümler",
+                                    suggestedBaseName = selectedChaptersLabel,
                                 )
                             },
                         )
@@ -459,7 +467,7 @@ fun DownloadsLibraryScreen(
                                     )
                                     if (!state.allChaptersSelected) {
                                         TextButton(onClick = viewModel::toggleSelectAllChapters) {
-                                            Text("Tümünü seç")
+                                            Text(stringResource(R.string.library_select_all))
                                         }
                                     }
                                 }
@@ -612,9 +620,11 @@ fun DownloadsLibraryScreen(
 
     if (chapterBulkClearTranslationsOpen) {
         ChapterBulkClearDialog(
-            title = "Toplu çeviri temizlensin mi?",
-            message = "${state.selectedChapterIds.size} bölümün çevirisi ve render yamaları " +
-                "temizlenecek. OCR ve kutular korunur; bölümler ANALYZED olur.",
+            title = stringResource(R.string.library_bulk_clear_translations_title),
+            message = stringResource(
+                R.string.library_bulk_clear_translations_message,
+                state.selectedChapterIds.size,
+            ),
             onDismiss = { chapterBulkClearTranslationsOpen = false },
             onConfirm = {
                 chapterBulkClearTranslationsOpen = false
@@ -625,9 +635,11 @@ fun DownloadsLibraryScreen(
 
     if (chapterBulkClearDetectionOpen) {
         ChapterBulkClearDialog(
-            title = "Toplu algılama (OCR) temizlensin mi?",
-            message = "${state.selectedChapterIds.size} bölümün baloncuk, sınır ve yama verileri " +
-                "sıfırlanacak. Orijinal sayfa görselleri değişmez; bölümler RAW olur.",
+            title = stringResource(R.string.library_bulk_clear_detection_title),
+            message = stringResource(
+                R.string.library_bulk_clear_detection_message,
+                state.selectedChapterIds.size,
+            ),
             onDismiss = { chapterBulkClearDetectionOpen = false },
             onConfirm = {
                 chapterBulkClearDetectionOpen = false
@@ -995,7 +1007,7 @@ private fun FolderRow(
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Klasör seçenekleri",
+                            contentDescription = stringResource(R.string.library_folder_options),
                         )
                     }
                     DropdownMenu(
@@ -1118,7 +1130,7 @@ private fun ChapterRow(
     } else {
         queueEntry?.totalPages ?: 0
     }
-    val workEngineLabel = if (koharuActive) "Koharu" else "Yerel"
+    val workEngineLabel = if (koharuActive) stringResource(R.string.library_koharu) else stringResource(R.string.library_local)
     val workHasLiveEntry = koharuActive || queueEntry != null
     val workStatusText = localWorkStatusText(
         engineLabel = workEngineLabel,
@@ -1255,7 +1267,7 @@ private fun ChapterRow(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Devam et")
+                                Text(stringResource(R.string.library_resume))
                             }
                         } else {
                             TextButton(
@@ -1263,7 +1275,7 @@ private fun ChapterRow(
                                 enabled = !workCancelling,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Text("Duraklat")
+                                Text(stringResource(R.string.library_pause))
                             }
                         }
                         TextButton(
@@ -1273,11 +1285,11 @@ private fun ChapterRow(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "İptal",
+                                contentDescription = stringResource(R.string.library_cancel_2),
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("İptal")
+                            Text(stringResource(R.string.library_cancel_2))
                         }
                     }
                 } else if (partialProgress != null) {
@@ -1291,7 +1303,13 @@ private fun ChapterRow(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Devam et (${partialProgress.completed}/${partialProgress.total})")
+                        Text(
+                            stringResource(
+                                R.string.library_resume_with_progress,
+                                partialProgress.completed,
+                                partialProgress.total,
+                            ),
+                        )
                     }
                 }
                 if (badgeDetail != null) {
@@ -1305,7 +1323,7 @@ private fun ChapterRow(
                 }
                 if (sourceMissing) {
                     Text(
-                        text = "Kaynak eklentisi kurulu değil",
+                        text = stringResource(R.string.library_source_extension_is_not_installed),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1316,7 +1334,7 @@ private fun ChapterRow(
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "Bölüm seçenekleri",
+                        contentDescription = stringResource(R.string.library_chapter_options),
                     )
                 }
             }
@@ -1348,12 +1366,9 @@ private fun ChapterRow(
     if (showClearDetectionConfirm) {
         AlertDialog(
             onDismissRequest = { showClearDetectionConfirm = false },
-            title = { Text("Algılama temizlensin mi?") },
+            title = { Text(stringResource(R.string.library_clear_detection)) },
             text = {
-                Text(
-                    "OCR metinleri, baloncuklar, sayfa sınırı birleştirmeleri ve " +
-                        "sayfa onayları silinir. Bölüm RAW durumuna döner.",
-                )
+                Text(stringResource(R.string.library_clear_detection_message))
             },
             confirmButton = {
                 TextButton(
@@ -1361,11 +1376,11 @@ private fun ChapterRow(
                         showClearDetectionConfirm = false
                         onClearChapterDetection()
                     },
-                ) { Text("Temizle") }
+                ) { Text(stringResource(R.string.library_clear)) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDetectionConfirm = false }) {
-                    Text("Vazgeç")
+                    Text(stringResource(R.string.library_cancel))
                 }
             },
         )
@@ -1448,17 +1463,17 @@ private fun ChapterBulkActionBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "$selectedCount bölüm",
+                    text = stringResource(R.string.library_bulk_selected_count, selectedCount),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (!allSelected) {
-                BulkActionChip(label = "Tümünü seç", onClick = onToggleSelectAll)
+                BulkActionChip(label = stringResource(R.string.library_select_all), onClick = onToggleSelectAll)
             }
-            BulkActionChip(label = "Toplu Algıla + Çevir", onClick = onAnalyzeAndTranslate)
-            BulkActionChip(label = "Toplu OCR Tara", onClick = onScan)
-            BulkActionChip(label = "Toplu Çevir", onClick = onTranslate)
+            BulkActionChip(label = stringResource(R.string.library_bulk_detect_translate), onClick = onAnalyzeAndTranslate)
+            BulkActionChip(label = stringResource(R.string.library_bulk_ocr_scan), onClick = onScan)
+            BulkActionChip(label = stringResource(R.string.library_bulk_translate), onClick = onTranslate)
             BulkActionChip(label = stringResource(R.string.library_move), onClick = onMove)
             BulkActionChip(
                 label = stringResource(R.string.library_delete),
@@ -1469,7 +1484,7 @@ private fun ChapterBulkActionBar(
                 IconButton(onClick = { extraMenuOpen = true }) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "Ekstra işlemler",
+                        contentDescription = stringResource(R.string.library_more_actions),
                     )
                 }
                 DropdownMenu(
@@ -1477,7 +1492,7 @@ private fun ChapterBulkActionBar(
                     onDismissRequest = { extraMenuOpen = false },
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Toplu çeviriyi temizle") },
+                        text = { Text(stringResource(R.string.library_clear_all_translations)) },
                         onClick = {
                             extraMenuOpen = false
                             onClearTranslations()
@@ -1491,7 +1506,7 @@ private fun ChapterBulkActionBar(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Toplu algılamayı (OCR) temizle") },
+                        text = { Text(stringResource(R.string.library_clear_all_detection_ocr)) },
                         onClick = {
                             extraMenuOpen = false
                             onClearDetection()
@@ -1515,7 +1530,7 @@ private fun ChapterBulkClearDialog(
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Temizle") }
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.library_clear)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
@@ -1535,10 +1550,7 @@ private fun ChapterBulkDeleteDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.library_delete_title)) },
         text = {
-            Text(
-                "$count bölüm diskten ve veritabanından silinecek. " +
-                    "Bu işlem geri alınamaz.",
-            )
+            Text(stringResource(R.string.library_bulk_delete_message, count))
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
