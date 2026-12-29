@@ -4,7 +4,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,9 +24,10 @@ import com.fukivo.app.ui.theme.resolvedDragonAccentColor
 /**
  * Tema uyumlu katmanlı ejderha arka planı.
  *
- * Taban katmanı açık temada kâğıt dokulu, koyu/AMOLED temada saydam zeminli
- * açık çizgilerdir. Vurgu katmanı aynı ölçekte hizalanır ve seçili tema rengiyle
- * [BlendMode.Modulate] kullanılarak boyanır. Okuyucu ekranında kullanılmaz.
+ * Taban katmanı açık temada kâğıt dokulu, koyu/AMOLED temada dış kâğıdı
+ * kesilmiş doğal fildişi ejderhadır. Vurgu katmanı aynı ölçek ve kaydırmayla
+ * hizalanır ve seçili tema rengiyle [BlendMode.Modulate] kullanılarak boyanır.
+ * Okuyucu ekranında kullanılmaz.
  */
 @Composable
 fun DragonThemeBackground(
@@ -47,7 +50,15 @@ fun DragonThemeBackground(
         background = scheme.background,
     )
 
-    Box(modifier = modifier.fillMaxSize().background(background)) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize().background(background),
+    ) {
+        // Okuyucu hariç tüm sekmelerde ejderha alt gezinme çubuğunun üstünde
+        // dursun. Katmanlar aynı kaydırmayı paylaşır; maske 1 px kaymaz.
+        val upwardOffset = maxHeight * 0.12f
+        val layerModifier = Modifier
+            .fillMaxSize()
+            .offset(y = -upwardOffset)
         Image(
             painter = painterResource(
                 if (darkTheme) R.drawable.dragon_base_dark else R.drawable.dragon_base_light,
@@ -55,9 +66,7 @@ fun DragonThemeBackground(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.BottomEnd,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(if (darkTheme) 0.32f else 0.90f),
+            modifier = layerModifier.alpha(if (darkTheme) 0.50f else 0.90f),
         )
         Image(
             painter = painterResource(R.drawable.dragon_accent_mask),
@@ -65,14 +74,12 @@ fun DragonThemeBackground(
             contentScale = ContentScale.Crop,
             alignment = Alignment.BottomEnd,
             colorFilter = ColorFilter.tint(accent, BlendMode.Modulate),
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(if (darkTheme) 0.94f else 0.96f),
+            modifier = layerModifier.alpha(if (darkTheme) 0.94f else 0.96f),
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(background.copy(alpha = if (darkTheme) 0.16f else 0.10f)),
+                .background(background.copy(alpha = if (darkTheme) 0.12f else 0.10f)),
         )
     }
 }

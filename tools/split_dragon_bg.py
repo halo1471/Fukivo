@@ -3,20 +3,22 @@
 
 Outputs (app/src/main/res/drawable-nodpi/):
   - dragon_base_light.webp  opaque light-theme base, blue regions neutralized
-  - dragon_base_dark.webp   RGBA transparent dark-theme base (paper transparent,
-                            ink/clouds inverted to ivory/silver)
+  - dragon_base_dark.webp   RGBA dark-theme base (outer paper cut out with
+                            feathered alpha; natural ivory dragon, black ink and
+                            clouds preserved, subtle silver edge glow)
   - dragon_accent_mask.webp RGBA soft well-masked mask of only the blue regions,
                             with luminance shading normalized to ~200-255
-Also writes four diagnostic previews into .diagnostic_work/tmp/.
+Also writes diagnostic previews into .diagnostic_work/tmp/.
 """
 
 from __future__ import annotations
 
 import sys
+from collections import deque
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 DEFAULT_SOURCE = Path(r"D:\Appdata\Opencode Tools\Opencode Proje\dragon_bg.png")
 TARGET_WIDTH = 1080
@@ -34,6 +36,9 @@ AMOLED_BG = (0x00, 0x00, 0x00)
 PREVIEW_PURPLE_LIGHT = (0x5F, 0x56, 0xC8)  # Lavender40
 PREVIEW_PURPLE_DARK = (0xC3, 0xBF, 0xF5)   # Lavender80
 PREVIEW_AMBER_DARK = (0xFB, 0xBF, 0x24)    # Amber80
+PREVIEW_PINK_DARK = (0xF4, 0x8F, 0xB1)     # Rose accent
+DARK_BASE_OPACITY = 0.50
+DARK_VEIL_ALPHA = 0.12
 
 
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
@@ -68,6 +73,119 @@ def blur_mask(mask: np.ndarray, radius: float = 1.2) -> np.ndarray:
     img = Image.fromarray(np.clip(mask * 255.0, 0, 255).astype(np.uint8), mode="L")
     blurred = img.filter(ImageFilter.GaussianBlur(radius=radius))
     return np.asarray(blurred).astype(np.float32) / 255.0
+
+
+def exterior_paper_mask(rgb: np.ndarray) -> np.ndarray:
+    """Return the outer paper region connected to the image border.
+
+    Only warm, bright, low-saturation paper pixels are flood-filled. Enclosed
+    dragon scales, eye whites and cloud interiors therefore remain untouched.
+    """
+    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    lum = luminance(rgb)
+    mx = rgb.max(axis=-1)
+    mn = rgb.min(axis=-1)
+    sat = np.divide(mx - mn, mx, out=np.zeros_like(mx), where=mx > 1e-6)
+    paper_like = (
+        (lum > 0.80)
+        & (sat < 0.16)
+        & ((red - blue) > 4)
+        & ((red - blue) < 32)
+        & ((red - green) > -2)
+        & ((green - blue) > -2)
+    )
+    mask = Image.fromarray((paper_like * 255).astype(np.uint8), mode="L").copy()
+    height, width = paper_like.shape
+    seeds = []
+    for x in range(0, width, 10):
+        seeds.append((x, 0))
+        seeds.append((x, height - 1))
+    for y in range(0, height, 10):
+        seeds.append((0, y))
+        seeds.append((width - 1, y))
+    for seed in seeds:
+        if mask.getpixel(seed) == 255:
+            ImageDraw.floodfill(mask, seed, 128, thresh=0)
+    exterior = np.asarray(mask) == 128
+    return exterior
+
+
+def remove_small_foreground_specks(fg: np.ndarray, min_area: int = 16) -> np.ndarray:
+    """Drop isolated paper wrinkles/specks outside the main drawing."""
+    height, width = fg.shape
+    visited = np.zeros_like(fg, dtype=bool)
+    kept = np.zeros_like(fg, dtype=bool)
+    for y in range(height):
+        for x in range(width):
+            if not fg[y, x] or visited[y, x]:
+                continue
+            queue = deque([(y, x)])
+            visited[y, x] = True
+            pixels = []
+            while queue:
+                cy, cx = queue.popleft()
+                pixels.append((cy, cx))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        ny, nx = cy + dy, cx + dx
+                        if (
+                            0 <= ny < height
+                            and 0 <= nx < width
+                            and fg[ny, nx]
+                            and not visited[ny, nx]
+                        ):
+                            visited[ny, nx] = True
+                            queue.append((ny, nx))
+            if len(pixels) >= min_area:
+                for cy, cx in pixels:
+                    kept[cy, cx] = True
+    return kept
+
+
+def build_dark_layer(base_light: Image.Image) -> Image.Image:
+    """Build dark-theme RGBA layer without inverting the dragon artwork."""
+    rgb = np.asarray(base_light).astype(np.float32)
+    exterior = exterior_paper_mask(rgb)
+    foreground = remove_small_foreground_specks(~exterior)
+
+    # Feathered cut-out: no paper film outside, subtle anti-aliased silhouette.
+    soft_fg = blur_mask(foreground.astype(np.float32), radius=1.1)
+    fg_alpha = soft_fg * 0.92
+
+    # Lift only the light/mid tones toward warm ivory; black ink lines, pupils
+    # and inner shadows keep their original dark values.
+    lum = luminance(rgb)
+    highlight = smoothstep(0.18, 0.55, lum)
+    lifted_lum = np.clip(lum + (0.985 - lum) * 0.65 * highlight, 0.0, 1.0)
+    scale = np.divide(lifted_lum, np.maximum(lum, 1e-4))
+    fg_rgb = np.clip(rgb * scale[..., None], 0.0, 255.0)
+    ivory = np.array([246.0, 242.0, 231.0], dtype=np.float32)
+    warm = smoothstep(0.55, 0.85, lifted_lum)[..., None] * 0.25
+    fg_rgb = fg_rgb * (1 - warm) + ivory[None, None, :] * warm
+
+    # Subtle 2-3 px silver-paper glow behind the silhouette so whiskers, horns
+    # and flame strokes stay readable on pure black.
+    blurred_fg = blur_mask(foreground.astype(np.float32), radius=2.2)
+    glow_alpha = np.clip(blurred_fg * 1.5, 0.0, 1.0) * 0.32
+    glow_alpha *= 1 - np.clip(soft_fg * 0.75, 0.0, 1.0)
+    out_alpha = fg_alpha + glow_alpha * (1 - fg_alpha)
+    glow_rgb = np.array([0xD8, 0xD6, 0xCF], dtype=np.float32)
+    out_rgb = np.zeros_like(rgb)
+    np.divide(
+        fg_rgb * fg_alpha[..., None]
+        + glow_rgb[None, None, :] * (glow_alpha * (1 - fg_alpha))[..., None],
+        out_alpha[..., None],
+        out=out_rgb,
+        where=out_alpha[..., None] > 1e-4,
+    )
+    dark_rgba = np.concatenate(
+        [
+            np.clip(out_rgb, 0, 255),
+            np.clip(out_alpha * 255.0, 0, 255)[..., None],
+        ],
+        axis=-1,
+    )
+    return Image.fromarray(dark_rgba.astype(np.uint8), "RGBA")
 
 
 def build_layers(source: Path) -> tuple[Image.Image, Image.Image, Image.Image]:
@@ -108,28 +226,9 @@ def build_layers(source: Path) -> tuple[Image.Image, Image.Image, Image.Image]:
     base_light = Image.fromarray(np.clip(base_light_rgb, 0, 255).astype(np.uint8), "RGB")
 
     # --- Base dark (RGBA) -----------------------------------------------------
-    neutral_rgb = np.stack([
-        rgb[..., 0] * (1 - neutral_mask) + gray * neutral_mask,
-        rgb[..., 1] * (1 - neutral_mask) + gray * neutral_mask,
-        rgb[..., 2] * (1 - neutral_mask) + gray * neutral_mask,
-    ], axis=-1)
-    neutral_lum = luminance(neutral_rgb)
-    # Paper and very light washes become fully transparent; darker washes and
-    # ink get increasing alpha. Soft lower edge avoids paper texture film.
-    ink_delta = paper_lum - neutral_lum
-    dark_alpha = smoothstep(0.045, 0.24, ink_delta) * np.clip(ink_delta * 3.4, 0.0, 1.0)
-    dark_alpha = np.clip(dark_alpha, 0.0, 1.0)
-    # Cloud washes middle -> silver #C8CCD4, dark ink -> ivory #E6E4DF.
-    tone = smoothstep(0.10, 0.78, ink_delta)
-    silver = np.array([0xC8, 0xCC, 0xD4], dtype=np.float32)
-    ivory = np.array([0xE6, 0xE4, 0xDF], dtype=np.float32)
-    dark_rgb = silver[None, None, :] * (1 - tone[..., None]) + ivory[None, None, :] * tone[..., None]
-    # Blue regions normally sit under the accent layer; keep them neutral gray.
-    dark_rgba = np.concatenate([
-        np.clip(dark_rgb, 0, 255),
-        np.clip(dark_alpha * 255.0, 0, 255)[..., None],
-    ], axis=-1)
-    base_dark = Image.fromarray(dark_rgba.astype(np.uint8), "RGBA")
+    # Cut out only the outer paper; keep the original dragon, ink and clouds
+    # upright instead of inverting them into a negative.
+    base_dark = build_dark_layer(base_light)
 
     # --- Accent mask (RGBA) ---------------------------------------------------
     blue_sel = accent_alpha > 0.45
@@ -257,14 +356,26 @@ def main() -> int:
         (
             "preview_3_dark_purple.png",
             base_dark,
-            dict(bg=DARK_BG, dark=True, base_opacity=0.32,
-                 accent_tint=PREVIEW_PURPLE_DARK, veil_alpha=0.16),
+            dict(bg=DARK_BG, dark=True, base_opacity=DARK_BASE_OPACITY,
+                 accent_tint=PREVIEW_PURPLE_DARK, veil_alpha=DARK_VEIL_ALPHA),
         ),
         (
             "preview_4_amoled_amber.png",
             base_dark,
-            dict(bg=AMOLED_BG, dark=True, base_opacity=0.32,
-                 accent_tint=PREVIEW_AMBER_DARK, veil_alpha=0.16),
+            dict(bg=AMOLED_BG, dark=True, base_opacity=DARK_BASE_OPACITY,
+                 accent_tint=PREVIEW_AMBER_DARK, veil_alpha=DARK_VEIL_ALPHA),
+        ),
+        (
+            "dark_white_dragon_pink.png",
+            base_dark,
+            dict(bg=DARK_BG, dark=True, base_opacity=DARK_BASE_OPACITY,
+                 accent_tint=PREVIEW_PINK_DARK, veil_alpha=DARK_VEIL_ALPHA),
+        ),
+        (
+            "amoled_white_dragon_amber.png",
+            base_dark,
+            dict(bg=AMOLED_BG, dark=True, base_opacity=DARK_BASE_OPACITY,
+                 accent_tint=PREVIEW_AMBER_DARK, veil_alpha=DARK_VEIL_ALPHA),
         ),
     ]
     for name, base, kwargs in previews:
