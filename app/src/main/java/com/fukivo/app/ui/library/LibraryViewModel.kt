@@ -1,7 +1,11 @@
 package com.fukivo.app.ui.library
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fukivo.app.R
+import com.fukivo.app.ui.locale.AppLocaleManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.fukivo.app.domain.library.InvalidMoveException
 import com.fukivo.app.extension.ExtensionManager
 import com.fukivo.app.domain.library.LibraryTree
@@ -39,6 +43,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val repository: LibraryRepository,
     private val extensionManager: ExtensionManager,
     private val translationQueue: com.fukivo.app.data.analysis.ChapterTranslationQueue,
@@ -46,6 +51,9 @@ class LibraryViewModel @Inject constructor(
     private val detectionSettings: DetectionSettingsStore,
     private val koharuBridgeClient: KoharuBridgeClient,
 ) : ViewModel() {
+
+    private fun str(id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(context).getString(id, *args)
 
     private val currentFolderId = MutableStateFlow<Long?>(null)
     private val selectedFolderIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -547,14 +555,14 @@ class LibraryViewModel @Inject constructor(
                 } else {
                     val done = progress?.completedCount ?: 0
                     val total = progress?.totalCount ?: 0
-                    val message = "İptal edildi — $done/$total sayfa kaydedildi"
+                    val message = str(R.string.common_cancelled_pages_saved, done, total)
                     _koharuMessage.value = message
                     _koharuMessageIsError.value = false
                     notice.value = LibraryNotice.KoharuResult(message, false)
                 }
                 throw cancellation
             } catch (throwable: Throwable) {
-                _koharuMessage.value = "Koharu işlemi başarısız oldu."
+                _koharuMessage.value = str(R.string.common_koharu_failed)
                 _koharuMessageIsError.value = true
             } finally {
                 if (_koharuProgress.value?.isPaused != true) _koharuProgress.value = null

@@ -50,11 +50,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.fukivo.app.R
 import com.fukivo.app.domain.analysis.BubbleType
 import com.fukivo.app.domain.analysis.DetectedBubble
 import com.fukivo.app.domain.render.CleanMethod
@@ -84,23 +86,29 @@ fun PageBubbleEditorScreen(
                 title = {
                     Text(
                         if (state.isApproved) {
-                            "Baloncuk düzenleyici (onaylı)"
+                            stringResource(R.string.bubble_editor_title_approved)
                         } else {
-                            "Baloncuk düzenleyici"
+                            stringResource(R.string.bubble_editor_title)
                         },
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.reader_back))
                     }
                 },
                 actions = {
                     TextButton(onClick = { showBoundaryDialog = true }) {
-                        Text("Sayfa Sınırı")
+                        Text(stringResource(R.string.bubble_editor_page_boundary))
                     }
                     TextButton(onClick = viewModel::togglePageApproved) {
-                        Text(if (state.isApproved) "Onayı kaldır" else "Sayfayı onayla")
+                        Text(
+                            if (state.isApproved) {
+                                stringResource(R.string.bubble_editor_unapprove_page)
+                            } else {
+                                stringResource(R.string.bubble_editor_approve_page)
+                            },
+                        )
                     }
                 },
             )
@@ -130,10 +138,14 @@ fun PageBubbleEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Sayfa ${state.pageIndex} · ${state.bubbles.count { !it.isIgnored }} baloncuk",
+                    text = stringResource(
+                        R.string.bubble_editor_page_bubbles,
+                        state.pageIndex,
+                        state.bubbles.count { !it.isIgnored },
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(onClick = viewModel::addBubble) { Text("Kutu ekle") }
+                Button(onClick = viewModel::addBubble) { Text(stringResource(R.string.bubble_editor_add_box)) }
             }
 
             BoxWithConstraints(
@@ -174,7 +186,7 @@ fun PageBubbleEditorScreen(
                     },
                     error = {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Sayfa görseli yüklenemedi")
+                            Text(stringResource(R.string.bubble_editor_image_load_failed))
                         }
                     },
                 )
@@ -385,51 +397,51 @@ private fun BubbleEditorPanel(
         OutlinedTextField(
             value = ocrText,
             onValueChange = { ocrText = it },
-            label = { Text("OCR metni") },
+            label = { Text(stringResource(R.string.bubble_ocr_text)) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
             maxLines = 4,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSaveText(ocrText) }) { Text("Metni kaydet") }
+            Button(onClick = { onSaveText(ocrText) }) { Text(stringResource(R.string.bubble_editor_save_text)) }
             if (!bubble.ocrRawText.isNullOrBlank() && bubble.ocrRawText != bubble.ocrText) {
                 TextButton(
                     onClick = {
                         onRevertToRaw()
                         ocrText = bubble.ocrRawText.orEmpty()
                     },
-                ) { Text("Ham metne dön") }
+                ) { Text(stringResource(R.string.bubble_revert_raw)) }
             }
         }
         OutlinedTextField(
             value = overrideText,
             onValueChange = { overrideText = it },
-            label = { Text("Çeviri düzeltmesi") },
+            label = { Text(stringResource(R.string.bubble_editor_translation_fix)) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 1,
             maxLines = 3,
         )
-        Button(onClick = { onSaveOverride(overrideText) }) { Text("Düzeltmeyi kaydet") }
+        Button(onClick = { onSaveOverride(overrideText) }) { Text(stringResource(R.string.bubble_editor_save_fix)) }
 
         Text(
-            text = "Temizleme / Yerleştirme önizlemesi",
+            text = stringResource(R.string.bubble_editor_clean_preview),
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.padding(top = 4.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = previewEnabled, onCheckedChange = onPreviewEnabledChange)
-            Text("Önizlemeyi göster", modifier = Modifier.padding(start = 8.dp))
+            Text(stringResource(R.string.bubble_editor_show_preview), modifier = Modifier.padding(start = 8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = showMask, onCheckedChange = onShowMaskChange)
-            Text("Maskeyi göster", modifier = Modifier.padding(start = 8.dp))
+            Text(stringResource(R.string.bubble_editor_show_mask), modifier = Modifier.padding(start = 8.dp))
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Button(onClick = onRefreshPreview, enabled = !previewInProgress) {
-                Text("Önizlemeyi yenile")
+                Text(stringResource(R.string.bubble_editor_refresh_preview))
             }
             if (previewInProgress) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp))
@@ -445,7 +457,7 @@ private fun BubbleEditorPanel(
         OutlinedTextField(
             value = manualFontText,
             onValueChange = { manualFontText = it },
-            label = { Text("Manuel punto (sp, boş = otomatik)") },
+            label = { Text(stringResource(R.string.bubble_editor_manual_font)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
@@ -453,9 +465,9 @@ private fun BubbleEditorPanel(
             onClick = {
                 onManualFontSizeSave(manualFontText.trim().toFloatOrNull())
             },
-        ) { Text("Puntoyu kaydet") }
+        ) { Text(stringResource(R.string.bubble_editor_save_font)) }
         Text(
-            text = "Temizleme yöntemi",
+            text = stringResource(R.string.bubble_editor_clean_method),
             style = MaterialTheme.typography.labelLarge,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -470,10 +482,16 @@ private fun BubbleEditorPanel(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onToggleIgnored) {
-                Text(if (bubble.isIgnored) "Yoksaymayı kaldır" else "Yoksay")
+                Text(
+                    if (bubble.isIgnored) {
+                        stringResource(R.string.bubble_editor_unignore)
+                    } else {
+                        stringResource(R.string.sourcebrowse_ignore)
+                    },
+                )
             }
             TextButton(onClick = onDelete) {
-                Text("Sil", color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -489,6 +507,7 @@ private fun PageBoundaryDialog(
     onDelete: (String) -> Unit,
 ) {
     var thisBoundaryOnly by remember { mutableStateOf(true) }
+    val context = LocalContext.current
     val filtered = if (thisBoundaryOnly) {
         stitches.filter { stitch ->
             stitch.parts.any { part ->
@@ -500,24 +519,24 @@ private fun PageBoundaryDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sayfa Sınırı") },
+        title = { Text(stringResource(R.string.bubble_editor_page_boundary)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = thisBoundaryOnly,
                         onClick = { thisBoundaryOnly = true },
-                        label = { Text("Bu sınır") },
+                        label = { Text(stringResource(R.string.bubble_editor_this_boundary)) },
                     )
                     FilterChip(
                         selected = !thisBoundaryOnly,
                         onClick = { thisBoundaryOnly = false },
-                        label = { Text("Tüm sınırlar") },
+                        label = { Text(stringResource(R.string.bubble_editor_all_boundaries)) },
                     )
                 }
                 if (filtered.isEmpty()) {
                     Text(
-                        text = "Bu bölümde birleştirilmiş baloncuk yok.",
+                        text = stringResource(R.string.bubble_editor_no_stitched),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -530,12 +549,18 @@ private fun PageBoundaryDialog(
                         items(filtered, key = { it.groupId }) { stitch ->
                             Column(modifier = Modifier.padding(vertical = 6.dp)) {
                                 Text(
-                                    text = stitch.parts.joinToString(" + ") { "S.${it.pageIndex}" } +
-                                        if (stitch.isApproved) " · onaylı" else "",
+                                    text = stitch.parts.joinToString(" + ") {
+                                        context.getString(R.string.bubble_editor_stitch_page, it.pageIndex)
+                                    } + if (stitch.isApproved) {
+                                        context.getString(R.string.bubble_editor_stitch_approved)
+                                    } else {
+                                        ""
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                                 Text(
-                                    text = stitch.combinedOcrText ?: stitch.ocrRawText ?: "(metin yok)",
+                                    text = stitch.combinedOcrText ?: stitch.ocrRawText
+                                        ?: stringResource(R.string.bubble_editor_no_text),
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 3,
                                 )
@@ -543,10 +568,16 @@ private fun PageBoundaryDialog(
                                     TextButton(
                                         onClick = { onApprove(stitch.groupId, !stitch.isApproved) },
                                     ) {
-                                        Text(if (stitch.isApproved) "Onayı kaldır" else "Onayla")
+                                        Text(
+                                            if (stitch.isApproved) {
+                                                stringResource(R.string.bubble_editor_unapprove_page)
+                                            } else {
+                                                stringResource(R.string.bubble_editor_approve)
+                                            },
+                                        )
                                     }
                                     TextButton(onClick = { onDelete(stitch.groupId) }) {
-                                        Text("Sil", color = MaterialTheme.colorScheme.error)
+                                        Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -556,7 +587,7 @@ private fun PageBoundaryDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Kapat") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.reader_close)) }
         },
     )
 }

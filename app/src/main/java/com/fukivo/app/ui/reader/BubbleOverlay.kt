@@ -30,8 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fukivo.app.R
 import com.fukivo.app.domain.analysis.BubbleType
 import com.fukivo.app.domain.analysis.DetectedBubble
 
@@ -111,12 +113,16 @@ fun BubbleDetailDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Baloncuk #${bubble.readingOrder}") },
+        title = { Text(stringResource(R.string.bubble_overlay_title, bubble.readingOrder)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "${bubble.effectiveType.name} · ${bubble.detectionSource.name}" +
-                        " · güven: ${bubble.ocrConfidence?.let { "%.2f".format(it) } ?: "—"}",
+                    text = stringResource(
+                        R.string.bubble_overlay_meta,
+                        bubble.effectiveType.name,
+                        bubble.detectionSource.name,
+                        bubble.ocrConfidence?.let { "%.2f".format(it) } ?: "—",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -134,17 +140,17 @@ fun BubbleDetailDialog(
                 OutlinedTextField(
                     value = ocrText,
                     onValueChange = { ocrText = it },
-                    label = { Text("OCR metni") },
+                    label = { Text(stringResource(R.string.bubble_ocr_text)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                     maxLines = 5,
                 )
                 if (!bubble.ocrRawText.isNullOrBlank() && bubble.ocrRawText != ocrText) {
                     TextButton(onClick = { ocrText = bubble.ocrRawText }) {
-                        Text("Ham metne dön")
+                        Text(stringResource(R.string.bubble_revert_raw))
                     }
                     Text(
-                        text = "Ham: ${bubble.ocrRawText}",
+                        text = stringResource(R.string.bubble_overlay_raw, bubble.ocrRawText.orEmpty()),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -155,7 +161,7 @@ fun BubbleDetailDialog(
                 OutlinedTextField(
                     value = translateOverride,
                     onValueChange = { translateOverride = it },
-                    label = { Text("Çeviri düzeltmesi (translateOverride)") },
+                    label = { Text(stringResource(R.string.bubble_overlay_translation_fix_label)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 1,
                     maxLines = 3,
@@ -163,7 +169,7 @@ fun BubbleDetailDialog(
                 if (!bubble.translatedText.isNullOrBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Çeviri: ${bubble.translatedText}",
+                        text = stringResource(R.string.bubble_overlay_translation, bubble.translatedText.orEmpty()),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -184,10 +190,10 @@ fun BubbleDetailDialog(
                     )
                     onDismiss()
                 },
-            ) { Text("Kaydet") }
+            ) { Text(stringResource(R.string.library_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Kapat") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.reader_close)) }
         },
     )
 }

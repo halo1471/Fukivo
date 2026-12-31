@@ -97,7 +97,7 @@ fun NavigationSettingsScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Geri",
+                            contentDescription = stringResource(R.string.settings_back),
                         )
                     }
                 },
@@ -113,7 +113,7 @@ fun NavigationSettingsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(text = "Alt çubuk önizlemesi", style = MaterialTheme.typography.titleMedium)
+                Text(text = stringResource(R.string.nav_preview_title), style = MaterialTheme.typography.titleMedium)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -156,7 +156,7 @@ fun NavigationSettingsScreen(
                     }
                 }
                 TextButton(onClick = { confirmReset = true }) {
-                    Text("Varsayılana sıfırla")
+                    Text(stringResource(R.string.nav_reset_default))
                 }
                 HorizontalDivider()
             }
@@ -192,7 +192,7 @@ fun NavigationSettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Menu,
-                            contentDescription = "Sıralamak için sürükle",
+                            contentDescription = stringResource(R.string.nav_drag_to_reorder),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         MainTabIcon(tab, modifier = Modifier.padding(start = 8.dp))
@@ -207,7 +207,7 @@ fun NavigationSettingsScreen(
                             )
                             if (tab == MainTab.SETTINGS) {
                                 Text(
-                                    text = "Her zaman görünür",
+                                    text = stringResource(R.string.nav_always_visible),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -219,7 +219,7 @@ fun NavigationSettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowUp,
-                                contentDescription = "Yukarı taşı",
+                                contentDescription = stringResource(R.string.nav_move_up),
                             )
                         }
                         IconButton(
@@ -228,7 +228,7 @@ fun NavigationSettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Aşağı taşı",
+                                contentDescription = stringResource(R.string.nav_move_down),
                             )
                         }
                         Switch(
@@ -246,18 +246,18 @@ fun NavigationSettingsScreen(
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("Gezinmeyi varsayılana sıfırla") },
-            text = { Text("Alt çubuk sırası ve görünürlüğü varsayılanlara döner.") },
+            title = { Text(stringResource(R.string.nav_reset_dialog_title)) },
+            text = { Text(stringResource(R.string.nav_reset_dialog_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmReset = false
                         viewModel.reset()
                     },
-                ) { Text("Sıfırla") }
+                ) { Text(stringResource(R.string.nav_reset_confirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReset = false }) { Text("İptal") }
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.settings_cancel_2)) }
             },
         )
     }

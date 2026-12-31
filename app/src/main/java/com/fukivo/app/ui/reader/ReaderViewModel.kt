@@ -1,7 +1,11 @@
 package com.fukivo.app.ui.reader
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fukivo.app.R
+import com.fukivo.app.ui.locale.AppLocaleManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.fukivo.app.data.download.CachedStreamPageSource
 import com.fukivo.app.data.download.ChapterDownloadManager
 import com.fukivo.app.data.download.DownloadPage
@@ -117,6 +121,7 @@ internal fun decodeKoharuFullRender(path: String): android.graphics.Bitmap? = ru
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val readerRepository: ReaderRepository,
     private val readingProgressStore: ReadingProgressStore,
     private val streamProgressStore: StreamProgressStore,
@@ -136,6 +141,9 @@ class ReaderViewModel @Inject constructor(
     private val koharuCleanPageCache: com.fukivo.app.data.render.KoharuCleanPageCache? = null,
     private val koharuBridgeClient: com.fukivo.app.data.analysis.KoharuBridgeClient? = null,
 ) : ViewModel() {
+
+    private fun str(id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(context).getString(id, *args)
 
     /** Koharu köprüsü ayarı; okuyucudaki sheet için canlı akış. */
     val koharuBridgeEnabled: StateFlow<Boolean> =
@@ -253,14 +261,14 @@ class ReaderViewModel @Inject constructor(
 
     /** Okuyucudaki süren sayfa analizini iptal eder; ilerleme durumu hemen temizlenir. */
     fun cancelAnalysis() {
-        _state.update { it.copy(analysisInProgress = false, analysisError = "İptal edildi.") }
+        _state.update { it.copy(analysisInProgress = false, analysisError = str(R.string.reader_vm_cancelled)) }
         analysisJob?.cancel()
     }
 
     /** Okuyucudaki süren sayfa çevirisini iptal eder; biten baloncuk çevirileri korunur. */
     fun cancelPageTranslation() {
         _state.update {
-            it.copy(translatingPagePath = null, translationNotice = "İptal edildi.")
+            it.copy(translatingPagePath = null, translationNotice = str(R.string.reader_vm_cancelled))
         }
         pageTranslationJob?.cancel()
     }
@@ -368,13 +376,13 @@ class ReaderViewModel @Inject constructor(
         if (_koharuProgress.value?.isPaused == true && initial == null) return
         val chapterId = _state.value.chapterId
         if (chapterId <= 0L) {
-            _koharuMessage.value = "Koharu işlemleri için bölümün cihaza kayıtlı olması gerekir."
+            _koharuMessage.value = str(R.string.reader_vm_koharu_requires_local_chapter)
             _koharuMessageIsError.value = true
             return
         }
         val repository = analysisRepository
         if (repository == null) {
-            _koharuMessage.value = "Koharu işlemleri bu kurulumda kullanılamıyor."
+            _koharuMessage.value = str(R.string.reader_vm_koharu_unavailable)
             _koharuMessageIsError.value = true
             return
         }
@@ -395,12 +403,12 @@ class ReaderViewModel @Inject constructor(
                 } else {
                     val done = progress?.completedCount ?: 0
                     val total = progress?.totalCount ?: 0
-                    _koharuMessage.value = "İptal edildi — $done/$total sayfa kaydedildi"
+                    _koharuMessage.value = str(R.string.common_cancelled_pages_saved, done, total)
                     _koharuMessageIsError.value = false
                 }
                 throw cancellation
             } catch (throwable: Throwable) {
-                _koharuMessage.value = "Koharu işlemi başarısız oldu."
+                _koharuMessage.value = str(R.string.common_koharu_failed)
                 _koharuMessageIsError.value = true
             } finally {
                 if (_koharuProgress.value?.isPaused != true) _koharuProgress.value = null
@@ -673,13 +681,13 @@ class ReaderViewModel @Inject constructor(
             ?: return
         if (page.path.isBlank() || page.pageState != ReaderPageState.READY) {
             _state.update {
-                it.copy(analysisError = "Sayfa henüz hazır değil; analiz edilemez.")
+                it.copy(analysisError = str(R.string.reader_vm_page_not_ready_analysis))
             }
             return
         }
         val repository = analysisRepository
         if (repository == null) {
-            _state.update { it.copy(analysisError = "Sayfa analiz edilemedi (analiz hazır değil).") }
+            _state.update { it.copy(analysisError = str(R.string.reader_vm_analysis_unavailable)) }
             return
         }
         val chapterId = current.chapterId.takeIf { it > 0 }
@@ -721,7 +729,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         analysisInProgress = false,
-                        analysisError = "İptal edildi.",
+                        analysisError = str(R.string.reader_vm_cancelled),
                     )
                 }
                 throw cancellation
@@ -729,7 +737,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         analysisInProgress = false,
-                        analysisError = throwable.message ?: "Sayfa analiz edilemedi.",
+                        analysisError = throwable.message ?: str(R.string.reader_vm_analysis_failed),
                     )
                 }
             }
@@ -996,7 +1004,7 @@ class ReaderViewModel @Inject constructor(
         val current = _state.value
         val page = current.pages.getOrNull(position) ?: return
         if (page.path.isBlank() || page.pageState != ReaderPageState.READY) {
-            if (!auto) _state.update { it.copy(translationNotice = "Sayfa henüz hazır değil.") }
+            if (!auto) _state.update { it.copy(translationNotice = str(R.string.reader_vm_page_not_ready)) }
             return
         }
         if (auto && page.path in autoTranslatedPaths) return
@@ -1016,7 +1024,7 @@ class ReaderViewModel @Inject constructor(
         val useCase = translatePageUseCase
         if (useCase == null) {
             _state.update {
-                it.copy(translatingPagePath = null, translationNotice = "Çeviri altyapısı hazır değil.")
+                it.copy(translatingPagePath = null, translationNotice = str(R.string.reader_vm_translation_unavailable))
             }
             return
         }
@@ -1026,8 +1034,7 @@ class ReaderViewModel @Inject constructor(
                 if (translatorResolver != null && translatorResolver.resolve() == null) {
                     _state.update {
                         it.copy(
-                            translationNotice = "Aktif çeviri motoru yok. Ayarlar > Çeviri " +
-                                "Motorları bölümünden bir motor ekleyin.",
+                            translationNotice = str(R.string.reader_vm_no_active_engine),
                         )
                     }
                     return@launch
@@ -1042,14 +1049,14 @@ class ReaderViewModel @Inject constructor(
                 )
                 val notice = when {
                     result.needsTranslator ->
-                        "Aktif çeviri motoru yok. Ayarlar > Çeviri Motorları bölümünden bir motor ekleyin."
+                        str(R.string.reader_vm_no_active_engine)
 
                     result.error != null -> result.error
                     result.translatedBubbles == 0 &&
                         result.translatedStitches == 0 &&
-                        result.renderedPatches == 0 -> if (auto) null else "Bu sayfada çevrilecek baloncuk yok."
+                        result.renderedPatches == 0 -> if (auto) null else str(R.string.reader_vm_no_bubbles_to_translate)
                     auto -> null
-                    else -> "Sayfa çevrildi."
+                    else -> str(R.string.reader_vm_page_translated)
                 }
                 if (notice != null) _state.update { it.copy(translationNotice = notice) }
             } catch (cancellation: CancellationException) {
@@ -1057,7 +1064,7 @@ class ReaderViewModel @Inject constructor(
             } catch (throwable: Throwable) {
                 if (!auto) {
                     _state.update {
-                        it.copy(translationNotice = throwable.message ?: "Çeviri başarısız.")
+                        it.copy(translationNotice = throwable.message ?: str(R.string.reader_vm_translation_failed))
                     }
                 }
             } finally {
@@ -1166,17 +1173,17 @@ class ReaderViewModel @Inject constructor(
                 )
                 val notice = when {
                     translated == null ->
-                        "Yeniden çeviri yapılamadı. Aktif motoru ve çevrilecek metni kontrol edin."
+                        str(R.string.reader_vm_retranslate_failed)
                     successNotice != null -> successNotice
-                    shorten -> "Çeviri kısaltılarak yenilendi."
-                    else -> "Çeviri yenilendi."
+                    shorten -> str(R.string.reader_vm_retranslated_shortened)
+                    else -> str(R.string.reader_vm_retranslated)
                 }
                 _state.update { it.copy(translationNotice = notice) }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (throwable: Throwable) {
                 _state.update {
-                    it.copy(translationNotice = throwable.message ?: "Yeniden çeviri başarısız.")
+                    it.copy(translationNotice = throwable.message ?: str(R.string.reader_vm_retranslate_error))
                 }
             } finally {
                 _state.update { it.copy(translatingPagePath = null) }
@@ -1214,7 +1221,7 @@ class ReaderViewModel @Inject constructor(
         _state.update { current ->
             current.copy(
                 translationGlossary = current.translationGlossary + (cleanSource to cleanTarget),
-                translationNotice = "Sözlüğe eklendi: $cleanSource → $cleanTarget",
+                translationNotice = str(R.string.reader_vm_glossary_added, cleanSource, cleanTarget),
             )
         }
         viewModelScope.launch {
@@ -1267,7 +1274,7 @@ class ReaderViewModel @Inject constructor(
             val chapter = readerRepository.getChapter(chapterId)
             if (chapter == null) {
                 if (token != generation || loadRenderGeneration != renderGeneration) return@launch
-                _state.update { it.copy(isLoading = false, error = "Bölüm bulunamadı") }
+                _state.update { it.copy(isLoading = false, error = str(R.string.reader_vm_chapter_not_found)) }
                 return@launch
             }
             localChapter = chapter
@@ -1374,7 +1381,8 @@ class ReaderViewModel @Inject constructor(
                 chapterId = 0L,
                 readerKey = "stream-${request.sourceId}-${request.chapterUrl}",
                 sourceKind = ReaderSourceKind.STREAM,
-                chapterTitle = request.chapterName.ifBlank { request.mangaTitle }.ifBlank { "Bölüm" },
+                chapterTitle = request.chapterName.ifBlank { request.mangaTitle }
+                    .ifBlank { str(R.string.notification_chapter_fallback) },
                 pages = emptyList(),
                 currentIndex = 0,
                 restoredPosition = 0,
@@ -1428,7 +1436,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         isLoading = false,
-                        error = error.message ?: "Sayfa listesi alınamadı",
+                        error = error.message ?: str(R.string.reader_vm_page_list_failed),
                         cloudflare = hasCloudflareCause(error),
                     )
                 }
@@ -1437,7 +1445,7 @@ class ReaderViewModel @Inject constructor(
 
             if (rawPages.isEmpty()) {
                 if (token != generation || loadRenderGeneration != renderGeneration) return@launch
-                _state.update { it.copy(isLoading = false, error = "Bölümde indirilecek sayfa bulunamadı") }
+                _state.update { it.copy(isLoading = false, error = str(R.string.reader_vm_no_pages_to_download)) }
                 return@launch
             }
 
@@ -1550,7 +1558,7 @@ class ReaderViewModel @Inject constructor(
 
     fun downloadTitle(): String =
         streamRequest?.mangaTitle?.takeIf { it.isNotBlank() }
-            ?: _state.value.chapterTitle.ifBlank { "Bölüm" }
+            ?: _state.value.chapterTitle.ifBlank { str(R.string.notification_chapter_fallback) }
 
     fun createFolder(name: String, onCreated: (Long?) -> Unit) {
         val trimmed = name.trim()
@@ -1565,12 +1573,12 @@ class ReaderViewModel @Inject constructor(
     }
 
     suspend fun downloadToFolder(folderId: Long, userAgent: String): Boolean {
-        val request = streamRequest ?: error("Bu bölümü indir yalnızca stream bölümlerde kullanilir")
-        if (_state.value.sourceKind != ReaderSourceKind.STREAM) error("Yerel bölüm zaten indirilmiş")
+        val request = streamRequest ?: error(str(R.string.reader_vm_download_stream_only))
+        if (_state.value.sourceKind != ReaderSourceKind.STREAM) error(str(R.string.reader_vm_local_chapter_downloaded))
 
         val pageCount = _state.value.pageCount
-        if (pageCount <= 0) error("Bölümde indirilecek sayfa bulunamadı")
-        val key = cacheKey ?: error("Stream cache key olusmadi")
+        if (pageCount <= 0) error(str(R.string.reader_vm_no_pages_to_download))
+        val key = cacheKey ?: error(str(R.string.reader_vm_cache_key_missing))
         val extensionDelegate = ExtensionPageSource(request.source, request.originalChapter)
         val fullCached = streamPageCache.hasCompleteCache(key, pageCount)
         val pageList = when {
@@ -1578,11 +1586,11 @@ class ReaderViewModel @Inject constructor(
             streamPageList.isNotEmpty() -> streamPageList
             else -> extensionDelegate.getPageList()
         }
-        if (pageList.isEmpty()) error("Bölümde indirilecek sayfa bulunamadı")
+        if (pageList.isEmpty()) error(str(R.string.reader_vm_no_pages_to_download))
 
         // Daha once indirilmis ayni kaynak + chapter kaydi varsa sessizce kopyalama.
         val alreadyDownloaded = repositoryHasDownloadedChapter(request)
-        if (alreadyDownloaded) error("Bu bölüm zaten indirilmiş.")
+        if (alreadyDownloaded) error(str(R.string.reader_vm_chapter_already_downloaded))
 
         val cachedPageSource = CachedStreamPageSource(
             delegate = extensionDelegate,
@@ -1590,7 +1598,7 @@ class ReaderViewModel @Inject constructor(
             cacheKey = key,
             cachedPageList = pageList,
         )
-        val chapterName = request.chapterName.ifBlank { "Bölüm" }
+        val chapterName = request.chapterName.ifBlank { str(R.string.notification_chapter_fallback) }
         val originalChapter = request.originalChapter
         val downloadRequest = ChapterDownloadRequest(
             id = UUID.randomUUID().toString(),
@@ -1611,12 +1619,12 @@ class ReaderViewModel @Inject constructor(
         )
 
         val queueId = downloadManager.enqueueAwaiting(downloadRequest, cachedPageSource)
-        if (queueId < 0L) error("Hedef klasör bulunamadı")
+        if (queueId < 0L) error(str(R.string.reader_vm_folder_not_found))
         return true
     }
 
     /** Foreground service kapisi ekran tarafindan kontrol edilir; burada sessiz drop yok. */
-    fun foregroundGateMessage(): String = "Foreground service kapısı nedeniyle indirme başlatılamadı."
+    fun foregroundGateMessage(): String = str(R.string.reader_vm_foreground_gate)
 
     private suspend fun repositoryHasDownloadedChapter(request: StreamChapterRequest): Boolean {
         val mangaUrl = request.mangaUrl
@@ -1682,14 +1690,16 @@ class ReaderViewModel @Inject constructor(
             val extensionDelegate = ExtensionPageSource(request.source, request.originalChapter)
             val cachedPageSource = CachedStreamPageSource(extensionDelegate, streamPageCache, key)
             val sourcePage = streamPageList.getOrNull(renderPosition)
-                ?: return markFailed(renderPosition, "Sayfa kaynağı bulunamadı", false)
+                ?: return markFailed(renderPosition, str(R.string.reader_vm_page_source_missing), false)
             val result = cachedPageSource.fetch(sourcePage)
             if (token != generation) return false
 
             when (result) {
                 is FetchResult.Success -> {
                     val renderFile = streamPageCache.findCachedPage(key, sourceIndex)
-                    if (renderFile == null) return markFailed(renderPosition, "Önbellek sayfası bulunamadı", false)
+                    if (renderFile == null) {
+                        return markFailed(renderPosition, str(R.string.reader_vm_cache_page_missing), false)
+                    }
                     markCached(renderPosition, renderFile)
                     true
                 }
@@ -1705,7 +1715,7 @@ class ReaderViewModel @Inject constructor(
             throw cancellation
         } catch (error: Throwable) {
             if (token != generation) return false
-            markFailed(renderPosition, error.message ?: "Bilinmeyen hata", hasCloudflareCause(error))
+            markFailed(renderPosition, error.message ?: str(R.string.reader_vm_unknown_error), hasCloudflareCause(error))
         } finally {
             inFlight.remove(renderPosition)
         }
@@ -1748,7 +1758,7 @@ class ReaderViewModel @Inject constructor(
                 pageState = ReaderPageState.FAILED,
                 path = "",
                 cloudflare = cloudflare,
-                message = message.ifBlank { "Yüklenemedi" },
+                message = message.ifBlank { str(R.string.reader_vm_load_failed) },
             )
         }
         return false

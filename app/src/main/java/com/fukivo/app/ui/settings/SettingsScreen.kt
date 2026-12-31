@@ -965,8 +965,11 @@ private fun AppearanceReaderSettings(
     var showCustomThemePicker by remember { mutableStateOf(false) }
     val languageLabels = mapOf(
         AppLanguage.SYSTEM to stringResource(R.string.language_system),
-        AppLanguage.TR to stringResource(R.string.language_turkish),
         AppLanguage.EN to stringResource(R.string.language_english),
+        AppLanguage.TR to stringResource(R.string.language_turkish),
+        AppLanguage.ES to stringResource(R.string.language_spanish),
+        AppLanguage.DE to stringResource(R.string.language_german),
+        AppLanguage.RU to stringResource(R.string.language_russian),
     )
     val themeModeLabels = ThemeMode.entries.associateWith { themeModeShortLabel(it) }
 

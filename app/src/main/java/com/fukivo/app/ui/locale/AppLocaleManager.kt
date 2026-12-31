@@ -18,8 +18,22 @@ object AppLocaleManager {
         currentLanguage = language
     }
 
+    /** Sistem dili desteklenen bir dile eşlenir; desteklenmeyenler İngilizceye düşer. */
+    fun resolveLanguage(selected: AppLanguage, systemTag: String): AppLanguage {
+        if (selected != AppLanguage.SYSTEM) return selected
+        val normalized = systemTag.trim().lowercase(Locale.ROOT).replace('_', '-')
+        return when {
+            normalized == "tr" || normalized.startsWith("tr-") -> AppLanguage.TR
+            normalized == "es" || normalized.startsWith("es-") -> AppLanguage.ES
+            normalized == "de" || normalized.startsWith("de-") -> AppLanguage.DE
+            normalized == "ru" || normalized.startsWith("ru-") -> AppLanguage.RU
+            else -> AppLanguage.EN
+        }
+    }
+
     fun localizedContext(base: Context, language: AppLanguage = currentLanguage): Context {
-        val tag = language.localeTag ?: return base
+        val systemTag = base.resources.configuration.locales[0]?.toLanguageTag().orEmpty()
+        val tag = resolveLanguage(language, systemTag).localeTag ?: return base
         val locale = Locale.forLanguageTag(tag)
         val configuration = Configuration(base.resources.configuration).apply {
             setLocale(locale)

@@ -1,8 +1,11 @@
 package com.fukivo.app.ui.library
 
+import android.content.Context
+import com.fukivo.app.R
 import com.fukivo.app.data.analysis.TranslationQueueEntry
 import com.fukivo.app.data.analysis.TranslationQueueMode
 import com.fukivo.app.domain.model.ChapterStatus
+import com.fukivo.app.ui.locale.AppLocaleManager
 
 /** Bölüm satırındaki durum rozetinin görsel tonu. */
 enum class ChapterBadgeTone {
@@ -36,6 +39,7 @@ data class ChapterBadge(
  * ölü "%0 · 0/0" metni oluşmaz.
  */
 internal fun localWorkStatusText(
+    context: Context,
     engineLabel: String,
     paused: Boolean,
     percent: Int,
@@ -44,6 +48,7 @@ internal fun localWorkStatusText(
     hasLiveEntry: Boolean,
     chapterPageCount: Int,
 ): String {
+    val localized = AppLocaleManager.localizedContext(context)
     val total = when {
         totalPages > 0 -> totalPages
         !hasLiveEntry && chapterPageCount > 0 -> chapterPageCount
@@ -51,15 +56,26 @@ internal fun localWorkStatusText(
     }
     if (paused) {
         return if (total > 0) {
-            "$engineLabel · Duraklatıldı · $completedPages/$total"
+            localized.getString(
+                R.string.chapter_badge_local_paused_progress,
+                engineLabel,
+                completedPages,
+                total,
+            )
         } else {
-            "$engineLabel · Duraklatıldı"
+            localized.getString(R.string.chapter_badge_local_paused, engineLabel)
         }
     }
     return if (total > 0) {
-        "$engineLabel · %${percent.coerceIn(0, 100)} · $completedPages/$total"
+        localized.getString(
+            R.string.chapter_badge_local_progress,
+            engineLabel,
+            percent.coerceIn(0, 100),
+            completedPages,
+            total,
+        )
     } else {
-        "$engineLabel · Hazırlanıyor…"
+        localized.getString(R.string.chapter_badge_local_preparing, engineLabel)
     }
 }
 
@@ -67,11 +83,12 @@ internal fun localWorkStatusText(
  * Bölüm durumundan rozet üretir. Kuyruk girişi varsa aşama/yüzde canlı gösterilir.
  * `pending`/`captured` gibi ara durumlarda rozet çizilmez (null).
  */
-fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
+fun chapterBadge(context: Context, status: String, entry: TranslationQueueEntry?): ChapterBadge? {
+    val localized = AppLocaleManager.localizedContext(context)
     if (entry != null) {
         if (entry.error != null) {
             return ChapterBadge(
-                label = "Hata",
+                label = localized.getString(R.string.chapter_badge_error),
                 tone = ChapterBadgeTone.ERROR,
                 completedPages = entry.completedPages,
                 totalPages = entry.totalPages,
@@ -81,7 +98,11 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
         val combined = entry.mode == TranslationQueueMode.ANALYZE_AND_TRANSLATE
         if (entry.paused) {
             return ChapterBadge(
-                label = if (combined) "Algıla + Çevir · Duraklatıldı" else "Yerel · Duraklatıldı",
+                label = if (combined) {
+                    localized.getString(R.string.chapter_badge_combined_paused)
+                } else {
+                    localized.getString(R.string.chapter_badge_local_paused_short)
+                },
                 tone = ChapterBadgeTone.PAUSED,
                 percent = entry.percent.coerceIn(0, 100),
                 completedPages = entry.completedPages,
@@ -90,9 +111,12 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
         }
         return ChapterBadge(
             label = if (combined) {
-                entry.stage.ifBlank { "Algıla + Çevir · Sırada" }
+                entry.stage.ifBlank { localized.getString(R.string.chapter_badge_combined_queued) }
             } else {
-                "Yerel · " + entry.stage.ifBlank { "Sırada" }
+                localized.getString(
+                    R.string.chapter_badge_local_stage,
+                    entry.stage.ifBlank { localized.getString(R.string.chapter_badge_queued) },
+                )
             },
             tone = if (entry.active) ChapterBadgeTone.ACTIVE else ChapterBadgeTone.IDLE,
             percent = if (entry.active || entry.percent > 0) entry.percent.coerceIn(0, 100) else null,
@@ -102,12 +126,30 @@ fun chapterBadge(status: String, entry: TranslationQueueEntry?): ChapterBadge? {
     }
 
     return when (status) {
-        ChapterStatus.RAW -> ChapterBadge("Ham sayfalar", ChapterBadgeTone.IDLE)
-        ChapterStatus.ANALYZING -> ChapterBadge("Analiz ediliyor", ChapterBadgeTone.ACTIVE)
-        ChapterStatus.ANALYZED -> ChapterBadge("Analiz edildi", ChapterBadgeTone.DONE)
-        ChapterStatus.TRANSLATING -> ChapterBadge("Çeviriliyor", ChapterBadgeTone.ACTIVE)
-        ChapterStatus.TRANSLATED -> ChapterBadge("Çeviri tamam", ChapterBadgeTone.DONE)
-        ChapterStatus.ERROR, ChapterStatus.FAILED -> ChapterBadge("Hata", ChapterBadgeTone.ERROR)
+        ChapterStatus.RAW -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_raw),
+            ChapterBadgeTone.IDLE,
+        )
+        ChapterStatus.ANALYZING -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_analyzing),
+            ChapterBadgeTone.ACTIVE,
+        )
+        ChapterStatus.ANALYZED -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_analyzed),
+            ChapterBadgeTone.DONE,
+        )
+        ChapterStatus.TRANSLATING -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_translating),
+            ChapterBadgeTone.ACTIVE,
+        )
+        ChapterStatus.TRANSLATED -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_translated),
+            ChapterBadgeTone.DONE,
+        )
+        ChapterStatus.ERROR, ChapterStatus.FAILED -> ChapterBadge(
+            localized.getString(R.string.chapter_badge_error),
+            ChapterBadgeTone.ERROR,
+        )
         else -> null
     }
 }

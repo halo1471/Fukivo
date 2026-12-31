@@ -107,7 +107,7 @@ fun ArchiveImportSourceDialog(
                     onClick = onPickDrive,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Google Drive'dan içe aktar")
+                    Text(stringResource(R.string.archive_import_drive))
                 }
             }
         },
@@ -128,14 +128,14 @@ fun ArchiveExportDestinationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nereye aktarılsın?") },
+        title = { Text(stringResource(R.string.archive_export_destination_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onLocal, modifier = Modifier.fillMaxWidth()) {
-                    Text("Yerel dosyaya kaydet")
+                    Text(stringResource(R.string.archive_export_local))
                 }
                 OutlinedButton(onClick = onDrive, modifier = Modifier.fillMaxWidth()) {
-                    Text("Google Drive'a gönder")
+                    Text(stringResource(R.string.archive_export_drive))
                 }
             }
         },

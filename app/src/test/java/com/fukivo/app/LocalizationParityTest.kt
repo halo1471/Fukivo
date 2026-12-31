@@ -1,5 +1,7 @@
 package com.fukivo.app
 
+import com.fukivo.app.domain.settings.AppLanguage
+import com.fukivo.app.ui.locale.AppLocaleManager
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
@@ -8,6 +10,8 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class LocalizationParityTest {
+
+    private val locales = listOf("values", "values-tr", "values-es", "values-de", "values-ru")
 
     private fun resDir(): File {
         var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
@@ -41,24 +45,25 @@ class LocalizationParityTest {
     fun `locale string files have identical keys and valid values`() {
         val res = resDir()
         val defaultStrings = readStrings(File(res, "values/strings.xml"))
-        val turkishStrings = readStrings(File(res, "values-tr/strings.xml"))
-
         assertTrue("Default strings.xml must not be empty", defaultStrings.isNotEmpty())
-        assertEquals(
-            "Key sets must match between values and values-tr",
-            defaultStrings.keys,
-            turkishStrings.keys,
-        )
 
-        for ((key, value) in defaultStrings) {
-            assertTrue("Empty English value for '$key'", value.isNotBlank())
-            val trValue = turkishStrings.getValue(key)
-            assertTrue("Empty Turkish value for '$key'", trValue.isNotBlank())
+        for (locale in locales.drop(1)) {
+            val localized = readStrings(File(res, "$locale/strings.xml"))
             assertEquals(
-                "Format placeholder mismatch for '$key'",
-                placeholders(value),
-                placeholders(trValue),
+                "Key sets must match between values and $locale",
+                defaultStrings.keys,
+                localized.keys,
             )
+            for ((key, value) in defaultStrings) {
+                assertTrue("Empty English value for '$key'", value.isNotBlank())
+                val localizedValue = localized.getValue(key)
+                assertTrue("Empty value for '$key' in $locale", localizedValue.isNotBlank())
+                assertEquals(
+                    "Format placeholder mismatch for '$key' in $locale",
+                    placeholders(value),
+                    placeholders(localizedValue),
+                )
+            }
         }
     }
 
@@ -70,6 +75,23 @@ class LocalizationParityTest {
             ?.filter { it == "values" || it.startsWith("values-") }
             ?.toSet()
             .orEmpty()
-        assertTrue(xmlFiles.containsAll(setOf("values", "values-tr")))
+        assertTrue(xmlFiles.containsAll(locales.toSet()))
+    }
+
+    @Test
+    fun `resolveLanguage maps supported locales and falls back to english`() {
+        assertEquals(AppLanguage.TR, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "tr"))
+        assertEquals(AppLanguage.TR, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "tr-TR"))
+        assertEquals(AppLanguage.ES, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "es"))
+        assertEquals(AppLanguage.ES, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "es-419"))
+        assertEquals(AppLanguage.DE, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "de-AT"))
+        assertEquals(AppLanguage.RU, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ru-RU"))
+        assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "en-US"))
+        assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ja-JP"))
+        assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ko-KR"))
+        assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "it"))
+        assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "agh"))
+        assertEquals(AppLanguage.DE, AppLocaleManager.resolveLanguage(AppLanguage.DE, "ja-JP"))
+        assertEquals(AppLanguage.RU, AppLocaleManager.resolveLanguage(AppLanguage.RU, "tr-TR"))
     }
 }

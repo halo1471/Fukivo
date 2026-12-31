@@ -73,16 +73,6 @@ fun koharuBridgeStatus(
     else -> KoharuBridgeStatus.UNREACHABLE
 }
 
-fun koharuBridgeStatusLabel(
-    bridgeEnabled: Boolean,
-    health: KoharuHealthResult?,
-): String = when (koharuBridgeStatus(bridgeEnabled, health)) {
-    KoharuBridgeStatus.READY -> "Hazır"
-    KoharuBridgeStatus.KOHARU_CLOSED -> "Koharu kapalı"
-    KoharuBridgeStatus.BRIDGE_DISABLED -> "Köprü kapalı"
-    KoharuBridgeStatus.UNREACHABLE -> "Ulaşılamadı"
-}
-
 /** Sheet'te sayfa numarasını geçerli aralığa taşır. */
 internal fun koharuInitialPageNumber(requested: Int, pageCount: Int): Int =
     requested.coerceIn(1, pageCount.coerceAtLeast(1))
@@ -96,26 +86,6 @@ internal fun koharuSelectedPageIndex(
     koharuInitialPageNumber(pageNumber, pageCount) - 1
 } else {
     null
-}
-
-/** Kısmi tamamlanma bilgi çubuğu metni. */
-internal fun koharuResumeBadgeText(completed: Int, total: Int): String =
-    "$completed / $total sayfa tamamlandı"
-
-/** Tüm sayfalar bittiğinde rozet metni. */
-internal fun koharuCompletedBadgeText(completed: Int, total: Int): String =
-    "Tamamlandı ($completed/$total)"
-
-/** Kapsamda kalan işlem varsa "Kaldığın yerden devam et" aksiyonu seçilir. */
-internal fun koharuActionLabel(
-    completed: Int,
-    total: Int,
-    allScope: Boolean,
-): String = when {
-    !allScope -> "Tümünü çalıştır"
-    total > 0 && completed >= total -> "Baştan çalıştır"
-    completed > 0 -> "Kaldığın yerden devam et"
-    else -> "Tümünü çalıştır"
 }
 
 /** Tüm sayfalar bittiyse aksiyon baştan çalıştırır (skipCompleted = false). */
@@ -527,11 +497,6 @@ internal fun koharuProgressFraction(progress: KoharuProgress): Float =
     } else {
         0f
     }
-
-/** İlerleme kartının alt metni: "X / Y sayfa (%NN)". */
-internal fun koharuProgressText(progress: KoharuProgress, fraction: Float): String =
-    "${progress.completedCount} / ${progress.totalCount} sayfa " +
-        "(%${(fraction * 100).roundToInt()})"
 
 /** Canlı Koharu ilerleme kartı: başlık, yüzde, animasyonlu bar, Duraklat/Devam et ve İptal. */
 @Composable

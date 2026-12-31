@@ -1,5 +1,6 @@
 package com.fukivo.app.ui.reader
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.lifecycle.SavedStateHandle
@@ -17,7 +18,10 @@ import com.fukivo.app.domain.analysis.DetectionSource
 import com.fukivo.app.domain.analysis.StitchedBubble
 import com.fukivo.app.domain.render.CleanMethod
 import com.fukivo.app.domain.translation.TranslationSettings
+import com.fukivo.app.R
+import com.fukivo.app.ui.locale.AppLocaleManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,12 +71,15 @@ data class PageBubbleEditorUiState(
 /** Tam ekran baloncuk düzenleyici ViewModel'i. */
 @HiltViewModel
 class PageBubbleEditorViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val repository: ChapterAnalysisRepository,
     private val pageDao: PageDao,
     private val renderPatchGenerator: RenderPatchGenerator? = null,
     private val translationSettingsStore: TranslationSettingsStore? = null,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    private fun str(id: Int): String = AppLocaleManager.localizedContext(context).getString(id)
 
     private val chapterId: Long = savedStateHandle.get<Long>("chapterId") ?: 0L
     private val pageIndexArg: Int = savedStateHandle.get<Int>("pageIndex") ?: 0
@@ -107,7 +114,7 @@ class PageBubbleEditorViewModel @Inject constructor(
                     ?: pages.firstOrNull()
                     ?: run {
                         _state.update {
-                            it.copy(isLoading = false, error = "Sayfa bulunamadı.")
+                            it.copy(isLoading = false, error = str(R.string.bubble_editor_page_not_found))
                         }
                         return
                     }
@@ -116,7 +123,7 @@ class PageBubbleEditorViewModel @Inject constructor(
                 width = page.width
                 height = page.height
             } else {
-                _state.update { it.copy(isLoading = false, error = "Sayfa bulunamadı.") }
+                _state.update { it.copy(isLoading = false, error = str(R.string.bubble_editor_page_not_found)) }
                 return
             }
             if (width <= 0 || height <= 0) {
@@ -153,7 +160,7 @@ class PageBubbleEditorViewModel @Inject constructor(
             }
         } catch (throwable: Throwable) {
             _state.update {
-                it.copy(isLoading = false, error = throwable.message ?: "Sayfa yüklenemedi.")
+                it.copy(isLoading = false, error = throwable.message ?: str(R.string.bubble_editor_page_load_failed))
             }
         }
     }
@@ -210,25 +217,26 @@ class PageBubbleEditorViewModel @Inject constructor(
     /** Seçili kutu için temizleme/yerleştirme önizlemesi üretir (ağ çağrısı yok). */
     fun refreshPreview() {
         val generator = renderPatchGenerator ?: run {
-            _state.update { it.copy(previewError = "Önizleme hazır değil (render hattı yok).") }
+            _state.update { it.copy(previewError = str(R.string.bubble_editor_preview_unavailable)) }
             return
         }
         val bubble = _state.value.selected ?: run {
-            _state.update { it.copy(previewError = "Önce bir kutu seçin.") }
+            _state.update { it.copy(previewError = str(R.string.bubble_editor_select_box_first)) }
             return
         }
         _state.update { it.copy(previewInProgress = true, previewError = null) }
         viewModelScope.launch {
             try {
                 val settings = translationSettingsStore?.current() ?: TranslationSettings.DEFAULTS
-                val text = bubble.translateOverride ?: bubble.translatedText ?: bubble.ocrText ?: "Örnek metin"
+                val text = bubble.translateOverride ?: bubble.translatedText ?: bubble.ocrText
+                    ?: str(R.string.bubble_editor_sample_text)
                 val generated = generator.generate(bubble, settings, textOverride = text)
                 if (generated == null) {
                     _state.update {
                         it.copy(
                             previewInProgress = false,
                             preview = null,
-                            previewError = "Bu kutu render hattına girmedi (SFX koruması/yoksayılan).",
+                            previewError = str(R.string.bubble_editor_not_rendered),
                         )
                     }
                     return@launch
@@ -259,7 +267,7 @@ class PageBubbleEditorViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         previewInProgress = false,
-                        previewError = throwable.message ?: "Önizleme üretilemedi.",
+                        previewError = throwable.message ?: str(R.string.bubble_editor_preview_failed),
                     )
                 }
             }

@@ -46,10 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.fukivo.app.R
 import com.fukivo.app.domain.translation.TranslationFont
+import com.fukivo.app.ui.locale.AppLocaleManager
 import com.fukivo.app.ml.typeset.AndroidTypesetter
 import com.fukivo.app.domain.translation.TranslationLanguages
 import com.fukivo.app.domain.translation.TranslationMode
@@ -132,9 +135,9 @@ fun TranslationPreferencesSection(
 ) {
     val imageModesEnabled = settings.imageSendingEnabled && settings.imageSendingConsent
 
-    SectionTitle("Çeviri tercihleri")
+    SectionTitle(stringResource(R.string.translation_pref_title))
 
-    Text("Çeviri modu", style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.translation_pref_mode), style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TranslationMode.entries.forEach { mode ->
             val requiresImage = mode != TranslationMode.TEXT_ONLY
@@ -149,13 +152,13 @@ fun TranslationPreferencesSection(
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LanguagePicker(
-            label = "Kaynak dil",
+            label = stringResource(R.string.translation_pref_source_lang),
             selectedCode = settings.sourceLanguage,
             options = TranslationLanguages.sourceOptions.map { it.code to it.label },
             onSelected = { onUpdate(settings.copy(sourceLanguage = it)) },
         )
         LanguagePicker(
-            label = "Hedef dil",
+            label = stringResource(R.string.translation_pref_target_lang),
             selectedCode = settings.targetLanguage,
             options = TranslationLanguages.targetOptions.map { it.code to it.label },
             onSelected = { onUpdate(settings.copy(targetLanguage = it)) },
@@ -163,36 +166,37 @@ fun TranslationPreferencesSection(
     }
 
     LabeledSwitch(
-        label = "Ses efektlerini (SFX) çevir",
-        subtitle = "Kapalıyken SFX baloncukları hiçbir motora gönderilmez.",
+        label = stringResource(R.string.translation_pref_translate_sfx),
+        subtitle = stringResource(R.string.translation_pref_translate_sfx_sub),
         checked = settings.translateSfx,
         onCheckedChange = { onUpdate(settings.copy(translateSfx = it)) },
     )
     LabeledSwitch(
-        label = "Baloncuk dışı yazıları (text_free) çevir",
-        subtitle = "Kapalıyken baloncuk bölgesi doğrulanmamış serbest yazılar çevrilmez/temizlenmez.",
+        label = stringResource(R.string.translation_pref_free_text),
+        subtitle = stringResource(R.string.translation_pref_free_text_sub),
         checked = settings.translateFreeText,
         onCheckedChange = { onUpdate(settings.copy(translateFreeText = it)) },
     )
     if (settings.translateSfx) {
         LabeledSwitch(
-            label = "SFX'i sil ve yerine yaz (deneysel)",
+            label = stringResource(R.string.translation_pref_replace_sfx),
             checked = settings.replaceSfx,
             onCheckedChange = { onUpdate(settings.copy(replaceSfx = it)) },
         )
     }
 
     LabeledSwitch(
-        label = "Başarısız sayfaları bölüm sonunda tekrar dene",
-        subtitle = "Yalnızca geçici hatalar (503/429/zaman aşımı/ağ) en fazla 2 ek tur denenir.",
+        label = stringResource(R.string.translation_pref_retry_failed),
+        subtitle = stringResource(R.string.translation_pref_retry_failed_sub),
         checked = settings.autoRetryFailedPagesAtEnd,
         onCheckedChange = { onUpdate(settings.copy(autoRetryFailedPagesAtEnd = it)) },
     )
 
-    Text("Çeviri yazı tipi", style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.translation_pref_font), style = MaterialTheme.typography.bodySmall)
     val activeFont = settings.overlayFont
     val activeFontName = when {
-        activeFont == TranslationFont.CUSTOM -> settings.customFontName ?: "Özel Font"
+        activeFont == TranslationFont.CUSTOM -> settings.customFontName
+            ?: stringResource(R.string.translation_pref_custom_font)
         else -> activeFont.label
     }
     var showFontSheet by remember { mutableStateOf(false) }
@@ -214,7 +218,7 @@ fun TranslationPreferencesSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "Değiştir ›",
+                    text = stringResource(R.string.translation_pref_change),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -233,7 +237,10 @@ fun TranslationPreferencesSection(
         )
     }
     Text(
-        "Minimum yazı boyutu: ${(settings.overlayMinFontSize * 10).roundToInt() / 10f} sp",
+        stringResource(
+            R.string.translation_pref_min_font,
+            (settings.overlayMinFontSize * 10).roundToInt() / 10f,
+        ),
         style = MaterialTheme.typography.bodySmall,
     )
     Slider(
@@ -244,7 +251,10 @@ fun TranslationPreferencesSection(
         valueRange = 4f..settings.overlayMaxFontSize,
     )
     Text(
-        "Maksimum yazı boyutu: ${(settings.overlayMaxFontSize * 10).roundToInt() / 10f} sp",
+        stringResource(
+            R.string.translation_pref_max_font,
+            (settings.overlayMaxFontSize * 10).roundToInt() / 10f,
+        ),
         style = MaterialTheme.typography.bodySmall,
     )
     Slider(
@@ -257,7 +267,7 @@ fun TranslationPreferencesSection(
 
     if (showSeriesNote) {
         Text(
-            text = "Bu tercihler geneldir. Karakter sözlüğü seriye özeldir.",
+            text = stringResource(R.string.translation_pref_series_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -293,7 +303,7 @@ private fun FontPickerSheet(
                     )
                 },
                 onFailure = {
-                    errorText = "Font y\u00fcklenemedi: .ttf veya .otf dosyas\u0131 se\u00e7in."
+                    errorText = context.getString(R.string.translation_pref_font_load_failed)
                 },
             )
         }
@@ -309,7 +319,10 @@ private fun FontPickerSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("\u00c7eviri Yaz\u0131 Tipi", style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.translation_pref_font_type_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
             errorText?.let { message ->
                 Text(
                     text = message,
@@ -367,7 +380,7 @@ private fun FontPickerSheet(
             OutlinedButton(
                 onClick = { launcher.launch(arrayOf("*/*")) },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("\u00d6zel Font Y\u00fckle (.ttf/.otf)") }
+            ) { Text(stringResource(R.string.translation_pref_upload_font)) }
         }
     }
 }
@@ -381,7 +394,8 @@ private fun CustomFontRow(
     onRemove: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val label = settings.customFontName ?: settings.customFontPath?.substringAfterLast('/') ?: "\u00d6zel Font"
+    val label = settings.customFontName ?: settings.customFontPath?.substringAfterLast('/')
+        ?: stringResource(R.string.translation_pref_custom_font)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -409,7 +423,7 @@ private fun CustomFontRow(
                     if (selected) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
-                            contentDescription = "Se\u00e7ili",
+                            contentDescription = stringResource(R.string.translation_pref_selected),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -421,19 +435,24 @@ private fun CustomFontRow(
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "\u00d6zel font se\u00e7enekleri",
+                        contentDescription = stringResource(R.string.translation_pref_custom_font_options),
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("Fontu de\u011fi\u015ftir") },
+                        text = { Text(stringResource(R.string.translation_pref_change_font)) },
                         onClick = {
                             menuOpen = false
                             onReplace()
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Kald\u0131r", color = MaterialTheme.colorScheme.error) },
+                        text = {
+                            Text(
+                                stringResource(R.string.translation_pref_remove_font),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
                         onClick = {
                             menuOpen = false
                             onRemove()
@@ -475,7 +494,7 @@ private fun FontChoiceCard(
                 if (selected) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Se\u00e7ili",
+                        contentDescription = stringResource(R.string.translation_pref_selected),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp),
                     )
@@ -492,6 +511,7 @@ private fun FontPreviewText(font: TranslationFont, customFontPath: String? = nul
     val context = LocalContext.current
     val typeface = remember(font, customFontPath) { previewTypeface(context, font, customFontPath) }
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    val sampleText = stringResource(R.string.translation_pref_font_sample)
     AndroidView(
         factory = { ctx ->
             TextView(ctx).apply {
@@ -500,7 +520,7 @@ private fun FontPreviewText(font: TranslationFont, customFontPath: String? = nul
             }
         },
         update = { view ->
-            view.text = "\u015eey\u2026 \u011e/\u0130/\u0131 haz\u0131r!"
+            view.text = sampleText
             view.setTextColor(textColor)
             view.typeface = typeface
         },
@@ -543,14 +563,18 @@ private fun copyCustomFont(context: android.content.Context, uri: Uri): Result<L
         }
     }
     val extension = displayName.substringAfterLast('.', "").lowercase()
-    require(extension == "ttf" || extension == "otf") { "Ge\u00e7ersiz font uzant\u0131s\u0131: $displayName" }
+    val localized = AppLocaleManager.localizedContext(context)
+    require(extension == "ttf" || extension == "otf") {
+        localized.getString(R.string.translation_pref_invalid_font_ext, displayName)
+    }
     val dir = File(context.filesDir, "fonts").apply { mkdirs() }
     val target = File(dir, "custom_font.$extension")
     val input = context.contentResolver.openInputStream(uri)
-        ?: throw IllegalStateException("Dosya a\u00e7\u0131lamad\u0131")
+        ?: throw IllegalStateException(localized.getString(R.string.translation_pref_file_open_failed))
     input.use { stream ->
         target.outputStream().use { out -> stream.copyTo(out) }
     }
-    val shownName = displayName.substringBeforeLast('.').trim().ifBlank { "\u00d6zel Font" }
+    val shownName = displayName.substringBeforeLast('.').trim()
+        .ifBlank { localized.getString(R.string.translation_pref_custom_font) }
     LoadedCustomFont(path = target.absolutePath, displayName = shownName)
 }

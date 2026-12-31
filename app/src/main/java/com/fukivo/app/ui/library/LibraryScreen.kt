@@ -1097,11 +1097,12 @@ private fun ChapterRow(
     onCancelKoharu: () -> Unit = {},
     onOpenKoharuBridge: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
     var showClearDetectionConfirm by remember { mutableStateOf(false) }
     val availability = chapterAvailability(chapter, installedPackageNames)
     val sourceMissing = sourceScanReady && chapterExtensionSource(chapter) && !availability.canDownload
-    val badge = chapterBadge(chapter.status, queueEntry)
+    val badge = chapterBadge(context, chapter.status, queueEntry)
     val badgeDetail = badge?.detail
     val badgePercent = badge?.percent
     val isActiveOperation = badge?.tone == ChapterBadgeTone.ACTIVE
@@ -1133,6 +1134,7 @@ private fun ChapterRow(
     val workEngineLabel = if (koharuActive) stringResource(R.string.library_koharu) else stringResource(R.string.library_local)
     val workHasLiveEntry = koharuActive || queueEntry != null
     val workStatusText = localWorkStatusText(
+        context = context,
         engineLabel = workEngineLabel,
         paused = workPaused,
         percent = workPercent,

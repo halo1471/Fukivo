@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
+import com.fukivo.app.R
 import com.fukivo.app.data.download.ChapterDownloadManager
 import com.fukivo.app.data.download.ChapterDownloadService
 import com.fukivo.app.data.download.DownloadQueueEvent
@@ -22,6 +23,7 @@ import com.fukivo.app.domain.repository.TrackedLibraryRepository
 import com.fukivo.app.extension.ExtensionManager
 import com.fukivo.app.extension.HostEnvironment
 import com.fukivo.app.extension.HostExtension
+import com.fukivo.app.ui.locale.AppLocaleManager
 import com.fukivo.app.ui.reader.StreamChapterRequest
 import com.fukivo.app.ui.sourcebrowse.SourceImageLoaderProvider
 import com.fukivo.app.ui.sourcebrowse.toSourceBrowseError
@@ -65,6 +67,9 @@ class MangaDetailViewModel @Inject constructor(
     private val imageLoaderProvider: SourceImageLoaderProvider,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
+
+    private fun str(id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(context).getString(id, *args)
 
     private val sourceId: Long = savedStateHandle.get<Long>("sourceId") ?: 0L
     private val mangaUrlArg: String = savedStateHandle.get<String>("mangaUrl").orEmpty()
@@ -313,7 +318,8 @@ class MangaDetailViewModel @Inject constructor(
                 sourceRuntimeId = sourceRuntimeId,
                 mangaUrl = loadedMangaUrl,
                 relativeUrl = runCatching { manga.url }.getOrDefault(mangaUrlArg),
-                title = _state.value.title.ifBlank { initialTitle }.ifBlank { "Seri" },
+                title = _state.value.title.ifBlank { initialTitle }
+                    .ifBlank { str(R.string.mangadetail_series_fallback) },
                 coverUrl = _state.value.info.thumbnailUrl,
                 author = _state.value.info.author,
                 description = _state.value.info.description,
@@ -331,7 +337,7 @@ class MangaDetailViewModel @Inject constructor(
                 }
                 _state.update { it.copy(libraryMangaId = mangaId, isTracked = true) }
             }.onFailure {
-                _messages.tryEmit("Kütüphaneye eklenemedi.")
+                _messages.tryEmit(str(R.string.mangadetail_add_failed))
             }
         }
     }
@@ -342,7 +348,7 @@ class MangaDetailViewModel @Inject constructor(
             runCatching {
                 trackedLibraryRepository.removeManga(mangaId)
                 _state.update { it.copy(libraryMangaId = null, isTracked = false) }
-            }.onFailure { _messages.tryEmit("Kütüphaneden çıkarılamadı.") }
+            }.onFailure { _messages.tryEmit(str(R.string.mangadetail_remove_failed)) }
         }
     }
 
@@ -353,7 +359,13 @@ class MangaDetailViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 trackedLibraryRepository.setReadByUrls(mangaId, urls, read)
-                _messages.tryEmit(if (read) "Seçilenler okundu sayıldı." else "Seçilenler okunmadı sayıldı.")
+                _messages.tryEmit(
+                    if (read) {
+                        str(R.string.mangadetail_selected_read)
+                    } else {
+                        str(R.string.mangadetail_selected_unread)
+                    },
+                )
             }
         }
     }
@@ -369,7 +381,7 @@ class MangaDetailViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 trackedLibraryRepository.setReadByUrls(mangaId, targets, true)
-                _messages.tryEmit("${targets.size} bölüm okundu sayıldı.")
+                _messages.tryEmit(str(R.string.mangadetail_count_read, targets.size))
             }
         }
     }
@@ -379,7 +391,13 @@ class MangaDetailViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 trackedLibraryRepository.setReadForManga(mangaId, read)
-                _messages.tryEmit(if (read) "Tüm bölümler okundu." else "Tüm bölümler okunmadı.")
+                _messages.tryEmit(
+                    if (read) {
+                        str(R.string.mangadetail_all_read)
+                    } else {
+                        str(R.string.mangadetail_all_unread)
+                    },
+                )
             }
         }
     }
@@ -437,7 +455,8 @@ class MangaDetailViewModel @Inject constructor(
         val loadedChapter = loadedChapters.firstOrNull { it.ui.absoluteUrl == absoluteUrl } ?: return null
         val originalChapter = loadedChapter.chapter
         val chapterName = runCatching { originalChapter.name }.getOrDefault("").ifBlank { loadedChapter.ui.name }
-        val mangaTitle = runCatching { manga.title }.getOrDefault("").ifBlank { initialTitle }.ifBlank { "Bölüm" }
+        val mangaTitle = runCatching { manga.title }.getOrDefault("").ifBlank { initialTitle }
+            .ifBlank { str(R.string.common_chapter) }
         val mangaUrl = loadedMangaUrl.ifBlank { runCatching { http.getMangaUrl(manga) }.getOrDefault("") }
         val chapterUrl = loadedChapter.ui.absoluteUrl.ifBlank {
             runCatching { http.getChapterUrl(originalChapter) }.getOrDefault("")
@@ -454,7 +473,8 @@ class MangaDetailViewModel @Inject constructor(
             chapterUrl = chapterUrl,
             mangaUrl = mangaUrl,
             mangaTitle = mangaTitle,
-            chapterName = chapterName.ifBlank { loadedChapter.ui.name }.ifBlank { "Bölüm" },
+            chapterName = chapterName.ifBlank { loadedChapter.ui.name }
+                .ifBlank { str(R.string.common_chapter) },
         )
     }
 
@@ -479,18 +499,18 @@ class MangaDetailViewModel @Inject constructor(
         if (current.status != MangaDetailStatus.READY) return
 
         if (folderId == null) {
-            _messages.tryEmit("Önce bir klasör seçin.")
+            _messages.tryEmit(str(R.string.mangadetail_select_folder_first))
             return
         }
         if (current.selectedUrls.isEmpty()) {
-            _messages.tryEmit("Önce bölüm seçin.")
+            _messages.tryEmit(str(R.string.mangadetail_select_chapter_first))
             return
         }
 
         val http = httpSource
         val manga = loadedManga
         if (http == null || manga == null || !current.canDownload) {
-            _messages.tryEmit("Bu kaynak indirmeyi desteklemiyor.")
+            _messages.tryEmit(str(R.string.mangadetail_source_no_download))
             return
         }
 
@@ -506,7 +526,7 @@ class MangaDetailViewModel @Inject constructor(
         )
         if (pending.isEmpty()) {
             // Bos plan: servisi baslatma ve kuyrugu sifirlama.
-            _messages.tryEmit("Seçili bölümler zaten indirilmiş veya kuyrukta.")
+            _messages.tryEmit(str(R.string.mangadetail_already_downloaded_or_queued))
             return
         }
 
@@ -519,7 +539,7 @@ class MangaDetailViewModel @Inject constructor(
             userAgent = HostEnvironment.webViewUserAgent,
         )
         if (plan.isEmpty()) {
-            _messages.tryEmit("Seçili bölümler zaten indirilmiş veya kuyrukta.")
+            _messages.tryEmit(str(R.string.mangadetail_already_downloaded_or_queued))
             return
         }
 
@@ -543,9 +563,9 @@ class MangaDetailViewModel @Inject constructor(
             _state.update { MangaDetailReducer.selectionCleared(it) }
             _messages.tryEmit(
                 if (enqueuedCount > 0) {
-                    "İndirme kuyruğa eklendi: $enqueuedCount bölüm."
+                    str(R.string.mangadetail_enqueued_count, enqueuedCount)
                 } else {
-                    "Seçili bölümler zaten indirilmiş veya kuyrukta."
+                    str(R.string.mangadetail_already_downloaded_or_queued)
                 },
             )
         }
@@ -587,13 +607,13 @@ class MangaDetailViewModel @Inject constructor(
         requestChapterUrls.remove(trackedId)?.let { queuedUrls.remove(it) }
         when (event) {
             is DownloadQueueEvent.Completed ->
-                _messages.tryEmit("Kaydedildi: ${event.chapterName}")
+                _messages.tryEmit(str(R.string.mangadetail_saved_chapter, event.chapterName))
 
             is DownloadQueueEvent.Failed ->
-                _messages.tryEmit(event.message ?: "İndirme başarısız.")
+                _messages.tryEmit(event.message ?: str(R.string.mangadetail_download_failed))
 
             is DownloadQueueEvent.Cancelled ->
-                _messages.tryEmit("İndirme iptal edildi.")
+                _messages.tryEmit(str(R.string.mangadetail_download_cancelled))
         }
     }
 

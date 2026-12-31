@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.fukivo.app.R
 import com.fukivo.app.domain.model.LibraryCategory
 import com.fukivo.app.domain.model.LibraryMangaCard
 import com.fukivo.app.domain.model.LibrarySort
@@ -105,7 +107,7 @@ fun TrackedLibraryTab(
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                placeholder = { Text("Kitaplıkta ara") },
+                placeholder = { Text(stringResource(R.string.tracked_search_placeholder)) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -115,7 +117,7 @@ fun TrackedLibraryTab(
             )
             Box {
                 IconButton(onClick = { sortMenuOpen = true }) {
-                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Sırala")
+                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.tracked_sort))
                 }
                 DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                     LibrarySort.entries.forEach { sort ->
@@ -146,7 +148,7 @@ fun TrackedLibraryTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CategoryPill(
-                name = "Tümü",
+                name = stringResource(R.string.mangadetail_all),
                 selected = state.selectedCategoryId == null,
                 onClick = { viewModel.selectCategory(null) },
                 onLongClick = null,
@@ -171,7 +173,7 @@ fun TrackedLibraryTab(
                     onClick = { showCreateCategory = true },
                     modifier = Modifier.size(40.dp),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Kategori ekle")
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.tracked_add_category))
                 }
             }
         }
@@ -184,18 +186,18 @@ fun TrackedLibraryTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "${state.selectedMangaIds.size} seçili",
+                    text = stringResource(R.string.tracked_selected_count, state.selectedMangaIds.size),
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showAssign = true }) { Text("Kategori") }
-                TextButton(onClick = { viewModel.markSelectedRead(true) }) { Text("Okundu") }
-                TextButton(onClick = { viewModel.markSelectedRead(false) }) { Text("Okunmadı") }
+                TextButton(onClick = { showAssign = true }) { Text(stringResource(R.string.tracked_category)) }
+                TextButton(onClick = { viewModel.markSelectedRead(true) }) { Text(stringResource(R.string.mangadetail_read)) }
+                TextButton(onClick = { viewModel.markSelectedRead(false) }) { Text(stringResource(R.string.tracked_unread)) }
                 TextButton(onClick = viewModel::removeSelected) {
-                    Text("Kaldır", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.tracked_remove), color = MaterialTheme.colorScheme.error)
                 }
                 IconButton(onClick = viewModel::clearSelection) {
-                    Icon(Icons.Filled.Close, contentDescription = "Seçimi temizle")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_clear_selection))
                 }
             }
         }
@@ -211,13 +213,21 @@ fun TrackedLibraryTab(
                 val noCards = state.cards.isEmpty()
                 ModernEmptyState(
                     icon = Icons.Filled.Search,
-                    title = if (noCards) "Takip edilen seri yok" else "Sonuç bulunamadı",
-                    description = if (noCards) {
-                        "Kaynaklardan seri takip ettiğinizde burada görünür."
+                    title = if (noCards) {
+                        stringResource(R.string.tracked_empty_title)
                     } else {
-                        "Arama veya kategori filtresini değiştirin."
+                        stringResource(R.string.tracked_no_results_title)
                     },
-                    actionLabel = if (noCards) "Kategori ekle" else "Filtreyi temizle",
+                    description = if (noCards) {
+                        stringResource(R.string.tracked_empty_description)
+                    } else {
+                        stringResource(R.string.tracked_no_results_description)
+                    },
+                    actionLabel = if (noCards) {
+                        stringResource(R.string.tracked_add_category)
+                    } else {
+                        stringResource(R.string.tracked_clear_filter)
+                    },
                     onAction = {
                         if (noCards) {
                             showCreateCategory = true
@@ -260,9 +270,9 @@ fun TrackedLibraryTab(
 
     if (showCreateCategory) {
         CategoryNameDialog(
-            title = "Yeni kategori",
+            title = stringResource(R.string.tracked_new_category),
             initialName = "",
-            confirmLabel = "Oluştur",
+            confirmLabel = stringResource(R.string.library_create),
             onDismiss = { showCreateCategory = false },
             onConfirm = { name ->
                 showCreateCategory = false
@@ -275,12 +285,12 @@ fun TrackedLibraryTab(
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             title = { Text(category.name) },
-            text = { Text("Bu kategoriyi yeniden adlandırabilir veya silebilirsiniz.") },
+            text = { Text(stringResource(R.string.tracked_category_actions_hint)) },
             confirmButton = {
                 TextButton(onClick = {
                     renameTarget = null
                     renameInputTarget = category
-                }) { Text("Yeniden adlandır") }
+                }) { Text(stringResource(R.string.library_rename)) }
             },
             dismissButton = {
                 Row {
@@ -288,9 +298,9 @@ fun TrackedLibraryTab(
                         renameTarget = null
                         deleteTarget = category
                     }) {
-                        Text("Sil", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(onClick = { renameTarget = null }) { Text("İptal") }
+                    TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.library_cancel_2)) }
                 }
             },
         )
@@ -298,9 +308,9 @@ fun TrackedLibraryTab(
 
     renameInputTarget?.let { category ->
         CategoryNameDialog(
-            title = "Kategoriyi yeniden adlandır",
+            title = stringResource(R.string.tracked_rename_category_title),
             initialName = category.name,
-            confirmLabel = "Kaydet",
+            confirmLabel = stringResource(R.string.library_save),
             onDismiss = { renameInputTarget = null },
             onConfirm = { name ->
                 renameInputTarget = null
@@ -312,9 +322,9 @@ fun TrackedLibraryTab(
     deleteTarget?.let { category ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Kategoriyi sil") },
+            title = { Text(stringResource(R.string.tracked_delete_category_title)) },
             text = {
-                Text("Seriler başka kategoride değilse Varsayılan kategorisine taşınır.")
+                Text(stringResource(R.string.tracked_delete_category_body))
             },
             confirmButton = {
                 TextButton(
@@ -323,11 +333,11 @@ fun TrackedLibraryTab(
                         viewModel.deleteCategory(category.id)
                     },
                 ) {
-                    Text("Sil", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.library_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("İptal") }
+                TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.library_cancel_2)) }
             },
         )
     }
@@ -446,7 +456,7 @@ private fun TrackedMangaCard(
                     modifier = Modifier.align(Alignment.BottomStart),
                 ) {
                     Text(
-                        text = "Kaynak yok",
+                        text = stringResource(R.string.tracked_source_missing),
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -510,7 +520,7 @@ private fun CategoryNameDialog(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                label = { Text("Kategori adı") },
+                label = { Text(stringResource(R.string.tracked_category_name_label)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -522,7 +532,7 @@ private fun CategoryNameDialog(
             ) { Text(confirmLabel) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.library_cancel_2)) }
         },
     )
 }
@@ -537,7 +547,7 @@ fun CategoryPickerDialog(
     var selected by remember(initialSelection, categories) { mutableStateOf(initialSelection) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Kategoriler") },
+        title = { Text(stringResource(R.string.settings_categories)) },
         text = {
             Column {
                 categories.forEach { category ->
@@ -567,7 +577,7 @@ fun CategoryPickerDialog(
                     }
                 }
                 Text(
-                    text = "Hiçbiri seçilmezse Varsayılan kullanılır.",
+                    text = stringResource(R.string.tracked_category_picker_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -575,17 +585,20 @@ fun CategoryPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(selected) }) { Text("Kaydet") }
+            TextButton(onClick = { onConfirm(selected) }) { Text(stringResource(R.string.library_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.library_cancel_2)) }
         },
     )
 }
 
-private fun sortLabel(sort: LibrarySort): String = when (sort) {
-    LibrarySort.ALPHABETICAL -> "Alfabetik"
-    LibrarySort.LAST_READ -> "Son okunan"
-    LibrarySort.LAST_UPDATED -> "Son güncellenen"
-    LibrarySort.UNREAD_COUNT -> "Okunmamış sayısı"
-}
+@Composable
+private fun sortLabel(sort: LibrarySort): String = stringResource(
+    when (sort) {
+        LibrarySort.ALPHABETICAL -> R.string.tracked_sort_alphabetical
+        LibrarySort.LAST_READ -> R.string.tracked_sort_last_read
+        LibrarySort.LAST_UPDATED -> R.string.tracked_sort_last_updated
+        LibrarySort.UNREAD_COUNT -> R.string.tracked_sort_unread_count
+    },
+)

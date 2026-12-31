@@ -1,7 +1,11 @@
 package com.fukivo.app.ui.history
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fukivo.app.R
+import com.fukivo.app.ui.locale.AppLocaleManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.fukivo.app.data.updates.ChapterLibraryAutoDownloader
 import com.fukivo.app.data.updates.LibrarySeriesRef
 import com.fukivo.app.data.updates.LibraryUpdateRunner
@@ -34,12 +38,16 @@ data class HistoryUiState(
 
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val historyRepository: ReadingHistoryRepository,
     private val trackedLibraryRepository: TrackedLibraryRepository,
     private val manager: ExtensionManager,
     private val updateRunner: LibraryUpdateRunner,
     private val autoDownloader: ChapterLibraryAutoDownloader,
 ) : ViewModel() {
+
+    private fun str(id: Int): String =
+        AppLocaleManager.localizedContext(context).getString(id)
 
     private val updateRunning = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
@@ -75,7 +83,7 @@ class HistoryViewModel @Inject constructor(
         viewModelScope.launch {
             updateRunning.value = true
             runCatching { updateRunner.run() }
-                .onFailure { message.value = it.message ?: "Güncelleme tamamlanamadı" }
+                .onFailure { message.value = it.message ?: str(R.string.history_vm_update_failed) }
             updateRunning.value = false
         }
     }

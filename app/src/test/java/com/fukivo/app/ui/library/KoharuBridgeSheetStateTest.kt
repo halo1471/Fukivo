@@ -39,7 +39,6 @@ class KoharuBridgeSheetStateTest {
             stageLabel = "Koharu · Tüm Hat",
         )
         assertEquals(0.5f, koharuProgressFraction(progress))
-        assertEquals("5 / 10 sayfa (%50)", koharuProgressText(progress, 0.5f))
         assertEquals(
             0f,
             koharuProgressFraction(progress.copy(totalCount = 0)),

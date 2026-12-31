@@ -202,6 +202,7 @@ class ReaderViewModelDownloadTest {
             override fun decrypt(encoded: String): String = encoded
         }
         val viewModel = ReaderViewModel(
+            context = appContext,
             readerRepository = readerRepository,
             readingProgressStore = InMemoryReadingProgressStore(),
             streamProgressStore = progressStore,

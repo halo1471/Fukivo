@@ -8,7 +8,9 @@ import com.fukivo.app.data.archive.ArchiveExportSelection
 import com.fukivo.app.data.archive.ArchiveExporter
 import com.fukivo.app.data.archive.ArchiveFormat
 import com.fukivo.app.data.archive.ArchiveImportProgress
+import com.fukivo.app.R
 import com.fukivo.app.data.archive.ArchiveImporter
+import com.fukivo.app.ui.locale.AppLocaleManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -39,6 +41,9 @@ class ArchiveViewModel @Inject constructor(
     private val importer: ArchiveImporter,
 ) : ViewModel() {
 
+    private fun str(id: Int, vararg args: Any): String =
+        AppLocaleManager.localizedContext(context).getString(id, *args)
+
     private val _shareIntent = MutableStateFlow<android.content.Intent?>(null)
     val shareIntent: StateFlow<android.content.Intent?> = _shareIntent.asStateFlow()
 
@@ -61,7 +66,7 @@ class ArchiveViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     busy = true,
-                    title = "Google Drive'a hazırlanıyor",
+                    title = str(R.string.archive_drive_preparing),
                     detail = suggestedName,
                     message = null,
                     error = null,
@@ -78,13 +83,13 @@ class ArchiveViewModel @Inject constructor(
                         suggestedName = suggestedName,
                     ),
                 ) { completed, total ->
-                    _state.update { it.copy(detail = "Sayfalar: $completed / $total") }
+                    _state.update { it.copy(detail = str(R.string.archive_pages_progress, completed, total)) }
                 }
                 _state.update {
                     it.copy(
                         busy = false,
                         detail = "",
-                        message = "${result.chapterCount} bölüm, ${result.pageCount} sayfa hazır; Drive ekranında kaydedin.",
+                        message = str(R.string.archive_drive_ready, result.chapterCount, result.pageCount),
                     )
                 }
                 _shareIntent.value = com.fukivo.app.data.files.DriveTransferHelper
@@ -101,7 +106,7 @@ class ArchiveViewModel @Inject constructor(
                     it.copy(
                         busy = false,
                         detail = "",
-                        error = throwable.message ?: "Drive dışa aktarımı hazırlanamadı.",
+                        error = throwable.message ?: str(R.string.archive_drive_failed),
                     )
                 }
             }
@@ -122,7 +127,7 @@ class ArchiveViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     busy = true,
-                    title = "Dışa aktarılıyor",
+                    title = str(R.string.archive_exporting),
                     detail = suggestedName,
                     message = null,
                     error = null,
@@ -137,13 +142,13 @@ class ArchiveViewModel @Inject constructor(
                         suggestedName = suggestedName,
                     ),
                 ) { completed, total ->
-                    _state.update { it.copy(detail = "Sayfalar: $completed / $total") }
+                    _state.update { it.copy(detail = str(R.string.archive_pages_progress, completed, total)) }
                 }
                 _state.update {
                     it.copy(
                         busy = false,
                         detail = "",
-                        message = "${result.chapterCount} bölüm, ${result.pageCount} sayfa dışa aktarıldı.",
+                        message = str(R.string.archive_exported, result.chapterCount, result.pageCount),
                     )
                 }
             } catch (cancellation: CancellationException) {
@@ -153,7 +158,7 @@ class ArchiveViewModel @Inject constructor(
                     it.copy(
                         busy = false,
                         detail = "",
-                        error = throwable.message ?: "Dışa aktarma başarısız.",
+                        error = throwable.message ?: str(R.string.archive_export_failed),
                     )
                 }
             }
@@ -166,8 +171,8 @@ class ArchiveViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     busy = true,
-                    title = "İçe aktarılıyor",
-                    detail = "Arşiv açılıyor…",
+                    title = str(R.string.archive_importing),
+                    detail = str(R.string.archive_opening_archive),
                     message = null,
                     error = null,
                 )
@@ -180,7 +185,7 @@ class ArchiveViewModel @Inject constructor(
                     importer.importArchive(
                         uri = uri,
                         targetFolderId = targetFolderId,
-                        fallbackName = "İçe aktarılan arşiv",
+                        fallbackName = str(R.string.archive_imported_archive_name),
                         onProgress = ::publishProgress,
                     )
                 }.onSuccess { result ->
@@ -188,7 +193,7 @@ class ArchiveViewModel @Inject constructor(
                     pages += result.pageCount
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
-                    failures += throwable.message ?: "Arşiv aktarılamadı."
+                    failures += throwable.message ?: str(R.string.archive_import_failed)
                 }
             }
             finishImport(chapters, pages, failures)
@@ -201,8 +206,8 @@ class ArchiveViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     busy = true,
-                    title = "İçe aktarılıyor",
-                    detail = "Klasör taranıyor…",
+                    title = str(R.string.archive_importing),
+                    detail = str(R.string.archive_scanning_folder),
                     message = null,
                     error = null,
                 )
@@ -214,7 +219,7 @@ class ArchiveViewModel @Inject constructor(
                 importer.importFolderTree(
                     treeUri = treeUri,
                     targetFolderId = targetFolderId,
-                    fallbackName = "İçe aktarılan klasör",
+                    fallbackName = str(R.string.archive_imported_folder_name),
                     onProgress = ::publishProgress,
                 )
             }.onSuccess { result ->
@@ -222,7 +227,7 @@ class ArchiveViewModel @Inject constructor(
                 pages += result.pageCount
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
-                failures += throwable.message ?: "Klasör aktarılamadı."
+                failures += throwable.message ?: str(R.string.archive_folder_failed)
             }
             finishImport(chapters, pages, failures)
         }
@@ -236,7 +241,7 @@ class ArchiveViewModel @Inject constructor(
         _state.update {
             it.copy(
                 detail = if (progress.total > 0) {
-                    "${progress.stage}: ${progress.completed} / ${progress.total}"
+                    str(R.string.archive_progress_detail, progress.stage, progress.completed, progress.total)
                 } else {
                     progress.stage
                 },
@@ -250,12 +255,12 @@ class ArchiveViewModel @Inject constructor(
                 busy = false,
                 detail = "",
                 message = if (chapters > 0) {
-                    "$chapters bölüm, $pages sayfa içe aktarıldı."
+                    str(R.string.archive_imported, chapters, pages)
                 } else {
                     null
                 },
                 error = failures.firstOrNull()?.let { message ->
-                    if (failures.size > 1) "$message (+${failures.size - 1} hata)" else message
+                    if (failures.size > 1) str(R.string.archive_error_more, message, failures.size - 1) else message
                 },
             )
         }

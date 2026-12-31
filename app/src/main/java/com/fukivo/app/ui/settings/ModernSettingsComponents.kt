@@ -50,12 +50,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.fukivo.app.R
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DEFAULT_CUSTOM_THEME_COLOR
 import com.fukivo.app.domain.theme.ThemePreferences
@@ -120,7 +122,7 @@ fun SystemSummaryCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Sistem Özeti",
+                text = stringResource(R.string.settings_system_summary),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -637,7 +639,7 @@ fun ThemeLivePreviewCard(
     val previewScheme = colorSchemeFor(preferences)
     val darkResolved = preferences.resolvesToDark(isSystemInDarkTheme())
     val badgeText = if (preferences.amoledBlack && darkResolved) {
-        "${preferences.palette.label} · AMOLED"
+        stringResource(R.string.settings_preview_amoled_badge, preferences.palette.label)
     } else {
         preferences.palette.label
     }
@@ -654,7 +656,7 @@ fun ThemeLivePreviewCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Canlı Önizleme",
+                        text = stringResource(R.string.settings_preview_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = previewScheme.onSurface,
                         modifier = Modifier.weight(1f),
@@ -704,7 +706,7 @@ fun ThemeLivePreviewCard(
                                     .background(previewScheme.primary),
                             )
                             Text(
-                                text = "Ejderha vurgusu",
+                                text = stringResource(R.string.settings_preview_dragon_accent),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = previewScheme.onSurface,
                             )
@@ -761,12 +763,12 @@ fun ThemeLivePreviewCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Örnek okuma",
+                            text = stringResource(R.string.settings_preview_sample_title),
                             style = MaterialTheme.typography.titleSmall,
                             color = previewScheme.onSurface,
                         )
                         Text(
-                            text = "Baloncuk ve vurgu renkleri seçili temayla anında güncellenir.",
+                            text = stringResource(R.string.settings_preview_sample_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = previewScheme.onSurfaceVariant,
                         )
@@ -776,7 +778,7 @@ fun ThemeLivePreviewCard(
                             color = previewScheme.primary,
                         ) {
                             Text(
-                                text = "Çeviri",
+                                text = stringResource(R.string.settings_preview_translation),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = previewScheme.onPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -829,9 +831,9 @@ fun AiModelStatusCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 val badge = when {
-                    isReady -> "Hazır" to SystemSummaryTone.SUCCESS
-                    isDownloading -> "İndiriliyor" to SystemSummaryTone.PRIMARY
-                    else -> "İndirilmedi" to SystemSummaryTone.NEUTRAL
+                    isReady -> stringResource(R.string.settings_ready) to SystemSummaryTone.SUCCESS
+                    isDownloading -> stringResource(R.string.settings_ai_status_downloading) to SystemSummaryTone.PRIMARY
+                    else -> stringResource(R.string.settings_ai_status_not_downloaded) to SystemSummaryTone.NEUTRAL
                 }
                 val badgeColors = softToneColors(badge.second)
                 ModernStatusPill(
@@ -928,7 +930,7 @@ fun AiModelStatusCard(
                         contentPadding = buttonPadding,
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("Sil", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.library_delete), style = MaterialTheme.typography.labelMedium)
                     }
                 } else {
                     FilledTonalButton(
@@ -938,7 +940,7 @@ fun AiModelStatusCard(
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
-                            text = if (isDownloading) "İndiriliyor..." else "İndir",
+                            text = if (isDownloading) stringResource(R.string.settings_ai_downloading_dots) else stringResource(R.string.settings_ai_download),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                         )

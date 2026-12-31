@@ -1,8 +1,12 @@
 package com.fukivo.app.ui.library
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
+import com.fukivo.app.R
+import com.fukivo.app.ui.locale.AppLocaleManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.fukivo.app.domain.library.TrackedLibraryQuery
 import com.fukivo.app.domain.model.LibraryCategory
 import com.fukivo.app.domain.model.LibraryMangaCard
@@ -47,10 +51,14 @@ data class TrackedLibraryUiState(
 
 @HiltViewModel
 class TrackedLibraryViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val repository: TrackedLibraryRepository,
     private val extensionManager: ExtensionManager,
     private val imageLoaderProvider: SourceImageLoaderProvider,
 ) : ViewModel() {
+
+    private fun str(id: Int): String =
+        AppLocaleManager.localizedContext(context).getString(id)
 
     private val selectedCategoryId = MutableStateFlow<Long?>(null)
     private val query = MutableStateFlow("")
@@ -185,7 +193,7 @@ class TrackedLibraryViewModel @Inject constructor(
     private fun perform(action: suspend () -> Unit) {
         viewModelScope.launch {
             runCatching { action() }
-                .onFailure { error -> notice.value = error.message ?: "İşlem tamamlanamadı" }
+                .onFailure { error -> notice.value = error.message ?: str(R.string.tracked_vm_operation_failed) }
         }
     }
 

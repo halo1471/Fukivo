@@ -35,10 +35,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fukivo.app.R
 import com.fukivo.app.domain.translation.LocalApiMode
 import com.fukivo.app.domain.translation.TranslationEngineType
 import com.fukivo.app.domain.translation.TranslationLanguages
@@ -70,13 +72,24 @@ fun TranslationEngineEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (profileId == null) "Yeni Motor" else "Motoru Düzenle") },
+                title = {
+                    Text(
+                        if (profileId == null) {
+                            stringResource(R.string.translation_editor_new)
+                        } else {
+                            stringResource(R.string.translation_editor_edit)
+                        },
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = {
                         viewModel.closeEditor()
                         onBack()
                     }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 actions = {
@@ -85,14 +98,14 @@ fun TranslationEngineEditorScreen(
                             viewModel.save()
                         },
                         enabled = editor != null,
-                    ) { Text("Kaydet") }
+                    ) { Text(stringResource(R.string.library_save)) }
                 },
             )
         },
     ) { padding ->
         if (editor == null) {
             Text(
-                text = "Yükleniyor...",
+                text = stringResource(R.string.translation_editor_loading),
                 modifier = Modifier.padding(padding).padding(24.dp),
             )
             return@Scaffold
@@ -119,7 +132,7 @@ fun TranslationEngineEditorScreen(
                 }
             }
 
-            SectionTitle("Motor tipi")
+            SectionTitle(stringResource(R.string.translation_editor_engine_type))
             EngineTypePicker(
                 selected = draft.type,
                 onSelected = viewModel::selectType,
@@ -128,7 +141,7 @@ fun TranslationEngineEditorScreen(
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { value -> viewModel.updateDraft { it.copy(name = value) } },
-                label = { Text("Profil adı") },
+                label = { Text(stringResource(R.string.translation_editor_profile_name)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -137,7 +150,7 @@ fun TranslationEngineEditorScreen(
                 OutlinedTextField(
                     value = draft.baseUrl,
                     onValueChange = { value -> viewModel.updateDraft { it.copy(baseUrl = value) } },
-                    label = { Text("Sunucu adresi (base URL)") },
+                    label = { Text(stringResource(R.string.translation_editor_base_url)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -147,14 +160,17 @@ fun TranslationEngineEditorScreen(
                 OutlinedTextField(
                     value = draft.model,
                     onValueChange = { value -> viewModel.updateDraft { it.copy(model = value) } },
-                    label = { Text("Model") },
+                    label = { Text(stringResource(R.string.translation_editor_model)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
             }
 
             if (draft.type == TranslationEngineType.LOCAL) {
-                Text("Yerel API modu", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(R.string.translation_editor_local_api_mode),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LocalApiMode.entries.forEach { mode ->
                         FilterChip(
@@ -170,12 +186,12 @@ fun TranslationEngineEditorScreen(
                 OutlinedTextField(
                     value = draft.deepLxUrl,
                     onValueChange = { value -> viewModel.updateDraft { it.copy(deepLxUrl = value) } },
-                    label = { Text("DeepLX URL (opsiyonel)") },
+                    label = { Text(stringResource(R.string.translation_editor_deeplx_url)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
                 Text(
-                    text = "Boş ise doğrudan gizli WebView kullanılır.",
+                    text = stringResource(R.string.translation_editor_deeplx_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -187,8 +203,11 @@ fun TranslationEngineEditorScreen(
                     onValueChange = viewModel::setKeyInput,
                     label = {
                         Text(
-                            if (editor.hasStoredKey) "API anahtarı (kayıtlı, değiştirmek için yazın)"
-                            else "API anahtarı",
+                            if (editor.hasStoredKey) {
+                                stringResource(R.string.translation_editor_api_key_stored)
+                            } else {
+                                stringResource(R.string.translation_editor_api_key)
+                            },
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -198,12 +217,18 @@ fun TranslationEngineEditorScreen(
                 if (editor.hasStoredKey || editor.keyInput.isNotBlank()) {
                     Row {
                         TextButton(onClick = viewModel::toggleClearKey) {
-                            Text(if (editor.clearKey) "Temizlemeyi geri al" else "Anahtarı temizle")
+                            Text(
+                                if (editor.clearKey) {
+                                    stringResource(R.string.translation_editor_undo_clear)
+                                } else {
+                                    stringResource(R.string.translation_editor_clear_key)
+                                },
+                            )
                         }
                     }
                 }
                 Text(
-                    text = "Anahtar yalnızca şifreli olarak cihazda saklanır; URL'ye, yedeğe veya loglara yazılmaz.",
+                    text = stringResource(R.string.translation_editor_key_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -212,7 +237,7 @@ fun TranslationEngineEditorScreen(
             if (draft.type.supportsVisionOption) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Görsel (kırpılmış baloncuk) desteği",
+                        text = stringResource(R.string.translation_editor_vision_support),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -229,7 +254,8 @@ fun TranslationEngineEditorScreen(
                 var advancedExpanded by remember { mutableStateOf(false) }
                 TextButton(onClick = { advancedExpanded = !advancedExpanded }) {
                     Text(
-                        text = "Gelişmiş API Ayarları " + if (advancedExpanded) "▲" else "▼",
+                        text = stringResource(R.string.translation_editor_advanced).trimEnd() +
+                            (if (advancedExpanded) " ▲" else " ▼"),
                         style = MaterialTheme.typography.titleSmall,
                     )
                 }
@@ -237,7 +263,7 @@ fun TranslationEngineEditorScreen(
                     OutlinedTextField(
                         value = draft.systemPrompt,
                         onValueChange = { value -> viewModel.updateDraft { it.copy(systemPrompt = value) } },
-                        label = { Text("Özel sistem prompt'u") },
+                        label = { Text(stringResource(R.string.translation_editor_custom_prompt)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 4,
                     )
@@ -246,10 +272,13 @@ fun TranslationEngineEditorScreen(
                             viewModel.updateDraft { it.copy(systemPrompt = defaultSystemPrompt) }
                         },
                     ) {
-                        Text("Varsayılan profesyonel prompt'u yükle")
+                        Text(stringResource(R.string.translation_editor_load_default_prompt))
                     }
                     Text(
-                        text = "Sıcaklık: ${"%.2f".format(draft.temperature)}",
+                        text = stringResource(
+                            R.string.translation_editor_temperature,
+                            "%.2f".format(draft.temperature),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Slider(
@@ -258,7 +287,10 @@ fun TranslationEngineEditorScreen(
                         valueRange = 0f..1.5f,
                     )
                     Text(
-                        text = "Top P: ${"%.2f".format(draft.topP)}",
+                        text = stringResource(
+                            R.string.translation_editor_top_p,
+                            "%.2f".format(draft.topP),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Slider(
@@ -273,7 +305,7 @@ fun TranslationEngineEditorScreen(
                             val parsed = digits.toIntOrNull()?.takeIf { it > 0 }
                             viewModel.updateDraft { it.copy(maxTokens = parsed) }
                         },
-                        label = { Text("Max Tokens (boş = sunucu varsayılanı)") },
+                        label = { Text(stringResource(R.string.translation_editor_max_tokens)) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -281,7 +313,10 @@ fun TranslationEngineEditorScreen(
                         ),
                     )
                     Text(
-                        text = "Eş zamanlı istek: ${draft.maxConcurrentRequests}",
+                        text = stringResource(
+                            R.string.translation_editor_concurrent,
+                            draft.maxConcurrentRequests,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Slider(
@@ -296,9 +331,9 @@ fun TranslationEngineEditorScreen(
             }
 
             if (draft.type == TranslationEngineType.MLKIT_OFFLINE) {
-                SectionTitle("ML Kit dil paketleri")
+                SectionTitle(stringResource(R.string.translation_editor_mlkit_packages))
                 Text(
-                    text = "Çevrimdışı çalışmak için kaynak ve hedef dil paketleri indirilmelidir.",
+                    text = stringResource(R.string.translation_editor_mlkit_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -321,9 +356,11 @@ fun TranslationEngineEditorScreen(
                         ) {
                             Text(
                                 when {
-                                    state.mlKitBusy == language.code -> "Isleniyor..."
-                                    downloaded -> "Sil"
-                                    else -> "Indir"
+                                    state.mlKitBusy == language.code -> {
+                                        stringResource(R.string.translation_editor_processing)
+                                    }
+                                    downloaded -> stringResource(R.string.library_delete)
+                                    else -> stringResource(R.string.settings_ai_download)
                                 },
                             )
                         }
@@ -331,19 +368,25 @@ fun TranslationEngineEditorScreen(
                 }
             }
 
-            SectionTitle("Doğrulama")
+            SectionTitle(stringResource(R.string.translation_editor_validation))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = viewModel::testConnection, enabled = !editor.isTesting) {
-                    Text(if (editor.isTesting) "Test ediliyor..." else "Bağlantıyı test et")
+                    Text(
+                        if (editor.isTesting) {
+                            stringResource(R.string.translation_editor_testing)
+                        } else {
+                            stringResource(R.string.translation_editor_test_connection)
+                        },
+                    )
                 }
                 OutlinedButton(onClick = viewModel::runTestTranslation, enabled = !editor.isTesting) {
-                    Text("Deneme Çevirisi")
+                    Text(stringResource(R.string.translation_editor_test_translation))
                 }
             }
             editor.testResult?.let { result ->
                 Text(
                     text = result,
-                    color = if (result.startsWith("Hata")) {
+                    color = if (result.startsWith(stringResource(R.string.extensions_error_2))) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.primary
@@ -353,25 +396,25 @@ fun TranslationEngineEditorScreen(
             }
             editor.testTranslation?.let { translation ->
                 Text(
-                    text = "Örnek çıktı: $translation",
+                    text = stringResource(R.string.translation_editor_sample_output, translation),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             editor.testDiagnostics?.let { diagnostics ->
                 Text(
-                    text = "WebView teşhisi: $diagnostics",
+                    text = stringResource(R.string.translation_editor_webview_diagnostics, diagnostics),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(onClick = viewModel::openWebViewForCheck) {
-                    Text("WebView'da aç / doğrula")
+                    Text(stringResource(R.string.translation_editor_open_webview))
                 }
             }
 
             Button(
                 onClick = { viewModel.save() },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Kaydet") }
+            ) { Text(stringResource(R.string.library_save)) }
         }
     }
 }
