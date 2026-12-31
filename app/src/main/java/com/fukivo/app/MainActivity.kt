@@ -24,7 +24,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fukivo.app.data.settings.ThemePreferencesStore
@@ -76,9 +78,13 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightStatusBars = !darkTheme
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
+            val localizedConfiguration = localizedContext.resources.configuration
             CompositionLocalProvider(
                 LocalContext provides localizedContext,
-                LocalConfiguration provides localizedContext.resources.configuration,
+                LocalConfiguration provides localizedConfiguration,
+                LocalLayoutDirection provides if (
+                    localizedConfiguration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+                ) LayoutDirection.Rtl else LayoutDirection.Ltr,
             ) {
                 FukivoTheme(preferences = themePreferences) {
                     var contentReady by rememberSaveable { mutableStateOf(false) }
