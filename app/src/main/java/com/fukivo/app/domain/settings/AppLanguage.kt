@@ -8,6 +8,9 @@ enum class AppLanguage(val storageValue: String) {
     ES("es"),
     DE("de"),
     RU("ru"),
+    FR("fr"),
+    PL("pl"),
+    PT("pt"),
     ;
 
     /** Açık seçimde kullanılan BCP 47 kodu; sistem dili için null. */
@@ -19,10 +22,13 @@ enum class AppLanguage(val storageValue: String) {
             ES -> "es"
             DE -> "de"
             RU -> "ru"
+            FR -> "fr"
+            PL -> "pl"
+            PT -> "pt"
         }
 
     companion object {
-        val OPTIONS: List<AppLanguage> = listOf(SYSTEM, EN, TR, ES, DE, RU)
+        val OPTIONS: List<AppLanguage> = listOf(SYSTEM, EN, TR, ES, DE, RU, FR, PL, PT)
 
         fun fromStorage(raw: String?): AppLanguage =
             OPTIONS.firstOrNull { it.storageValue == raw || it.name == raw } ?: SYSTEM

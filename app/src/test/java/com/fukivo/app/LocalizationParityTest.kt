@@ -11,7 +11,16 @@ import org.w3c.dom.Element
 
 class LocalizationParityTest {
 
-    private val locales = listOf("values", "values-tr", "values-es", "values-de", "values-ru")
+    private val locales = listOf(
+        "values",
+        "values-tr",
+        "values-es",
+        "values-de",
+        "values-ru",
+        "values-fr",
+        "values-pl",
+        "values-pt",
+    )
 
     private fun resDir(): File {
         var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
@@ -86,6 +95,10 @@ class LocalizationParityTest {
         assertEquals(AppLanguage.ES, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "es-419"))
         assertEquals(AppLanguage.DE, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "de-AT"))
         assertEquals(AppLanguage.RU, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ru-RU"))
+        assertEquals(AppLanguage.FR, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "fr-FR"))
+        assertEquals(AppLanguage.PL, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pl-PL"))
+        assertEquals(AppLanguage.PT, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pt-BR"))
+        assertEquals(AppLanguage.PT, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pt-PT"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "en-US"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ja-JP"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ko-KR"))

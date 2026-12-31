@@ -1049,4 +1049,7 @@
     <string name="mangadetail_download_failed">Download failed.</string>
     <string name="mangadetail_download_cancelled">Download cancelled.</string>
     <string name="history_vm_update_failed">Update could not be completed</string>
+    <string name="language_french">Français</string>
+    <string name="language_polish">Polski</string>
+    <string name="language_portuguese">Português</string>
 </resources>

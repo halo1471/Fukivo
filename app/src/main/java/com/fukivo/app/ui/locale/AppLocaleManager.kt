@@ -27,6 +27,9 @@ object AppLocaleManager {
             normalized == "es" || normalized.startsWith("es-") -> AppLanguage.ES
             normalized == "de" || normalized.startsWith("de-") -> AppLanguage.DE
             normalized == "ru" || normalized.startsWith("ru-") -> AppLanguage.RU
+            normalized == "fr" || normalized.startsWith("fr-") -> AppLanguage.FR
+            normalized == "pl" || normalized.startsWith("pl-") -> AppLanguage.PL
+            normalized == "pt" || normalized.startsWith("pt-") -> AppLanguage.PT
             else -> AppLanguage.EN
         }
     }

@@ -970,6 +970,9 @@ private fun AppearanceReaderSettings(
         AppLanguage.ES to stringResource(R.string.language_spanish),
         AppLanguage.DE to stringResource(R.string.language_german),
         AppLanguage.RU to stringResource(R.string.language_russian),
+        AppLanguage.FR to stringResource(R.string.language_french),
+        AppLanguage.PL to stringResource(R.string.language_polish),
+        AppLanguage.PT to stringResource(R.string.language_portuguese),
     )
     val themeModeLabels = ThemeMode.entries.associateWith { themeModeShortLabel(it) }
 

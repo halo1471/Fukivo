@@ -885,7 +885,7 @@
     <string name="archive_drive_preparing">Google Drive\'a hazırlanıyor</string>
     <string name="archive_pages_progress">Sayfalar: %1$d / %2$d</string>
     <string name="archive_drive_ready">%1$d bölüm, %2$d sayfa hazır; Drive ekranında kaydedin.</string>
-    <string name="archive_drive_failed">Drive dışa aktarımı hazırlanamadı.</string>
+    <string name="archive_drive_failed">Google Drive dışa aktarımı hazırlanamadı.</string>
     <string name="archive_exporting">Dışa aktarılıyor</string>
     <string name="archive_exported">%1$d bölüm, %2$d sayfa dışa aktarıldı.</string>
     <string name="archive_export_failed">Dışa aktarma başarısız.</string>
@@ -1049,4 +1049,7 @@
     <string name="mangadetail_download_failed">İndirme başarısız.</string>
     <string name="mangadetail_download_cancelled">İndirme iptal edildi.</string>
     <string name="history_vm_update_failed">Güncelleme tamamlanamadı</string>
+    <string name="language_french">Français</string>
+    <string name="language_polish">Polski</string>
+    <string name="language_portuguese">Português</string>
 </resources>

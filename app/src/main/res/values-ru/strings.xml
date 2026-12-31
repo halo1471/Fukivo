@@ -1049,4 +1049,7 @@
     <string name="mangadetail_download_failed">Загрузка не удалась.</string>
     <string name="mangadetail_download_cancelled">Загрузка отменена.</string>
     <string name="history_vm_update_failed">Обновление не может быть завершено</string>
+    <string name="language_french">Français</string>
+    <string name="language_polish">Polski</string>
+    <string name="language_portuguese">Português</string>
 </resources>

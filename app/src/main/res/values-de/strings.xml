@@ -1049,4 +1049,7 @@
     <string name="mangadetail_download_failed">Der Download ist fehlgeschlagen.</string>
     <string name="mangadetail_download_cancelled">Download abgebrochen.</string>
     <string name="history_vm_update_failed">Das Update konnte nicht abgeschlossen werden</string>
+    <string name="language_french">Français</string>
+    <string name="language_polish">Polski</string>
+    <string name="language_portuguese">Português</string>
 </resources>
