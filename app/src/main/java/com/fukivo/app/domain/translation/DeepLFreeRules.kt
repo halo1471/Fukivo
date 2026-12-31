@@ -49,8 +49,8 @@ object DeepLFreeRules {
      */
     fun isAcceptable(raw: String, targetLanguage: String): Boolean {
         if (isBlockText(raw)) return false
-        val target = targetLanguage.trim().lowercase()
-        if (target == "tr" && isGermanResponse(raw)) return false
+        val target = TranslationLanguages.deepLTargetCode(targetLanguage)
+        if (target != "de" && isGermanResponse(raw)) return false
         // Not: kaynakla aynı metin burada reddedilmez. Gerçek baloncuklarda
         // özel isim/kısa ifade ("OK", "Leon") değişmeden kalabilir; test
         // cümlesinin aynen dönmesi Deneme Çevirisi doğrulamasında yakalanır.
@@ -256,7 +256,8 @@ object DeepLFreeRules {
         })();
     """.trimIndent()
 
-    private fun aliasesFor(target: String): List<String> = when (target.lowercase()) {
+    private fun aliasesFor(target: String): List<String> =
+        when (TranslationLanguages.deepLTargetCode(target)) {
         "tr" -> listOf("türkçe", "turkce", "turkish")
         "en" -> listOf("ingilizce", "english")
         "de" -> listOf("almanca", "german", "deutsch")

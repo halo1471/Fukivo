@@ -49,7 +49,8 @@ class AndroidTypesetter @Inject constructor(
 
     private fun supportsText(typeface: Typeface, text: String): Boolean {
         val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface = typeface }
-        return TurkishGlyphValidator.supports(text) { ch -> probe.hasGlyph(ch.toString()) }
+        val primarySupports = TurkishGlyphValidator.supports(text) { ch -> probe.hasGlyph(ch.toString()) }
+        return !GlyphScriptSupport.shouldUseFallback(text, primarySupports)
     }
 
     private fun fallbackTypeface(): Typeface = Typeface.create("sans-serif", Typeface.BOLD)

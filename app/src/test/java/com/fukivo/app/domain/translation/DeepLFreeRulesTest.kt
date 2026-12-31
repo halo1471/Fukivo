@@ -22,6 +22,8 @@ class DeepLFreeRulesTest {
         assertTrue(DeepLFreeRules.isGermanResponse("Hallo, wie geht es dir heute?"))
         assertFalse(DeepLFreeRules.isAcceptable("Hallo, wie geht es dir heute?", "tr"))
         assertTrue(DeepLFreeRules.isAcceptable("Merhaba, bugun nasilsin?", "tr"))
+        assertFalse(DeepLFreeRules.isAcceptable("Hallo, wie geht es dir heute?", "zh-CN"))
+        assertTrue(DeepLFreeRules.isAcceptable("Hallo, wie geht es dir heute?", "de"))
     }
 
     @Test

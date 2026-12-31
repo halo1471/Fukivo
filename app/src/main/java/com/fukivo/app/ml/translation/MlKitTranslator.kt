@@ -40,7 +40,9 @@ class MlKitTranslator(
                     TranslationErrorKind.UNSUPPORTED,
                     "ML Kit bu kaynak dili desteklemiyor: $sourceCode",
                 )
-            val targetLang = TranslateLanguage.fromLanguageTag(request.targetLanguage)
+            val targetCode = com.fukivo.app.domain.translation.TranslationLanguages
+                .mlKitTag(request.targetLanguage)
+            val targetLang = TranslateLanguage.fromLanguageTag(targetCode)
                 ?: throw TranslationException(
                     TranslationErrorKind.UNSUPPORTED,
                     "ML Kit bu hedef dili desteklemiyor: ${request.targetLanguage}",

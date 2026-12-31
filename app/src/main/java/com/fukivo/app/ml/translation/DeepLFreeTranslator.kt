@@ -58,7 +58,8 @@ class DeepLFreeTranslator(
         var firstError: Throwable? = null
         for (bubble in bubbles) {
             try {
-            val target = request.targetLanguage
+            val target = com.fukivo.app.domain.translation.TranslationLanguages
+                .deepLTargetCode(request.targetLanguage)
             val translated = if (profile.deepLxUrl.isNotBlank()) {
                 translateViaDeepLx(bubble.text, request.sourceLanguage, target)
                     ?.takeIf {

@@ -234,6 +234,10 @@ fun ReaderTranslationTabContent(
             showSeriesNote = true,
             visionSupported = profiles.firstOrNull { it.id == settings.activeProfileId }?.supportsVision
                 ?: profiles.firstOrNull { it.enabled }?.supportsVision,
+            activeEngineType = (
+                profiles.firstOrNull { it.id == settings.activeProfileId }
+                    ?: profiles.firstOrNull { it.enabled }
+                )?.type,
         )
 
         SectionTitle(stringResource(R.string.reader_tab_character_glossary_this_series))

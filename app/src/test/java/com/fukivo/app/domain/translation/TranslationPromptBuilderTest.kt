@@ -32,6 +32,22 @@ class TranslationPromptBuilderTest {
     }
 
     @Test
+    fun `zh-CN hedefi acik etiketle ve DeepL ile ML Kit kodlarina eslenir`() {
+        val request = TranslationRequest(
+            bubbles = listOf(TranslationBubble(1, "Hello")),
+            targetLanguage = "zh-CN",
+        )
+        val prompt = TranslationPromptBuilder.buildUserPrompt(request)
+        assertTrue(prompt.contains("Simplified Chinese (zh-CN)"))
+        assertEquals("zh", TranslationLanguages.deepLTargetCode("zh-CN"))
+        assertEquals("zh", TranslationLanguages.deepLTargetCode("zh-Hans"))
+        assertEquals("zh", TranslationLanguages.mlKitTag("zh-CN"))
+        assertEquals("zh", TranslationLanguages.mlKitTag("zh-Hans"))
+        assertTrue(TranslationLanguages.isMlKitSupported("zh-CN"))
+        assertEquals(false, TranslationLanguages.isMlKitSupported("xx-YY"))
+    }
+
+    @Test
     fun `sfx kapaliyken isteme girmez`() {
         val request = TranslationRequest(
             bubbles = listOf(

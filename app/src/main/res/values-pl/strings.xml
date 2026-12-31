@@ -1052,4 +1052,7 @@
     <string name="language_french">Français</string>
     <string name="language_polish">Polski</string>
     <string name="language_portuguese">Português</string>
+    <string name="language_chinese">简体中文</string>
+    <string name="language_arabic">العربية</string>
+    <string name="translation_pref_mlkit_unsupported_target">ML Kit nie obsługuje wybranego języka docelowego. Wybierz obsługiwany język lub przełącz się na inny silnik.</string>
 </resources>

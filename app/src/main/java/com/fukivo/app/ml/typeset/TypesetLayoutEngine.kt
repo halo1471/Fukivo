@@ -504,8 +504,12 @@ object TypesetLayoutEngine {
             if (current.isNotEmpty()) flush()
             if (measurer.widthPx(word, size) <= maxWidth) {
                 current = word
-            } else if (allowWordBreak) {
-                // Son çare: kelimeyi karakter karakter kır.
+            } else if (word.any { GlyphScriptSupport.isCjk(it) }) {
+                // Boşluksuz CJK cümleleri karakter bazlı güvenli sarılır; Latin/Arapça
+                // kelimeler bütün kalır ve asla ters çevrilmez.
+                current = wrapCjkWord(word, maxWidth, size, measurer, lines)
+            } else if (allowWordBreak && word.none { GlyphScriptSupport.isArabic(it) }) {
+                // Son çare: kelimeyi karakter karakter kır. Arapça kelimeler bölünmez.
                 var chunk = ""
                 for (ch in word) {
                     val trial = chunk + ch
@@ -523,6 +527,47 @@ object TypesetLayoutEngine {
         }
         flush()
         return balanceLines(lines, maxWidth, size, measurer)
+    }
+
+    /**
+     * CJK karakterlerini tek tek, Latin/Arapça parçaları kelime olarak koruyarak
+     * satır genişliğine sığdırır. Arapça kelimeler karakter bazlı bölünmez.
+     */
+    private fun wrapCjkWord(
+        word: String,
+        maxWidth: Float,
+        size: Float,
+        measurer: TextMeasurer,
+        lines: MutableList<String>,
+    ): String {
+        val atoms = mutableListOf<String>()
+        val latinBuffer = StringBuilder()
+        fun flushLatin() {
+            if (latinBuffer.isNotEmpty()) {
+                atoms += latinBuffer.toString()
+                latinBuffer.clear()
+            }
+        }
+        for (ch in word) {
+            if (GlyphScriptSupport.isCjk(ch)) {
+                flushLatin()
+                atoms += ch.toString()
+            } else {
+                latinBuffer.append(ch)
+            }
+        }
+        flushLatin()
+        var chunk = ""
+        for (atom in atoms) {
+            val trial = chunk + atom
+            if (chunk.isEmpty() || measurer.widthPx(trial, size) <= maxWidth) {
+                chunk = trial
+            } else {
+                lines += chunk
+                chunk = atom
+            }
+        }
+        return chunk
     }
 
     /**

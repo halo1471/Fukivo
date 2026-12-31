@@ -30,6 +30,8 @@ object AppLocaleManager {
             normalized == "fr" || normalized.startsWith("fr-") -> AppLanguage.FR
             normalized == "pl" || normalized.startsWith("pl-") -> AppLanguage.PL
             normalized == "pt" || normalized.startsWith("pt-") -> AppLanguage.PT
+            normalized == "zh" || normalized.startsWith("zh-") -> AppLanguage.ZH_CN
+            normalized == "ar" || normalized.startsWith("ar-") -> AppLanguage.AR
             else -> AppLanguage.EN
         }
     }

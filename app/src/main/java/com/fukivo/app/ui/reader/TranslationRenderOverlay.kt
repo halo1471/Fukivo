@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.fukivo.app.domain.analysis.BubbleBox
 import com.fukivo.app.domain.translation.TranslationFont
 import com.fukivo.app.ml.typeset.AndroidTypesetter
+import com.fukivo.app.ml.typeset.GlyphScriptSupport
 import com.fukivo.app.ml.typeset.TurkishGlyphValidator
 
 /** Çizilecek tek render öğesi: yama bitmap'i + yerleşim bilgisi (sayfa koordinatları). */
@@ -230,5 +231,6 @@ private fun resolveBundledTypeface(context: android.content.Context, assetPath: 
 private fun resolveTextTypeface(primary: Typeface, text: String): Typeface {
     val probe = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = primary }
     val ok = TurkishGlyphValidator.supports(text) { ch -> probe.hasGlyph(ch.toString()) }
-    return if (ok) primary else Typeface.create("sans-serif", Typeface.BOLD)
+    val useFallback = GlyphScriptSupport.shouldUseFallback(text, ok)
+    return if (!useFallback) primary else Typeface.create("sans-serif", Typeface.BOLD)
 }

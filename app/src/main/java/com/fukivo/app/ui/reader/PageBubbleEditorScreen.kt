@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -299,7 +299,7 @@ private fun EditableBubbleBox(
 
     Box(
         modifier = Modifier
-            .offset(x = xDp, y = yDp)
+            .absoluteOffset(x = xDp, y = yDp)
             .size(width = widthDp, height = heightDp)
             .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
             .border(if (selected) 3.dp else 2.dp, color)

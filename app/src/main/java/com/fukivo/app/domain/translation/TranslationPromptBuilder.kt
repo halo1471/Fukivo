@@ -19,7 +19,9 @@ object TranslationPromptBuilder {
         }
 
         builder.append("Kaynak dil: ").append(request.sourceLanguage)
-            .append(" | Hedef dil: ").append(request.targetLanguage).append('\n')
+            .append(" | Hedef dil: ")
+            .append(TranslationLanguages.promptLabel(request.targetLanguage))
+            .append('\n')
 
         val previous = request.previousLines
             .filter { it.isNotBlank() }

@@ -120,6 +120,7 @@ fun TranslationEnginesScreen(
                 settings = state.settings,
                 onUpdate = { updated -> viewModel.updateSettings { updated } },
                 visionSupported = state.activeProfile?.supportsVision,
+                activeEngineType = state.activeProfile?.type,
             )
 
             if (state.profiles.any { it.type.name == "MLKIT_OFFLINE" }) {

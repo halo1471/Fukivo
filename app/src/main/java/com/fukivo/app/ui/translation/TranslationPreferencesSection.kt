@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fukivo.app.R
+import com.fukivo.app.domain.translation.TranslationEngineType
 import com.fukivo.app.domain.translation.TranslationFont
 import com.fukivo.app.ui.locale.AppLocaleManager
 import com.fukivo.app.ml.typeset.AndroidTypesetter
@@ -132,6 +133,7 @@ fun TranslationPreferencesSection(
     onUpdate: (TranslationSettings) -> Unit,
     showSeriesNote: Boolean = false,
     visionSupported: Boolean? = null,
+    activeEngineType: TranslationEngineType? = null,
 ) {
     val imageModesEnabled = settings.imageSendingEnabled && settings.imageSendingConsent
 
@@ -162,6 +164,16 @@ fun TranslationPreferencesSection(
             selectedCode = settings.targetLanguage,
             options = TranslationLanguages.targetOptions.map { it.code to it.label },
             onSelected = { onUpdate(settings.copy(targetLanguage = it)) },
+        )
+    }
+
+    if (activeEngineType == TranslationEngineType.MLKIT_OFFLINE &&
+        !TranslationLanguages.isMlKitSupported(settings.targetLanguage)
+    ) {
+        Text(
+            text = stringResource(R.string.translation_pref_mlkit_unsupported_target),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
         )
     }
 

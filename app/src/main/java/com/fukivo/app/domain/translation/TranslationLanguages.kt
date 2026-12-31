@@ -16,7 +16,7 @@ object TranslationLanguages {
         TranslationLanguage("en", "İngilizce"),
         TranslationLanguage("ko", "Korece"),
         TranslationLanguage("ja", "Japonca"),
-        TranslationLanguage("zh", "Çince"),
+        TranslationLanguage("zh-CN", "Çince"),
         TranslationLanguage("es", "İspanyolca"),
         TranslationLanguage("fr", "Fransızca"),
         TranslationLanguage("de", "Almanca"),
@@ -40,6 +40,44 @@ object TranslationLanguages {
     fun label(code: String?): String {
         val clean = code?.trim().orEmpty()
         if (clean.isEmpty()) return AUTO.label
-        return sourceOptions.firstOrNull { it.code == clean }?.label ?: clean
+        val canonical = canonicalChineseCode(clean)
+        return sourceOptions.firstOrNull { it.code == canonical }?.label ?: clean
     }
+
+    /** DeepL hedef kodu: Basitlestirilmis Cince turevleri `zh` olur. */
+    fun deepLTargetCode(code: String): String {
+        val clean = code.trim().lowercase().replace('_', '-')
+        return when (clean) {
+            "zh", "zh-cn", "zh-hans", "zh-sg" -> "zh"
+            else -> clean
+        }
+    }
+
+    /** ML Kit dil etiketi: Cince turevleri `zh` olur. */
+    fun mlKitTag(code: String): String {
+        val clean = code.trim().lowercase().replace('_', '-')
+        return when {
+            clean == "zh" || clean.startsWith("zh-") -> "zh"
+            else -> clean.substringBefore('-')
+        }
+    }
+
+    private val ML_KIT_SUPPORTED = setOf(
+        "af", "ar", "be", "bg", "bn", "ca", "cs", "cy", "da", "de", "el", "en",
+        "eo", "es", "et", "fa", "fi", "fr", "ga", "gl", "gu", "he", "hi", "hr",
+        "hu", "id", "is", "it", "ja", "kn", "ko", "lt", "lv", "mk", "mr", "ms",
+        "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sv", "sw", "ta",
+        "te", "th", "tl", "tr", "uk", "ur", "vi", "zh",
+    )
+
+    fun isMlKitSupported(code: String): Boolean = mlKitTag(code) in ML_KIT_SUPPORTED
+
+    /** LLM isteminde kullanilan acik hedef dil etiketi. */
+    fun promptLabel(code: String): String = when {
+        deepLTargetCode(code) == "zh" -> "Simplified Chinese (zh-CN)"
+        else -> code.trim()
+    }
+
+    private fun canonicalChineseCode(code: String): String =
+        if (deepLTargetCode(code) == "zh") "zh-CN" else code
 }

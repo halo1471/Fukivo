@@ -20,6 +20,8 @@ class LocalizationParityTest {
         "values-fr",
         "values-pl",
         "values-pt",
+        "values-zh-rCN",
+        "values-ar",
     )
 
     private fun resDir(): File {
@@ -99,6 +101,11 @@ class LocalizationParityTest {
         assertEquals(AppLanguage.PL, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pl-PL"))
         assertEquals(AppLanguage.PT, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pt-BR"))
         assertEquals(AppLanguage.PT, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "pt-PT"))
+        assertEquals(AppLanguage.ZH_CN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "zh-CN"))
+        assertEquals(AppLanguage.ZH_CN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "zh-Hans"))
+        assertEquals(AppLanguage.ZH_CN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "zh-TW"))
+        assertEquals(AppLanguage.AR, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ar-SA"))
+        assertEquals(AppLanguage.AR, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ar"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "en-US"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ja-JP"))
         assertEquals(AppLanguage.EN, AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, "ko-KR"))
