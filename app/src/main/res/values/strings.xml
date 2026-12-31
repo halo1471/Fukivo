@@ -154,7 +154,7 @@
     <string name="settings_on">On</string>
     <string name="settings_dark">Dark</string>
     <string name="settings_translation_ai_engine">Translation &amp; AI Engine</string>
-    <string name="settings_appearance_reader">Appearance &amp; Reader</string>
+    <string name="settings_appearance_reader">Appearance, Reader &amp; Language</string>
     <string name="settings_library_downloads">Library &amp; Downloads</string>
     <string name="settings_data_backup_drive">Data, Backup &amp; Drive</string>
     <string name="settings_on_2">On</string>

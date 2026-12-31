@@ -154,7 +154,7 @@
     <string name="settings_on">На</string>
     <string name="settings_dark">Темный</string>
     <string name="settings_translation_ai_engine">Перевод и искусственный интеллект</string>
-    <string name="settings_appearance_reader">Внешний вид и чтение</string>
+    <string name="settings_appearance_reader">Оформление, читалка и язык</string>
     <string name="settings_library_downloads">Библиотека и загрузки</string>
     <string name="settings_data_backup_drive">Данные, резервное копирование и диск</string>
     <string name="settings_on_2">На</string>

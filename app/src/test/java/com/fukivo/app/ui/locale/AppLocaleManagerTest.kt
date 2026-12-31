@@ -56,6 +56,30 @@ class AppLocaleManagerTest {
     }
 
     @Test
+    fun `AppLanguage secenekleri tam ad ve kod etiketi tasir`() {
+        val labels = AppLanguage.OPTIONS.map { it.optionLabel() }
+        assertEquals(11, labels.size)
+        assertEquals("System (AUTO)", AppLanguage.SYSTEM.optionLabel())
+        assertEquals("English (EN)", AppLanguage.EN.optionLabel())
+        assertEquals("Türkçe (TR)", AppLanguage.TR.optionLabel())
+        assertEquals("Español (ES)", AppLanguage.ES.optionLabel())
+        assertEquals("Deutsch (DE)", AppLanguage.DE.optionLabel())
+        assertEquals("Русский (RU)", AppLanguage.RU.optionLabel())
+        assertEquals("Français (FR)", AppLanguage.FR.optionLabel())
+        assertEquals("Polski (PL)", AppLanguage.PL.optionLabel())
+        assertEquals("Português (PT)", AppLanguage.PT.optionLabel())
+        assertEquals("简体中文 (ZH-CN)", AppLanguage.ZH_CN.optionLabel())
+        assertEquals("العربية (AR)", AppLanguage.AR.optionLabel())
+        assertEquals(labels.toSet().size, labels.size)
+        AppLanguage.OPTIONS.forEach {
+            org.junit.Assert.assertTrue(it.nativeName.isNotBlank())
+            org.junit.Assert.assertTrue(it.codeLabel.isNotBlank())
+            org.junit.Assert.assertTrue(it.optionLabel().contains("("))
+            org.junit.Assert.assertTrue(it.optionLabel().contains(")"))
+        }
+    }
+
+    @Test
     fun `desteklenmeyen sistem dili ingilizceye duser`() {
         val activity = activity()
         val japanese = Locale.forLanguageTag("ja-JP")

@@ -154,7 +154,7 @@
     <string name="settings_on">Sur</string>
     <string name="settings_dark">Sombre</string>
     <string name="settings_translation_ai_engine">Moteur de traduction et d\'IA</string>
-    <string name="settings_appearance_reader">Apparence et lecteur</string>
+    <string name="settings_appearance_reader">Apparence, lecteur et langue</string>
     <string name="settings_library_downloads">Bibliothèque et téléchargements</string>
     <string name="settings_data_backup_drive">Données, sauvegarde et lecteur</string>
     <string name="settings_on_2">Sur</string>

@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +57,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +86,7 @@ import com.fukivo.app.data.files.StreamPageCache
 import com.fukivo.app.data.render.AiModelState
 import com.fukivo.app.data.updates.LibraryUpdateInterval
 import com.fukivo.app.domain.settings.AppLanguage
+import com.fukivo.app.ui.locale.AppLocaleManager
 import com.fukivo.app.domain.theme.AppPalette
 import com.fukivo.app.domain.theme.DragonAccentMode
 import com.fukivo.app.domain.theme.ThemeMode
@@ -206,11 +214,20 @@ fun SettingsScreen(
         else -> stringResource(R.string.settings_lama_missing)
     }
     val aiSummary = "$baberuShort · $lamaShort · Koharu $koharuBadge"
+    val activeLangCode = when (appLanguage) {
+        AppLanguage.SYSTEM -> {
+            val sys = java.util.Locale.getDefault().toLanguageTag()
+            AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, sys).codeLabel
+        }
+        else -> appLanguage.codeLabel
+    }
     val appearanceSummary = buildString {
         append(themeModeShortLabel(themePreferences.mode))
         append(" · ")
         append(themePreferences.palette.label)
         if (themePreferences.amoledBlack) append(" · AMOLED")
+        append(" · ")
+        append(activeLangCode)
     }
     val librarySummary = stringResource(
         R.string.settings_library_summary,
@@ -947,6 +964,7 @@ private fun TranslationAiSettings(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppearanceReaderSettings(
     themePreferences: com.fukivo.app.domain.theme.ThemePreferences,
@@ -963,45 +981,123 @@ private fun AppearanceReaderSettings(
     onOpenReaderSettings: () -> Unit,
 ) {
     var showCustomThemePicker by remember { mutableStateOf(false) }
-    val languageLabels = mapOf(
-        AppLanguage.SYSTEM to stringResource(R.string.language_system),
-        AppLanguage.EN to stringResource(R.string.language_english),
-        AppLanguage.TR to stringResource(R.string.language_turkish),
-        AppLanguage.ES to stringResource(R.string.language_spanish),
-        AppLanguage.DE to stringResource(R.string.language_german),
-        AppLanguage.RU to stringResource(R.string.language_russian),
-        AppLanguage.FR to stringResource(R.string.language_french),
-        AppLanguage.PL to stringResource(R.string.language_polish),
-        AppLanguage.PT to stringResource(R.string.language_portuguese),
-        AppLanguage.ZH_CN to stringResource(R.string.language_chinese),
-        AppLanguage.AR to stringResource(R.string.language_arabic),
-    )
+    var showLanguageSheet by remember { mutableStateOf(false) }
     val themeModeLabels = ThemeMode.entries.associateWith { themeModeShortLabel(it) }
+    val systemResolved = remember {
+        val tag = java.util.Locale.getDefault().toLanguageTag()
+        AppLocaleManager.resolveLanguage(AppLanguage.SYSTEM, tag)
+    }
+    val currentLanguageLabel = when (appLanguage) {
+        AppLanguage.SYSTEM -> "${stringResource(R.string.language_system)} (${systemResolved.codeLabel})"
+        else -> appLanguage.optionLabel()
+    }
 
     ThemeLivePreviewCard(preferences = themePreferences)
 
     SettingsSectionLabel(stringResource(R.string.settings_language_section))
     SettingsCardGroup {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showLanguageSheet = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.settings_language_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_language_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_language_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = currentLanguageLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = stringResource(R.string.settings_language_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            SettingsSegmentedSelector(
-                options = AppLanguage.OPTIONS,
-                selected = appLanguage,
-                label = { languageLabels[it] ?: it.name },
-                onSelect = onAppLanguageChange,
-            )
+        }
+    }
+
+    if (showLanguageSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_language_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                AppLanguage.OPTIONS.forEach { option ->
+                    val selected = option == appLanguage
+                    val label = when (option) {
+                        AppLanguage.SYSTEM ->
+                            "${stringResource(R.string.language_system)} (${systemResolved.codeLabel})"
+                        else -> option.optionLabel()
+                    }
+                    Surface(
+                        onClick = {
+                            onAppLanguageChange(option)
+                            showLanguageSheet = false
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
         }
     }
 

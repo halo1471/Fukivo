@@ -154,7 +154,7 @@
     <string name="settings_on">NA</string>
     <string name="settings_dark">Ciemny</string>
     <string name="settings_translation_ai_engine">Tłumaczenie i silnik AI</string>
-    <string name="settings_appearance_reader">Wygląd i czytnik</string>
+    <string name="settings_appearance_reader">Wygląd, czytnik i język</string>
     <string name="settings_library_downloads">Biblioteka i pliki do pobrania</string>
     <string name="settings_data_backup_drive">Dane, kopie zapasowe i dyski</string>
     <string name="settings_on_2">NA</string>

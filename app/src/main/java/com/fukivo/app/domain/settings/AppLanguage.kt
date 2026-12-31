@@ -31,6 +31,41 @@ enum class AppLanguage(val storageValue: String) {
             AR -> "ar"
         }
 
+    /** Kullanıcı yanlış dile geçse bile geri dönebilsin diye sabit yerel ad. */
+    val nativeName: String
+        get() = when (this) {
+            SYSTEM -> "System"
+            EN -> "English"
+            TR -> "Türkçe"
+            ES -> "Español"
+            DE -> "Deutsch"
+            RU -> "Русский"
+            FR -> "Français"
+            PL -> "Polski"
+            PT -> "Português"
+            ZH_CN -> "简体中文"
+            AR -> "العربية"
+        }
+
+    /** Parantez içi kısa kod etiketi. */
+    val codeLabel: String
+        get() = when (this) {
+            SYSTEM -> "AUTO"
+            EN -> "EN"
+            TR -> "TR"
+            ES -> "ES"
+            DE -> "DE"
+            RU -> "RU"
+            FR -> "FR"
+            PL -> "PL"
+            PT -> "PT"
+            ZH_CN -> "ZH-CN"
+            AR -> "AR"
+        }
+
+    /** Liste satırı: "English (EN)". */
+    fun optionLabel(): String = "$nativeName ($codeLabel)"
+
     companion object {
         val OPTIONS: List<AppLanguage> =
             listOf(SYSTEM, EN, TR, ES, DE, RU, FR, PL, PT, ZH_CN, AR)
